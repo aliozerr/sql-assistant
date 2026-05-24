@@ -1,0 +1,29 @@
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_name: str = "SQL Assistant"
+    app_env: str = "local"
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    reload: bool = True
+    enable_docs: bool = True
+
+    database_url: str = Field(
+        default="postgresql+psycopg://postgres:postgres@localhost:5432/sql_assistant"
+    )
+    jwt_secret_key: str = "change-me-before-use"
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 14
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
