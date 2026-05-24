@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sql_assistant.platform.models import AuditLog, User, Workspace
+
+
+def create_audit_log(
+    session: Session,
+    event_type: str,
+    user: User | None = None,
+    workspace: Workspace | None = None,
+    metadata: dict[str, object] | None = None,
+) -> AuditLog:
+    """Create an audit log record in the current transaction."""
+
+    audit_log = AuditLog(
+        user=user,
+        workspace=workspace,
+        event_type=event_type,
+        metadata_json=metadata or {},
+    )
+    session.add(audit_log)
+    session.flush()
+    return audit_log
+
+
+def list_audit_logs_for_user(session: Session, user: User) -> list[AuditLog]:
+    """Return audit logs associated with a user."""
+
+    statement = select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.created_at)
+    return list(session.scalars(statement).all())
+
+
+def list_audit_logs_for_workspace(session: Session, workspace: Workspace) -> list[AuditLog]:
+    """Return audit logs associated with a workspace."""
+
+    statement = (
+        select(AuditLog)
+        .where(AuditLog.workspace_id == workspace.id)
+        .order_by(AuditLog.created_at)
+    )
+    return list(session.scalars(statement).all())

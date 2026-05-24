@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Enum, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from sql_assistant.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -58,6 +58,10 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    audit_logs: Mapped[list[AuditLog]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 
 class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -73,6 +77,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     chat_sessions: Mapped[list[ChatSession]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    audit_logs: Mapped[list[AuditLog]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -144,3 +152,25 @@ class RefreshToken(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped[User] = relationship(back_populates="refresh_tokens")
+
+
+class AuditLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Append-only audit event scoped to a user and optional workspace."""
+
+    __tablename__ = "audit_logs"
+
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    event_type: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+
+    user: Mapped[User | None] = relationship(back_populates="audit_logs")
+    workspace: Mapped[Workspace | None] = relationship(back_populates="audit_logs")

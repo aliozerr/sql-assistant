@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from sql_assistant.auth.service import create_user
+from sql_assistant.db.base import Base
+from sql_assistant.platform.audit_service import (
+    create_audit_log,
+    list_audit_logs_for_user,
+    list_audit_logs_for_workspace,
+)
+from sql_assistant.platform.service import create_workspace
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+def test_create_audit_log_stores_event_metadata(session: Session) -> None:
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+
+    audit_log = create_audit_log(
+        session,
+        event_type="workspace.created",
+        user=user,
+        workspace=workspace,
+        metadata={"slug": workspace.slug},
+    )
+
+    assert audit_log.user == user
+    assert audit_log.workspace == workspace
+    assert audit_log.event_type == "workspace.created"
+    assert audit_log.metadata_json == {"slug": "ada-analytics"}
+
+
+def test_create_audit_log_defaults_to_empty_metadata(session: Session) -> None:
+    audit_log = create_audit_log(session, event_type="system.started")
+
+    assert audit_log.metadata_json == {}
+    assert audit_log.user is None
+    assert audit_log.workspace is None
+
+
+def test_list_audit_logs_for_user_returns_user_events(session: Session) -> None:
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    other_user = create_user(session, email="grace@example.com", password="correct-password")
+    first_log = create_audit_log(session, event_type="auth.login", user=user)
+    second_log = create_audit_log(session, event_type="auth.logout", user=user)
+    create_audit_log(session, event_type="auth.login", user=other_user)
+
+    logs = list_audit_logs_for_user(session, user)
+
+    assert logs == [first_log, second_log]
+
+
+def test_list_audit_logs_for_workspace_returns_workspace_events(session: Session) -> None:
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    other_workspace = create_workspace(session, owner=user, name="Grace Analytics")
+    first_log = create_audit_log(session, event_type="workspace.created", workspace=workspace)
+    second_log = create_audit_log(session, event_type="chat_session.created", workspace=workspace)
+    create_audit_log(session, event_type="workspace.created", workspace=other_workspace)
+
+    logs = list_audit_logs_for_workspace(session, workspace)
+
+    assert logs == [first_log, second_log]

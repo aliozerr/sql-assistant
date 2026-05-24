@@ -1,4 +1,10 @@
+from sql_assistant.platform.audit_service import (
+    create_audit_log,
+    list_audit_logs_for_user,
+    list_audit_logs_for_workspace,
+)
 from sql_assistant.platform.models import (
+    AuditLog,
     ChatSession,
     PlatformRole,
     RefreshToken,
@@ -32,6 +38,7 @@ from sql_assistant.platform.session_service import (
 )
 
 __all__ = [
+    "AuditLog",
     "DuplicateWorkspaceSlugError",
     "ChatSession",
     "PlatformRole",
@@ -43,6 +50,7 @@ __all__ = [
     "WorkspaceMember",
     "WorkspaceRole",
     "WORKSPACE_ROLE_RANKS",
+    "create_audit_log",
     "create_workspace",
     "create_chat_session",
     "get_workspace_by_id",
@@ -50,6 +58,8 @@ __all__ = [
     "get_chat_session",
     "get_workspace_membership",
     "list_chat_sessions",
+    "list_audit_logs_for_user",
+    "list_audit_logs_for_workspace",
     "list_user_workspaces",
     "normalize_chat_session_title",
     "normalize_workspace_name",
