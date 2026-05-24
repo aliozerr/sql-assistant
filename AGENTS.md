@@ -1,0 +1,41 @@
+# Collaboration Rules
+
+These rules apply to Codex-assisted work in this repository.
+
+## Change Size
+
+- Prefer small, reviewable changes.
+- Before editing files, explain what will change and why.
+- Split larger features into clear steps instead of changing many areas at once.
+- After each meaningful step, summarize touched files and behavior impact.
+
+## Explanations
+
+- Describe what changed, where it changed, and which nearby modules/scripts may be affected.
+- Mention verification commands and their results.
+- Call out assumptions, risks, and follow-up work explicitly.
+
+## Git Workflow
+
+- Do not develop directly on `main`.
+- Before starting a new task, fetch/pull the latest repository state.
+- Create a focused branch for the task, using names such as:
+  - `feature/...`
+  - `fix/...`
+  - `chore/...`
+  - `docs/...`
+- Push the task branch and merge through a pull request.
+- Do not push to GitHub unless the user explicitly asks.
+
+## Dependency Workflow
+
+- Use `uv` for Python dependencies.
+- Do not manually edit `requirements*.txt`.
+- Add or remove packages through `uv add`, `uv add --dev`, or `uv remove`, then regenerate exported requirements.
+
+## Suggested Defaults
+
+- Keep security-sensitive files out of git, especially `.env` and real provider/database credentials.
+- Run the smallest useful verification set for each change.
+- Add or update tests for written functions so expected outputs and behavior are covered.
+- Prefer existing project patterns over introducing new abstractions.
