@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.auth.schemas import LoginRequest, RegisterRequest, TokenResponse, UserResponse
+from sql_assistant.auth.security import create_access_token
+from sql_assistant.auth.service import DuplicateUserEmailError, authenticate_user, create_user
+from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.models import User
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def to_user_response(user: User) -> UserResponse:
+    """Convert a user ORM model into a public response model."""
+
+    return UserResponse(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        platform_role=user.platform_role,
+        is_active=user.is_active,
+    )
+
+
+def create_token_response(user: User, settings: Settings) -> TokenResponse:
+    """Create an access token response for an authenticated user."""
+
+    access_token = create_access_token(str(user.id), settings)
+    return TokenResponse(access_token=access_token, user=to_user_response(user))
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+def register(
+    payload: RegisterRequest,
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> TokenResponse:
+    """Register a password-based user and return an access token."""
+
+    try:
+        user = create_user(
+            session,
+            email=payload.email,
+            password=payload.password,
+            full_name=payload.full_name,
+        )
+    except DuplicateUserEmailError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A user with this email already exists.",
+        ) from error
+
+    session.commit()
+    session.refresh(user)
+    return create_token_response(user, settings)
+
+
+@router.post("/login", response_model=TokenResponse)
+def login(
+    payload: LoginRequest,
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> TokenResponse:
+    """Authenticate a password-based user and return an access token."""
+
+    user = authenticate_user(session, payload.email, payload.password)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return create_token_response(user, settings)
+
+
+@router.get("/me", response_model=UserResponse)
+def me(current_user: Annotated[User, Depends(get_current_user)]) -> UserResponse:
+    """Return the currently authenticated user."""
+
+    return to_user_response(current_user)

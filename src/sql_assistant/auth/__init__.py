@@ -10,6 +10,7 @@ from sql_assistant.auth.service import (
     authenticate_user,
     create_user,
     get_user_by_email,
+    get_user_by_id,
     normalize_email,
 )
 
@@ -21,6 +22,7 @@ __all__ = [
     "create_user",
     "decode_access_token",
     "get_user_by_email",
+    "get_user_by_id",
     "hash_password",
     "normalize_email",
     "verify_password",

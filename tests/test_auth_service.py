@@ -12,6 +12,7 @@ from sql_assistant.auth.service import (
     authenticate_user,
     create_user,
     get_user_by_email,
+    get_user_by_id,
     normalize_email,
 )
 from sql_assistant.db.base import Base
@@ -57,6 +58,14 @@ def test_get_user_by_email_uses_normalized_lookup(session: Session) -> None:
     created_user = create_user(session, email="ada@example.com", password="correct-password")
 
     found_user = get_user_by_email(session, " ADA@EXAMPLE.COM ")
+
+    assert found_user == created_user
+
+
+def test_get_user_by_id_returns_existing_user(session: Session) -> None:
+    created_user = create_user(session, email="ada@example.com", password="correct-password")
+
+    found_user = get_user_by_id(session, created_user.id)
 
     assert found_user == created_user
 

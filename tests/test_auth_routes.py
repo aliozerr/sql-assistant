@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from sql_assistant.api.app import create_app
+from sql_assistant.auth.security import decode_access_token
+from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.db.base import Base
+from sql_assistant.db.session import get_db_session
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(jwt_secret_key="test-secret-with-at-least-32-bytes")
+
+
+@pytest.fixture
+def client(session: Session, settings: Settings) -> Generator[TestClient]:
+    app = create_app()
+
+    def override_db_session() -> Generator[Session]:
+        yield session
+
+    def override_settings() -> Settings:
+        return settings
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_settings] = override_settings
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def test_register_creates_user_and_returns_access_token(
+    client: TestClient,
+    settings: Settings,
+) -> None:
+    response = client.post(
+        "/auth/register",
+        json={
+            "email": " ADA@Example.COM ",
+            "password": "correct-password",
+            "full_name": "Ada Lovelace",
+        },
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["token_type"] == "bearer"
+    assert body["user"]["email"] == "ada@example.com"
+    assert body["user"]["full_name"] == "Ada Lovelace"
+    assert decode_access_token(body["access_token"], settings).subject == body["user"]["id"]
+
+
+def test_register_rejects_duplicate_email(client: TestClient) -> None:
+    payload = {"email": "ada@example.com", "password": "correct-password"}
+
+    first_response = client.post("/auth/register", json=payload)
+    duplicate_response = client.post(
+        "/auth/register",
+        json={"email": " ADA@EXAMPLE.COM ", "password": "correct-password"},
+    )
+
+    assert first_response.status_code == 201
+    assert duplicate_response.status_code == 409
+
+
+def test_login_returns_access_token_for_valid_credentials(client: TestClient) -> None:
+    client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "correct-password"},
+    )
+
+    response = client.post(
+        "/auth/login",
+        json={"email": " ADA@EXAMPLE.COM ", "password": "correct-password"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["user"]["email"] == "ada@example.com"
+    assert response.json()["access_token"]
+
+
+def test_login_rejects_invalid_password(client: TestClient) -> None:
+    client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "correct-password"},
+    )
+
+    response = client.post(
+        "/auth/login",
+        json={"email": "ada@example.com", "password": "wrong-password"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_me_returns_current_user_with_bearer_token(client: TestClient) -> None:
+    register_response = client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "correct-password"},
+    )
+    token = register_response.json()["access_token"]
+
+    response = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 200
+    assert response.json()["email"] == "ada@example.com"
+
+
+def test_me_rejects_missing_token(client: TestClient) -> None:
+    response = client.get("/auth/me")
+
+    assert response.status_code == 401
