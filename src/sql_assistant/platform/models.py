@@ -49,6 +49,10 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    chat_sessions: Mapped[list[ChatSession]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 
 class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -60,6 +64,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
 
     members: Mapped[list[WorkspaceMember]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    chat_sessions: Mapped[list[ChatSession]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -93,3 +101,24 @@ class WorkspaceMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     workspace: Mapped[Workspace] = relationship(back_populates="members")
     user: Mapped[User] = relationship(back_populates="memberships")
+
+
+class ChatSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Conversation container scoped to a user and workspace."""
+
+    __tablename__ = "chat_sessions"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="chat_sessions")
+    user: Mapped[User] = relationship(back_populates="chat_sessions")
