@@ -23,6 +23,7 @@ from sql_assistant.platform.service import (
 )
 from sql_assistant.platform.session_service import (
     WorkspaceAccessError,
+    WorkspaceRoleError,
     create_chat_session,
     get_chat_session,
     list_chat_sessions,
@@ -75,8 +76,8 @@ def get_workspace_or_404(session: Session, workspace_id: UUID) -> Workspace:
     return workspace
 
 
-def raise_workspace_access_error(error: WorkspaceAccessError) -> None:
-    """Convert a workspace access error into an HTTP 403 response."""
+def raise_workspace_forbidden_error(error: WorkspaceAccessError | WorkspaceRoleError) -> None:
+    """Convert a workspace authorization error into an HTTP 403 response."""
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -143,7 +144,7 @@ def create_chat_session_endpoint(
             title=payload.title,
         )
     except WorkspaceAccessError as error:
-        raise_workspace_access_error(error)
+        raise_workspace_forbidden_error(error)
 
     session.commit()
     session.refresh(chat_session)
@@ -162,7 +163,7 @@ def list_chat_sessions_endpoint(
     try:
         chat_sessions = list_chat_sessions(session, current_user, workspace)
     except WorkspaceAccessError as error:
-        raise_workspace_access_error(error)
+        raise_workspace_forbidden_error(error)
 
     return [to_chat_session_response(chat_session) for chat_session in chat_sessions]
 
@@ -180,7 +181,7 @@ def get_chat_session_endpoint(
     try:
         chat_session = get_chat_session(session, current_user, workspace, chat_session_id)
     except WorkspaceAccessError as error:
-        raise_workspace_access_error(error)
+        raise_workspace_forbidden_error(error)
 
     if chat_session is None:
         raise HTTPException(

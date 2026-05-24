@@ -8,14 +8,20 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
+from sql_assistant.platform.models import WorkspaceMember, WorkspaceRole
 from sql_assistant.platform.service import create_workspace
 from sql_assistant.platform.session_service import (
     WorkspaceAccessError,
+    WorkspaceRoleError,
     create_chat_session,
     get_chat_session,
+    get_workspace_membership,
     list_chat_sessions,
     normalize_chat_session_title,
+    require_workspace_access,
+    require_workspace_role,
     user_has_workspace_access,
+    user_has_workspace_role,
 )
 
 
@@ -66,6 +72,64 @@ def test_user_has_workspace_access_reflects_membership(session: Session) -> None
 
     assert user_has_workspace_access(session, owner, workspace) is True
     assert user_has_workspace_access(session, outsider, workspace) is False
+
+
+def test_get_workspace_membership_returns_membership_for_member(session: Session) -> None:
+    owner = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=owner, name="Ada Analytics")
+
+    membership = get_workspace_membership(session, owner, workspace)
+
+    assert membership is not None
+    assert membership.user == owner
+    assert membership.workspace == workspace
+
+
+def test_require_workspace_access_returns_membership_for_member(session: Session) -> None:
+    owner = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=owner, name="Ada Analytics")
+
+    membership = require_workspace_access(session, owner, workspace)
+
+    assert membership.user == owner
+
+
+def test_require_workspace_access_rejects_non_member(session: Session) -> None:
+    owner = create_user(session, email="ada@example.com", password="correct-password")
+    outsider = create_user(session, email="grace@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=owner, name="Ada Analytics")
+
+    with pytest.raises(WorkspaceAccessError):
+        require_workspace_access(session, outsider, workspace)
+
+
+def test_user_has_workspace_role_uses_role_hierarchy(session: Session) -> None:
+    owner = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=owner, name="Ada Analytics")
+
+    assert user_has_workspace_role(session, owner, workspace, WorkspaceRole.MEMBER) is True
+    assert user_has_workspace_role(session, owner, workspace, WorkspaceRole.ADMIN) is True
+    assert user_has_workspace_role(session, owner, workspace, WorkspaceRole.OWNER) is True
+
+
+def test_require_workspace_role_rejects_insufficient_role(session: Session) -> None:
+    owner = create_user(session, email="ada@example.com", password="correct-password")
+    member = create_user(session, email="grace@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=owner, name="Ada Analytics")
+    session.add(WorkspaceMember(user=member, workspace=workspace, role=WorkspaceRole.MEMBER))
+    session.flush()
+
+    with pytest.raises(WorkspaceRoleError):
+        require_workspace_role(session, member, workspace, WorkspaceRole.ADMIN)
+
+
+def test_require_workspace_role_returns_membership_for_sufficient_role(session: Session) -> None:
+    owner = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=owner, name="Ada Analytics")
+
+    membership = require_workspace_role(session, owner, workspace, WorkspaceRole.ADMIN)
+
+    assert membership.user == owner
 
 
 def test_list_chat_sessions_returns_only_user_workspace_sessions(session: Session) -> None:

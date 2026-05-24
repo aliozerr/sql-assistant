@@ -17,12 +17,18 @@ from sql_assistant.platform.service import (
     slugify_workspace_name,
 )
 from sql_assistant.platform.session_service import (
+    WORKSPACE_ROLE_RANKS,
     WorkspaceAccessError,
+    WorkspaceRoleError,
     create_chat_session,
     get_chat_session,
+    get_workspace_membership,
     list_chat_sessions,
     normalize_chat_session_title,
+    require_workspace_access,
+    require_workspace_role,
     user_has_workspace_access,
+    user_has_workspace_role,
 )
 
 __all__ = [
@@ -33,17 +39,23 @@ __all__ = [
     "User",
     "Workspace",
     "WorkspaceAccessError",
+    "WorkspaceRoleError",
     "WorkspaceMember",
     "WorkspaceRole",
+    "WORKSPACE_ROLE_RANKS",
     "create_workspace",
     "create_chat_session",
     "get_workspace_by_id",
     "get_workspace_by_slug",
     "get_chat_session",
+    "get_workspace_membership",
     "list_chat_sessions",
     "list_user_workspaces",
     "normalize_chat_session_title",
     "normalize_workspace_name",
+    "require_workspace_access",
+    "require_workspace_role",
     "slugify_workspace_name",
     "user_has_workspace_access",
+    "user_has_workspace_role",
 ]
