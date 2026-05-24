@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+import re
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sql_assistant.platform.models import User, Workspace, WorkspaceMember, WorkspaceRole
+
+
+class DuplicateWorkspaceSlugError(ValueError):
+    """Raised when a workspace slug already exists."""
+
+
+def normalize_workspace_name(name: str) -> str:
+    """Normalize a workspace name for storage."""
+
+    return " ".join(name.strip().split())
+
+
+def slugify_workspace_name(name: str) -> str:
+    """Create a URL-safe workspace slug from a workspace name."""
+
+    normalized_name = normalize_workspace_name(name).lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", normalized_name).strip("-")
+    return slug or "workspace"
+
+
+def get_workspace_by_slug(session: Session, slug: str) -> Workspace | None:
+    """Return a workspace by slug when it exists."""
+
+    statement = select(Workspace).where(Workspace.slug == slugify_workspace_name(slug))
+    return session.scalars(statement).one_or_none()
+
+
+def get_workspace_by_id(session: Session, workspace_id: UUID) -> Workspace | None:
+    """Return a workspace by primary key when it exists."""
+
+    return session.get(Workspace, workspace_id)
+
+
+def create_workspace(
+    session: Session,
+    owner: User,
+    name: str,
+    slug: str | None = None,
+) -> Workspace:
+    """Create a workspace and assign the given user as owner."""
+
+    normalized_name = normalize_workspace_name(name)
+    normalized_slug = slugify_workspace_name(slug or normalized_name)
+    if get_workspace_by_slug(session, normalized_slug) is not None:
+        raise DuplicateWorkspaceSlugError("A workspace with this slug already exists.")
+
+    workspace = Workspace(name=normalized_name, slug=normalized_slug)
+    workspace.members.append(WorkspaceMember(user=owner, role=WorkspaceRole.OWNER))
+    session.add(workspace)
+    session.flush()
+    return workspace
+
+
+def list_user_workspaces(session: Session, user: User) -> list[Workspace]:
+    """Return workspaces where the user has membership."""
+
+    statement = (
+        select(Workspace)
+        .join(WorkspaceMember)
+        .where(WorkspaceMember.user_id == user.id)
+        .order_by(Workspace.created_at)
+    )
+    return list(session.scalars(statement).all())
