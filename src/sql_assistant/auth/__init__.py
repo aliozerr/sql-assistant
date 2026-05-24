@@ -1,4 +1,5 @@
 from sql_assistant.auth.refresh_tokens import (
+    as_utc_datetime,
     create_refresh_token,
     generate_refresh_token,
     get_valid_refresh_token,
@@ -25,6 +26,7 @@ __all__ = [
     "DuplicateUserEmailError",
     "TokenClaims",
     "authenticate_user",
+    "as_utc_datetime",
     "create_access_token",
     "create_refresh_token",
     "create_user",

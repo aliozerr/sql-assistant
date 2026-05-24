@@ -23,6 +23,14 @@ def hash_refresh_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def as_utc_datetime(value: datetime) -> datetime:
+    """Return a timezone-aware UTC datetime."""
+
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 def create_refresh_token(
     session: Session,
     user: User,
@@ -55,7 +63,8 @@ def get_valid_refresh_token(
     refresh_token = session.scalars(statement).one_or_none()
     if refresh_token is None:
         return None
-    if refresh_token.revoked_at is not None or refresh_token.expires_at <= checked_at:
+    expires_at = as_utc_datetime(refresh_token.expires_at)
+    if refresh_token.revoked_at is not None or expires_at <= checked_at:
         return None
     if not refresh_token.user.is_active:
         return None

@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.refresh_tokens import (
+    as_utc_datetime,
     create_refresh_token,
     generate_refresh_token,
     get_valid_refresh_token,
@@ -46,6 +47,12 @@ def test_hash_refresh_token_returns_sha256_hex_digest() -> None:
 
     assert token_hash != "plain-token"
     assert len(token_hash) == 64
+
+
+def test_as_utc_datetime_attaches_utc_to_naive_datetime() -> None:
+    naive_datetime = datetime(2026, 5, 24, 12, 0)
+
+    assert as_utc_datetime(naive_datetime) == datetime(2026, 5, 24, 12, 0, tzinfo=UTC)
 
 
 def test_create_refresh_token_stores_hash_and_expiration(

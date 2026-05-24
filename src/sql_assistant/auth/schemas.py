@@ -36,5 +36,24 @@ class TokenResponse(BaseModel):
     """Access token response returned after successful authentication."""
 
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class RefreshTokenRequest(BaseModel):
+    """Payload for refreshing an access token."""
+
+    refresh_token: str = Field(min_length=32)
+
+
+class LogoutRequest(BaseModel):
+    """Payload for revoking a refresh token."""
+
+    refresh_token: str = Field(min_length=32)
+
+
+class LogoutResponse(BaseModel):
+    """Response returned after logout."""
+
+    revoked: bool

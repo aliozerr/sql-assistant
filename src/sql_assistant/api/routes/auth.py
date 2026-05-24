@@ -6,7 +6,20 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.auth.dependencies import get_current_user
-from sql_assistant.auth.schemas import LoginRequest, RegisterRequest, TokenResponse, UserResponse
+from sql_assistant.auth.refresh_tokens import (
+    create_refresh_token,
+    get_valid_refresh_token,
+    revoke_refresh_token,
+)
+from sql_assistant.auth.schemas import (
+    LoginRequest,
+    LogoutRequest,
+    LogoutResponse,
+    RefreshTokenRequest,
+    RegisterRequest,
+    TokenResponse,
+    UserResponse,
+)
 from sql_assistant.auth.security import create_access_token
 from sql_assistant.auth.service import DuplicateUserEmailError, authenticate_user, create_user
 from sql_assistant.core.config import Settings, get_settings
@@ -28,11 +41,16 @@ def to_user_response(user: User) -> UserResponse:
     )
 
 
-def create_token_response(user: User, settings: Settings) -> TokenResponse:
-    """Create an access token response for an authenticated user."""
+def create_token_response(session: Session, user: User, settings: Settings) -> TokenResponse:
+    """Create an access and refresh token response for an authenticated user."""
 
     access_token = create_access_token(str(user.id), settings)
-    return TokenResponse(access_token=access_token, user=to_user_response(user))
+    refresh_token, _refresh_token_record = create_refresh_token(session, user, settings)
+    return TokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        user=to_user_response(user),
+    )
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
@@ -56,9 +74,9 @@ def register(
             detail="A user with this email already exists.",
         ) from error
 
+    token_response = create_token_response(session, user, settings)
     session.commit()
-    session.refresh(user)
-    return create_token_response(user, settings)
+    return token_response
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -76,7 +94,43 @@ def login(
             detail="Invalid email or password.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return create_token_response(user, settings)
+    token_response = create_token_response(session, user, settings)
+    session.commit()
+    return token_response
+
+
+@router.post("/refresh", response_model=TokenResponse)
+def refresh(
+    payload: RefreshTokenRequest,
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> TokenResponse:
+    """Exchange a valid refresh token for a new token pair."""
+
+    refresh_token = get_valid_refresh_token(session, payload.refresh_token)
+    if refresh_token is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    revoke_refresh_token(session, payload.refresh_token)
+    token_response = create_token_response(session, refresh_token.user, settings)
+    session.commit()
+    return token_response
+
+
+@router.post("/logout", response_model=LogoutResponse)
+def logout(
+    payload: LogoutRequest,
+    session: Annotated[Session, Depends(get_db_session)],
+) -> LogoutResponse:
+    """Revoke a refresh token."""
+
+    revoked = revoke_refresh_token(session, payload.refresh_token)
+    session.commit()
+    return LogoutResponse(revoked=revoked)
 
 
 @router.get("/me", response_model=UserResponse)
