@@ -12,6 +12,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.models import AuditLog
 
 
 @pytest.fixture
@@ -101,7 +102,10 @@ def test_create_chat_session_requires_authentication(client: TestClient) -> None
     assert response.status_code == 401
 
 
-def test_create_chat_session_returns_workspace_scoped_session(client: TestClient) -> None:
+def test_create_chat_session_returns_workspace_scoped_session(
+    client: TestClient,
+    session: Session,
+) -> None:
     token = register_and_get_token(client, "ada@example.com")
     workspace = create_workspace(client, token, "Ada Analytics")
 
@@ -116,6 +120,8 @@ def test_create_chat_session_returns_workspace_scoped_session(client: TestClient
     assert response.json()["title"] == "Revenue analysis"
     assert response.json()["created_at"]
     assert response.json()["updated_at"]
+    audit_log = session.query(AuditLog).filter_by(event_type="chat_session.created").one()
+    assert audit_log.metadata_json == {"chat_session_id": response.json()["id"]}
 
 
 def test_create_chat_session_rejects_workspace_non_member(client: TestClient) -> None:

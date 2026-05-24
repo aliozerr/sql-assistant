@@ -24,6 +24,7 @@ from sql_assistant.auth.security import create_access_token
 from sql_assistant.auth.service import DuplicateUserEmailError, authenticate_user, create_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.models import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -74,6 +75,7 @@ def register(
             detail="A user with this email already exists.",
         ) from error
 
+    create_audit_log(session, event_type="auth.registered", user=user)
     token_response = create_token_response(session, user, settings)
     session.commit()
     return token_response
@@ -94,6 +96,7 @@ def login(
             detail="Invalid email or password.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    create_audit_log(session, event_type="auth.login", user=user)
     token_response = create_token_response(session, user, settings)
     session.commit()
     return token_response
@@ -128,7 +131,11 @@ def logout(
 ) -> LogoutResponse:
     """Revoke a refresh token."""
 
+    refresh_token = get_valid_refresh_token(session, payload.refresh_token)
+    user = refresh_token.user if refresh_token is not None else None
     revoked = revoke_refresh_token(session, payload.refresh_token)
+    if revoked:
+        create_audit_log(session, event_type="auth.logout", user=user)
     session.commit()
     return LogoutResponse(revoked=revoked)
 

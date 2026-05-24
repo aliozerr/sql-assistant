@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.models import ChatSession, User, Workspace, WorkspaceRole
 from sql_assistant.platform.schemas import (
     ChatSessionCreateRequest,
@@ -106,6 +107,13 @@ def create_workspace_endpoint(
             detail="A workspace with this slug already exists.",
         ) from error
 
+    create_audit_log(
+        session,
+        event_type="workspace.created",
+        user=current_user,
+        workspace=workspace,
+        metadata={"slug": workspace.slug},
+    )
     session.commit()
     session.refresh(workspace)
     return to_workspace_response(workspace, current_user)
@@ -146,6 +154,13 @@ def create_chat_session_endpoint(
     except WorkspaceAccessError as error:
         raise_workspace_forbidden_error(error)
 
+    create_audit_log(
+        session,
+        event_type="chat_session.created",
+        user=current_user,
+        workspace=workspace,
+        metadata={"chat_session_id": str(chat_session.id)},
+    )
     session.commit()
     session.refresh(chat_session)
     return to_chat_session_response(chat_session)

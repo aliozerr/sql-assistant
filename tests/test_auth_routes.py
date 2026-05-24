@@ -13,6 +13,7 @@ from sql_assistant.auth.security import decode_access_token
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.models import AuditLog
 
 
 @pytest.fixture
@@ -52,6 +53,7 @@ def client(session: Session, settings: Settings) -> Generator[TestClient]:
 
 def test_register_creates_user_and_returns_access_token(
     client: TestClient,
+    session: Session,
     settings: Settings,
 ) -> None:
     response = client.post(
@@ -70,6 +72,7 @@ def test_register_creates_user_and_returns_access_token(
     assert body["user"]["email"] == "ada@example.com"
     assert body["user"]["full_name"] == "Ada Lovelace"
     assert decode_access_token(body["access_token"], settings).subject == body["user"]["id"]
+    assert session.query(AuditLog).filter_by(event_type="auth.registered").count() == 1
 
 
 def test_register_rejects_duplicate_email(client: TestClient) -> None:
@@ -85,7 +88,10 @@ def test_register_rejects_duplicate_email(client: TestClient) -> None:
     assert duplicate_response.status_code == 409
 
 
-def test_login_returns_access_token_for_valid_credentials(client: TestClient) -> None:
+def test_login_returns_access_token_for_valid_credentials(
+    client: TestClient,
+    session: Session,
+) -> None:
     client.post(
         "/auth/register",
         json={"email": "ada@example.com", "password": "correct-password"},
@@ -100,6 +106,7 @@ def test_login_returns_access_token_for_valid_credentials(client: TestClient) ->
     assert response.json()["user"]["email"] == "ada@example.com"
     assert response.json()["access_token"]
     assert response.json()["refresh_token"]
+    assert session.query(AuditLog).filter_by(event_type="auth.login").count() == 1
 
 
 def test_login_rejects_invalid_password(client: TestClient) -> None:
@@ -140,7 +147,7 @@ def test_refresh_rejects_invalid_refresh_token(client: TestClient) -> None:
     assert response.status_code == 401
 
 
-def test_logout_revokes_refresh_token(client: TestClient) -> None:
+def test_logout_revokes_refresh_token(client: TestClient, session: Session) -> None:
     register_response = client.post(
         "/auth/register",
         json={"email": "ada@example.com", "password": "correct-password"},
@@ -153,6 +160,7 @@ def test_logout_revokes_refresh_token(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.json()["revoked"] is True
     assert refresh_response.status_code == 401
+    assert session.query(AuditLog).filter_by(event_type="auth.logout").count() == 1
 
 
 def test_logout_returns_false_for_unknown_refresh_token(client: TestClient) -> None:

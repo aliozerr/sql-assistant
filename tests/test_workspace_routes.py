@@ -12,6 +12,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.models import AuditLog
 
 
 @pytest.fixture
@@ -71,7 +72,7 @@ def test_create_workspace_requires_authentication(client: TestClient) -> None:
     assert response.status_code == 401
 
 
-def test_create_workspace_returns_owner_workspace(client: TestClient) -> None:
+def test_create_workspace_returns_owner_workspace(client: TestClient, session: Session) -> None:
     token = register_and_get_token(client)
 
     response = client.post(
@@ -84,6 +85,8 @@ def test_create_workspace_returns_owner_workspace(client: TestClient) -> None:
     assert response.json()["name"] == "Ada Analytics Team"
     assert response.json()["slug"] == "ada-analytics-team"
     assert response.json()["role"] == "owner"
+    audit_log = session.query(AuditLog).filter_by(event_type="workspace.created").one()
+    assert audit_log.metadata_json == {"slug": "ada-analytics-team"}
 
 
 def test_create_workspace_rejects_duplicate_slug(client: TestClient) -> None:
