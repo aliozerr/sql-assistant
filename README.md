@@ -21,6 +21,8 @@ approved question-SQL examples through a Vanna-style query memory layer.
 ```bash
 uv sync --locked
 cp .env.example .env
+docker compose up -d postgres
+uv run alembic upgrade head
 uv run sql-assistant
 ```
 
@@ -32,12 +34,41 @@ Health check:
 curl http://127.0.0.1:8000/health
 ```
 
+## Database
+
+The platform's internal database is PostgreSQL. It stores users, workspaces,
+auth sessions, chat sessions, provider/database connections, query memory, and
+audit logs. User-connected databases are separate external connections and are
+not the same as this internal platform database.
+
+Start local PostgreSQL:
+
+```bash
+docker compose up -d postgres
+```
+
+The container listens on PostgreSQL's default `5432` port internally, but it is
+published on host port `5433` to avoid conflicts with an existing local
+PostgreSQL installation. The local `DATABASE_URL` therefore uses port `5433`.
+
+Run migrations:
+
+```bash
+uv run alembic upgrade head
+```
+
+Check the current migration head:
+
+```bash
+uv run alembic heads
+```
+
 ## Development Commands
 
 ```bash
 uv run pytest
 uv run ruff check .
-uv run mypy src
+uv run mypy src tests
 ```
 
 ## Dependency Policy
