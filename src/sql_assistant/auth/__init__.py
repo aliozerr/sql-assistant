@@ -1,3 +1,10 @@
+from sql_assistant.auth.refresh_tokens import (
+    create_refresh_token,
+    generate_refresh_token,
+    get_valid_refresh_token,
+    hash_refresh_token,
+    revoke_refresh_token,
+)
 from sql_assistant.auth.security import (
     TokenClaims,
     create_access_token,
@@ -19,11 +26,16 @@ __all__ = [
     "TokenClaims",
     "authenticate_user",
     "create_access_token",
+    "create_refresh_token",
     "create_user",
     "decode_access_token",
+    "generate_refresh_token",
     "get_user_by_email",
     "get_user_by_id",
+    "get_valid_refresh_token",
     "hash_password",
+    "hash_refresh_token",
     "normalize_email",
+    "revoke_refresh_token",
     "verify_password",
 ]

@@ -1,6 +1,7 @@
 from sql_assistant.platform.models import (
     ChatSession,
     PlatformRole,
+    RefreshToken,
     User,
     Workspace,
     WorkspaceMember,
@@ -28,6 +29,7 @@ __all__ = [
     "DuplicateWorkspaceSlugError",
     "ChatSession",
     "PlatformRole",
+    "RefreshToken",
     "User",
     "Workspace",
     "WorkspaceAccessError",
