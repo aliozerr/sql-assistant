@@ -12,6 +12,7 @@ from sql_assistant.platform.models import WorkspaceRole
 from sql_assistant.platform.service import (
     DuplicateWorkspaceSlugError,
     create_workspace,
+    get_workspace_by_id,
     get_workspace_by_slug,
     list_user_workspaces,
     normalize_workspace_name,
@@ -74,6 +75,15 @@ def test_get_workspace_by_slug_uses_slugified_lookup(session: Session) -> None:
     workspace = create_workspace(session, owner=owner, name="Ada Analytics Team")
 
     found_workspace = get_workspace_by_slug(session, " ADA analytics team! ")
+
+    assert found_workspace == workspace
+
+
+def test_get_workspace_by_id_returns_existing_workspace(session: Session) -> None:
+    owner = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=owner, name="Ada Analytics Team")
+
+    found_workspace = get_workspace_by_id(session, workspace.id)
 
     assert found_workspace == workspace
 

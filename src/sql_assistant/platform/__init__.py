@@ -9,6 +9,7 @@ from sql_assistant.platform.models import (
 from sql_assistant.platform.service import (
     DuplicateWorkspaceSlugError,
     create_workspace,
+    get_workspace_by_id,
     get_workspace_by_slug,
     list_user_workspaces,
     normalize_workspace_name,
@@ -34,6 +35,7 @@ __all__ = [
     "WorkspaceRole",
     "create_workspace",
     "create_chat_session",
+    "get_workspace_by_id",
     "get_workspace_by_slug",
     "get_chat_session",
     "list_chat_sessions",

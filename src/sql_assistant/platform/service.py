@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -31,6 +32,12 @@ def get_workspace_by_slug(session: Session, slug: str) -> Workspace | None:
 
     statement = select(Workspace).where(Workspace.slug == slugify_workspace_name(slug))
     return session.scalars(statement).one_or_none()
+
+
+def get_workspace_by_id(session: Session, workspace_id: UUID) -> Workspace | None:
+    """Return a workspace by primary key when it exists."""
+
+    return session.get(Workspace, workspace_id)
 
 
 def create_workspace(

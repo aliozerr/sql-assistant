@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -21,3 +22,19 @@ class WorkspaceResponse(BaseModel):
     name: str
     slug: str
     role: WorkspaceRole
+
+
+class ChatSessionCreateRequest(BaseModel):
+    """Payload for creating a workspace-scoped chat session."""
+
+    title: str | None = Field(default=None, max_length=255)
+
+
+class ChatSessionResponse(BaseModel):
+    """Chat session fields returned by session endpoints."""
+
+    id: UUID
+    workspace_id: UUID
+    title: str
+    created_at: datetime
+    updated_at: datetime
