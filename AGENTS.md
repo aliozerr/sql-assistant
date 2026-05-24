@@ -38,4 +38,5 @@ These rules apply to Codex-assisted work in this repository.
 - Keep security-sensitive files out of git, especially `.env` and real provider/database credentials.
 - Run the smallest useful verification set for each change.
 - Add or update tests for written functions so expected outputs and behavior are covered.
+- Add concise docstrings for written functions and always include explicit return type hints when the return type is known.
 - Prefer existing project patterns over introducing new abstractions.
