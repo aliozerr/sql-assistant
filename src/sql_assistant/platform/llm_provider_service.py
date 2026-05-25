@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sql_assistant.core.config import Settings
+from sql_assistant.core.crypto import decrypt_secret, encrypt_secret
+from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType, Workspace
+
+
+class DuplicateLLMProviderConnectionNameError(ValueError):
+    """Raised when a provider connection name already exists in a workspace."""
+
+
+def normalize_connection_name(name: str) -> str:
+    """Normalize a user-facing connection name for storage."""
+
+    return " ".join(name.strip().split())
+
+
+def get_llm_provider_connection_by_name(
+    session: Session,
+    workspace: Workspace,
+    name: str,
+) -> LLMProviderConnection | None:
+    """Return a provider connection by workspace and normalized name."""
+
+    normalized_name = normalize_connection_name(name)
+    statement = select(LLMProviderConnection).where(
+        LLMProviderConnection.workspace_id == workspace.id,
+        LLMProviderConnection.name == normalized_name,
+    )
+    return session.scalars(statement).one_or_none()
+
+
+def create_llm_provider_connection(
+    session: Session,
+    workspace: Workspace,
+    settings: Settings,
+    name: str,
+    provider_type: LLMProviderType,
+    api_key: str,
+    base_url: str | None = None,
+    default_model: str | None = None,
+) -> LLMProviderConnection:
+    """Create an encrypted LLM provider connection in a workspace."""
+
+    normalized_name = normalize_connection_name(name)
+    if get_llm_provider_connection_by_name(session, workspace, normalized_name) is not None:
+        raise DuplicateLLMProviderConnectionNameError(
+            "An LLM provider connection with this name already exists."
+        )
+
+    connection = LLMProviderConnection(
+        workspace=workspace,
+        name=normalized_name,
+        provider_type=provider_type,
+        encrypted_api_key=encrypt_secret(api_key, settings),
+        base_url=base_url,
+        default_model=default_model,
+    )
+    session.add(connection)
+    session.flush()
+    return connection
+
+
+def list_llm_provider_connections(
+    session: Session,
+    workspace: Workspace,
+) -> list[LLMProviderConnection]:
+    """Return active LLM provider connections for a workspace."""
+
+    statement = (
+        select(LLMProviderConnection)
+        .where(
+            LLMProviderConnection.workspace_id == workspace.id,
+            LLMProviderConnection.is_active.is_(True),
+        )
+        .order_by(LLMProviderConnection.created_at)
+    )
+    return list(session.scalars(statement).all())
+
+
+def decrypt_llm_provider_api_key(
+    connection: LLMProviderConnection,
+    settings: Settings,
+) -> str:
+    """Decrypt the stored API key for provider runtime use."""
+
+    return decrypt_secret(connection.encrypted_api_key, settings)
