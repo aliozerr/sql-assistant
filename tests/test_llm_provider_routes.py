@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from sql_assistant.api.app import create_app
+from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.db.base import Base
+from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.models import AuditLog
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(
+        jwt_secret_key="test-secret-with-at-least-32-bytes",
+        fernet_key="test-fernet-key",
+    )
+
+
+@pytest.fixture
+def client(session: Session, settings: Settings) -> Generator[TestClient]:
+    app = create_app()
+
+    def override_db_session() -> Generator[Session]:
+        yield session
+
+    def override_settings() -> Settings:
+        return settings
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_settings] = override_settings
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def register_and_get_token(client: TestClient, email: str) -> str:
+    """Register a user and return its access token."""
+
+    response = client.post(
+        "/auth/register",
+        json={"email": email, "password": "correct-password"},
+    )
+    return str(response.json()["access_token"])
+
+
+def auth_headers(token: str) -> dict[str, str]:
+    """Return authorization headers for a bearer token."""
+
+    return {"Authorization": f"Bearer {token}"}
+
+
+def create_workspace(client: TestClient, token: str, name: str) -> dict[str, str]:
+    """Create a workspace and return the response body."""
+
+    response = client.post(
+        "/workspaces",
+        json={"name": name},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def test_create_llm_provider_connection_requires_authentication(client: TestClient) -> None:
+    response = client.post(
+        "/workspaces/00000000-0000-0000-0000-000000000000/llm-providers",
+        json={
+            "name": "OpenAI Production",
+            "provider_type": "openai",
+            "api_key": "sk-test-secret",
+        },
+    )
+
+    assert response.status_code == 401
+
+
+def test_create_llm_provider_connection_returns_secretless_response(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": " OpenAI   Production ",
+            "provider_type": "openai",
+            "api_key": "sk-test-secret",
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["workspace_id"] == workspace["id"]
+    assert body["name"] == "OpenAI Production"
+    assert body["provider_type"] == "openai"
+    assert body["default_model"] == "gpt-4.1"
+    assert "api_key" not in body
+    assert "encrypted_api_key" not in body
+    audit_log = (
+        session.query(AuditLog).filter_by(event_type="llm_provider_connection.created").one()
+    )
+    assert audit_log.metadata_json == {
+        "llm_provider_connection_id": body["id"],
+        "provider_type": "openai",
+    }
+
+
+def test_create_llm_provider_connection_rejects_duplicate_name(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    payload = {
+        "name": "OpenAI Production",
+        "provider_type": "openai",
+        "api_key": "sk-test-secret",
+    }
+
+    first_response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json=payload,
+        headers=auth_headers(token),
+    )
+    duplicate_response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={**payload, "name": " OpenAI   Production "},
+        headers=auth_headers(token),
+    )
+
+    assert first_response.status_code == 201
+    assert duplicate_response.status_code == 409
+
+
+def test_list_llm_provider_connections_returns_workspace_connections(
+    client: TestClient,
+) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    client.post(
+        f"/workspaces/{first_workspace['id']}/llm-providers",
+        json={"name": "OpenAI", "provider_type": "openai", "api_key": "first-secret"},
+        headers=auth_headers(first_token),
+    )
+    client.post(
+        f"/workspaces/{second_workspace['id']}/llm-providers",
+        json={"name": "Anthropic", "provider_type": "anthropic", "api_key": "second-secret"},
+        headers=auth_headers(second_token),
+    )
+
+    response = client.get(
+        f"/workspaces/{first_workspace['id']}/llm-providers",
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 200
+    assert [connection["name"] for connection in response.json()] == ["OpenAI"]
+    assert "encrypted_api_key" not in response.json()[0]
+
+
+def test_create_llm_provider_connection_rejects_workspace_non_member(
+    client: TestClient,
+) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, first_token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI Production",
+            "provider_type": "openai",
+            "api_key": "sk-test-secret",
+        },
+        headers=auth_headers(second_token),
+    )
+
+    assert response.status_code == 403
