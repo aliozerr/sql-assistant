@@ -17,6 +17,10 @@ from sql_assistant.platform.database_connection_service import (
     list_database_connections,
 )
 from sql_assistant.platform.database_connection_test_service import check_database_connection
+from sql_assistant.platform.database_metadata_service import (
+    DatabaseSchemaMetadata,
+    try_discover_database_schema,
+)
 from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
     create_llm_provider_connection,
@@ -36,6 +40,7 @@ from sql_assistant.platform.schemas import (
     DatabaseConnectionCreateRequest,
     DatabaseConnectionResponse,
     DatabaseConnectionTestResponse,
+    DatabaseSchemaMetadataResponse,
     LLMProviderConnectionCreateRequest,
     LLMProviderConnectionResponse,
     WorkspaceCreateRequest,
@@ -127,6 +132,14 @@ def to_database_connection_response(connection: DatabaseConnection) -> DatabaseC
         created_at=connection.created_at,
         updated_at=connection.updated_at,
     )
+
+
+def to_database_schema_metadata_response(
+    schema: DatabaseSchemaMetadata,
+) -> DatabaseSchemaMetadataResponse:
+    """Convert discovered database schema metadata into a public response model."""
+
+    return DatabaseSchemaMetadataResponse.model_validate(schema, from_attributes=True)
 
 
 def get_workspace_or_404(session: Session, workspace_id: UUID) -> Workspace:
@@ -445,6 +458,55 @@ def test_database_connection_endpoint(
         is_successful=result.is_successful,
         message=result.message,
     )
+
+
+@router.get(
+    "/{workspace_id}/database-connections/{database_connection_id}/schema",
+    response_model=DatabaseSchemaMetadataResponse,
+)
+def discover_database_schema_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DatabaseSchemaMetadataResponse:
+    """Discover schema metadata for a stored database connection."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    connection = get_database_connection(session, workspace, database_connection_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection was not found.",
+        )
+
+    schema, error_message = try_discover_database_schema(connection, settings)
+    if schema is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=error_message or "Database schema discovery failed.",
+        )
+
+    create_audit_log(
+        session,
+        event_type="database_connection.schema_discovered",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "database_connection_id": str(connection.id),
+            "table_count": len(schema.tables),
+        },
+    )
+    session.commit()
+    return to_database_schema_metadata_response(schema)
 
 
 @router.get("/{workspace_id}/sessions/{chat_session_id}", response_model=ChatSessionResponse)

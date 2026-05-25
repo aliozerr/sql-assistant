@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -259,3 +260,88 @@ def test_test_database_connection_returns_404_for_missing_connection(
     )
 
     assert response.status_code == 404
+
+
+def test_discover_database_schema_returns_table_metadata(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["tables"][0]["name"] == "customers"
+    assert [column["name"] for column in response.json()["tables"][0]["columns"]] == [
+        "id",
+        "email",
+    ]
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="database_connection.schema_discovered")
+        .one()
+    )
+    assert audit_log.metadata_json == {
+        "database_connection_id": database_connection_id,
+        "table_count": 1,
+    }
+
+
+def test_discover_database_schema_returns_404_for_missing_connection(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/"
+        "00000000-0000-0000-0000-000000000000/schema",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+
+
+def test_discover_database_schema_returns_400_for_unsupported_provider(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Reporting MSSQL",
+            "provider_type": "mssql",
+            "database_name": "reporting",
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Database schema discovery failed: ValueError"

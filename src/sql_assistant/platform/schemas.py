@@ -101,3 +101,44 @@ class DatabaseConnectionTestResponse(BaseModel):
 
     is_successful: bool
     message: str
+
+
+class DatabaseColumnMetadataResponse(BaseModel):
+    """Column metadata returned by schema discovery endpoints."""
+
+    name: str
+    data_type: str
+    is_nullable: bool
+    default: str | None
+
+
+class DatabaseForeignKeyMetadataResponse(BaseModel):
+    """Foreign key metadata returned by schema discovery endpoints."""
+
+    constrained_columns: list[str]
+    referred_table: str | None
+    referred_columns: list[str]
+
+
+class DatabaseIndexMetadataResponse(BaseModel):
+    """Index metadata returned by schema discovery endpoints."""
+
+    name: str
+    column_names: list[str]
+    is_unique: bool
+
+
+class DatabaseTableMetadataResponse(BaseModel):
+    """Table metadata returned by schema discovery endpoints."""
+
+    name: str
+    columns: list[DatabaseColumnMetadataResponse]
+    primary_key_columns: list[str]
+    foreign_keys: list[DatabaseForeignKeyMetadataResponse]
+    indexes: list[DatabaseIndexMetadataResponse]
+
+
+class DatabaseSchemaMetadataResponse(BaseModel):
+    """Database schema metadata returned by schema discovery endpoints."""
+
+    tables: list[DatabaseTableMetadataResponse]
