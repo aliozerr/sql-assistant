@@ -7,9 +7,15 @@ from sql_assistant.platform.database_connection_service import (
     DuplicateDatabaseConnectionNameError,
     create_database_connection,
     decrypt_database_password,
+    get_database_connection,
     get_database_connection_by_name,
     list_database_connections,
     normalize_database_connection_name,
+)
+from sql_assistant.platform.database_connection_test_service import (
+    DatabaseConnectionTestResult,
+    build_sqlalchemy_url,
+    check_database_connection,
 )
 from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
@@ -60,6 +66,7 @@ from sql_assistant.platform.session_service import (
 __all__ = [
     "AuditLog",
     "DatabaseConnection",
+    "DatabaseConnectionTestResult",
     "DatabaseProviderType",
     "DuplicateDatabaseConnectionNameError",
     "DuplicateLLMProviderConnectionNameError",
@@ -76,6 +83,8 @@ __all__ = [
     "WorkspaceMember",
     "WorkspaceRole",
     "WORKSPACE_ROLE_RANKS",
+    "build_sqlalchemy_url",
+    "check_database_connection",
     "create_audit_log",
     "create_database_connection",
     "create_llm_provider_connection",
@@ -83,6 +92,7 @@ __all__ = [
     "create_chat_session",
     "decrypt_database_password",
     "decrypt_llm_provider_api_key",
+    "get_database_connection",
     "get_database_connection_by_name",
     "get_llm_provider_connection_by_name",
     "get_workspace_by_id",

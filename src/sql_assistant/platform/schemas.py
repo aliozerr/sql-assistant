@@ -94,3 +94,10 @@ class DatabaseConnectionResponse(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+
+class DatabaseConnectionTestResponse(BaseModel):
+    """Database connection health check result returned by test endpoints."""
+
+    is_successful: bool
+    message: str

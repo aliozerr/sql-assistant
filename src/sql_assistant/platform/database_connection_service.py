@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,6 +31,20 @@ def get_database_connection_by_name(
     statement = select(DatabaseConnection).where(
         DatabaseConnection.workspace_id == workspace.id,
         DatabaseConnection.name == normalized_name,
+    )
+    return session.scalars(statement).one_or_none()
+
+
+def get_database_connection(
+    session: Session,
+    workspace: Workspace,
+    database_connection_id: UUID,
+) -> DatabaseConnection | None:
+    """Return a database connection by workspace and id."""
+
+    statement = select(DatabaseConnection).where(
+        DatabaseConnection.workspace_id == workspace.id,
+        DatabaseConnection.id == database_connection_id,
     )
     return session.scalars(statement).one_or_none()
 

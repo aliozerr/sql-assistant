@@ -210,3 +210,52 @@ def test_create_database_connection_rejects_workspace_non_member(client: TestCli
     )
 
     assert response.status_code == 403
+
+
+def test_test_database_connection_returns_result_and_audit_log(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Local SQLite",
+            "provider_type": "sqlite",
+            "database_name": ":memory:",
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/test",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "is_successful": True,
+        "message": "Database connection succeeded.",
+    }
+    audit_log = session.query(AuditLog).filter_by(event_type="database_connection.tested").one()
+    assert audit_log.metadata_json == {
+        "database_connection_id": database_connection_id,
+        "is_successful": True,
+    }
+
+
+def test_test_database_connection_returns_404_for_missing_connection(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections/"
+        "00000000-0000-0000-0000-000000000000/test",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
