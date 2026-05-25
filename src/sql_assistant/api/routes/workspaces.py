@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, NoReturn
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -110,7 +110,7 @@ def get_workspace_or_404(session: Session, workspace_id: UUID) -> Workspace:
     return workspace
 
 
-def raise_workspace_forbidden_error(error: WorkspaceAccessError | WorkspaceRoleError) -> None:
+def raise_workspace_forbidden_error(error: WorkspaceAccessError | WorkspaceRoleError) -> NoReturn:
     """Convert a workspace authorization error into an HTTP 403 response."""
 
     raise HTTPException(
