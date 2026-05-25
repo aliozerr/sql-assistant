@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from sql_assistant.platform.models import LLMProviderType, WorkspaceRole
+from sql_assistant.platform.models import DatabaseProviderType, LLMProviderType, WorkspaceRole
 
 
 class WorkspaceCreateRequest(BaseModel):
@@ -59,6 +59,38 @@ class LLMProviderConnectionResponse(BaseModel):
     provider_type: LLMProviderType
     base_url: str | None
     default_model: str | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class DatabaseConnectionCreateRequest(BaseModel):
+    """Payload for creating a workspace-scoped database connection."""
+
+    name: str = Field(min_length=1, max_length=120)
+    provider_type: DatabaseProviderType
+    database_name: str = Field(min_length=1, max_length=255)
+    host: str | None = Field(default=None, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=4096)
+    ssl_mode: str | None = Field(default=None, max_length=80)
+    connection_options: dict[str, object] = Field(default_factory=dict)
+
+
+class DatabaseConnectionResponse(BaseModel):
+    """Database connection fields returned without secret data."""
+
+    id: UUID
+    workspace_id: UUID
+    name: str
+    provider_type: DatabaseProviderType
+    database_name: str
+    host: str | None
+    port: int | None
+    username: str | None
+    ssl_mode: str | None
+    connection_options: dict[str, object]
     is_active: bool
     created_at: datetime
     updated_at: datetime

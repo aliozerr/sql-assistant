@@ -10,6 +10,11 @@ from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
+from sql_assistant.platform.database_connection_service import (
+    DuplicateDatabaseConnectionNameError,
+    create_database_connection,
+    list_database_connections,
+)
 from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
     create_llm_provider_connection,
@@ -17,6 +22,7 @@ from sql_assistant.platform.llm_provider_service import (
 )
 from sql_assistant.platform.models import (
     ChatSession,
+    DatabaseConnection,
     LLMProviderConnection,
     User,
     Workspace,
@@ -25,6 +31,8 @@ from sql_assistant.platform.models import (
 from sql_assistant.platform.schemas import (
     ChatSessionCreateRequest,
     ChatSessionResponse,
+    DatabaseConnectionCreateRequest,
+    DatabaseConnectionResponse,
     LLMProviderConnectionCreateRequest,
     LLMProviderConnectionResponse,
     WorkspaceCreateRequest,
@@ -92,6 +100,26 @@ def to_llm_provider_connection_response(
         provider_type=connection.provider_type,
         base_url=connection.base_url,
         default_model=connection.default_model,
+        is_active=connection.is_active,
+        created_at=connection.created_at,
+        updated_at=connection.updated_at,
+    )
+
+
+def to_database_connection_response(connection: DatabaseConnection) -> DatabaseConnectionResponse:
+    """Convert a database connection ORM model into a public response model."""
+
+    return DatabaseConnectionResponse(
+        id=connection.id,
+        workspace_id=connection.workspace_id,
+        name=connection.name,
+        provider_type=connection.provider_type,
+        database_name=connection.database_name,
+        host=connection.host,
+        port=connection.port,
+        username=connection.username,
+        ssl_mode=connection.ssl_mode,
+        connection_options=connection.connection_options_json,
         is_active=connection.is_active,
         created_at=connection.created_at,
         updated_at=connection.updated_at,
@@ -289,6 +317,85 @@ def list_llm_provider_connections_endpoint(
 
     connections = list_llm_provider_connections(session, workspace)
     return [to_llm_provider_connection_response(connection) for connection in connections]
+
+
+@router.post(
+    "/{workspace_id}/database-connections",
+    response_model=DatabaseConnectionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_database_connection_endpoint(
+    workspace_id: UUID,
+    payload: DatabaseConnectionCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DatabaseConnectionResponse:
+    """Create an encrypted database connection inside a workspace."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+        connection = create_database_connection(
+            session,
+            workspace=workspace,
+            settings=settings,
+            name=payload.name,
+            provider_type=payload.provider_type,
+            database_name=payload.database_name,
+            host=payload.host,
+            port=payload.port,
+            username=payload.username,
+            password=payload.password,
+            ssl_mode=payload.ssl_mode,
+            connection_options=payload.connection_options,
+        )
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+    except DuplicateDatabaseConnectionNameError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A database connection with this name already exists.",
+        ) from error
+
+    create_audit_log(
+        session,
+        event_type="database_connection.created",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "database_connection_id": str(connection.id),
+            "provider_type": connection.provider_type.value,
+        },
+    )
+    session.commit()
+    session.refresh(connection)
+    return to_database_connection_response(connection)
+
+
+@router.get(
+    "/{workspace_id}/database-connections",
+    response_model=list[DatabaseConnectionResponse],
+)
+def list_database_connections_endpoint(
+    workspace_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> list[DatabaseConnectionResponse]:
+    """List active database connections inside a workspace."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    connections = list_database_connections(session, workspace)
+    return [to_database_connection_response(connection) for connection in connections]
 
 
 @router.get("/{workspace_id}/sessions/{chat_session_id}", response_model=ChatSessionResponse)
