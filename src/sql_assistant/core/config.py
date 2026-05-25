@@ -20,6 +20,7 @@ class Settings(BaseSettings):
         default="postgresql+psycopg://postgres:postgres@localhost:5432/sql_assistant"
     )
     jwt_secret_key: str = "change-me-before-use"
+    fernet_key: str = "change-me-before-use"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 14
 
