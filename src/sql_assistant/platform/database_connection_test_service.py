@@ -33,6 +33,16 @@ def build_sqlalchemy_url(connection: DatabaseConnection, settings: Settings) -> 
             database=connection.database_name,
         )
 
+    if connection.provider_type == DatabaseProviderType.MYSQL:
+        return URL.create(
+            "mysql+pymysql",
+            username=connection.username,
+            password=password,
+            host=connection.host,
+            port=connection.port,
+            database=connection.database_name,
+        )
+
     if connection.provider_type == DatabaseProviderType.SQLITE:
         return URL.create("sqlite", database=connection.database_name)
 

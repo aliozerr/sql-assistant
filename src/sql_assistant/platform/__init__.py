@@ -17,6 +17,15 @@ from sql_assistant.platform.database_connection_test_service import (
     build_sqlalchemy_url,
     check_database_connection,
 )
+from sql_assistant.platform.database_metadata_service import (
+    DatabaseColumnMetadata,
+    DatabaseForeignKeyMetadata,
+    DatabaseIndexMetadata,
+    DatabaseSchemaMetadata,
+    DatabaseTableMetadata,
+    discover_database_schema,
+    try_discover_database_schema,
+)
 from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
     create_llm_provider_connection,
@@ -67,7 +76,12 @@ __all__ = [
     "AuditLog",
     "DatabaseConnection",
     "DatabaseConnectionTestResult",
+    "DatabaseColumnMetadata",
+    "DatabaseForeignKeyMetadata",
+    "DatabaseIndexMetadata",
     "DatabaseProviderType",
+    "DatabaseSchemaMetadata",
+    "DatabaseTableMetadata",
     "DuplicateDatabaseConnectionNameError",
     "DuplicateLLMProviderConnectionNameError",
     "DuplicateWorkspaceSlugError",
@@ -92,6 +106,7 @@ __all__ = [
     "create_chat_session",
     "decrypt_database_password",
     "decrypt_llm_provider_api_key",
+    "discover_database_schema",
     "get_database_connection",
     "get_database_connection_by_name",
     "get_llm_provider_connection_by_name",
@@ -112,6 +127,7 @@ __all__ = [
     "require_workspace_access",
     "require_workspace_role",
     "slugify_workspace_name",
+    "try_discover_database_schema",
     "user_has_workspace_access",
     "user_has_workspace_role",
 ]

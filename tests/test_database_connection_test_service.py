@@ -61,6 +61,35 @@ def test_build_sqlalchemy_url_creates_postgresql_url(
     assert url.database == "analytics"
 
 
+def test_build_sqlalchemy_url_creates_mysql_url(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Reporting MySQL",
+        provider_type=DatabaseProviderType.MYSQL,
+        database_name="reporting",
+        host="mysql.example.com",
+        port=3306,
+        username="report_user",
+        password="mysql-secret",
+    )
+
+    url = build_sqlalchemy_url(connection, settings)
+
+    assert url.drivername == "mysql+pymysql"
+    assert url.username == "report_user"
+    assert url.password == "mysql-secret"
+    assert url.host == "mysql.example.com"
+    assert url.port == 3306
+    assert url.database == "reporting"
+
+
 def test_test_database_connection_succeeds_for_sqlite_memory_database(
     session: Session,
     settings: Settings,
@@ -92,12 +121,12 @@ def test_test_database_connection_returns_failure_for_unsupported_provider(
         session,
         workspace=workspace,
         settings=settings,
-        name="Reporting MySQL",
-        provider_type=DatabaseProviderType.MYSQL,
+        name="Reporting MSSQL",
+        provider_type=DatabaseProviderType.MSSQL,
         database_name="reporting",
     )
 
     result = check_database_connection(connection, settings)
 
     assert result.is_successful is False
-    assert result.message == "Unsupported database provider: mysql"
+    assert result.message == "Unsupported database provider: mssql"
