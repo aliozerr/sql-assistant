@@ -18,7 +18,9 @@ from sql_assistant.platform.database_connection_service import (
 )
 from sql_assistant.platform.database_connection_test_service import check_database_connection
 from sql_assistant.platform.database_metadata_service import (
+    DatabaseRoutinesMetadata,
     DatabaseSchemaMetadata,
+    try_discover_database_routines,
     try_discover_database_schema,
 )
 from sql_assistant.platform.llm_provider_service import (
@@ -40,6 +42,7 @@ from sql_assistant.platform.schemas import (
     DatabaseConnectionCreateRequest,
     DatabaseConnectionResponse,
     DatabaseConnectionTestResponse,
+    DatabaseRoutinesMetadataResponse,
     DatabaseSchemaMetadataResponse,
     LLMProviderConnectionCreateRequest,
     LLMProviderConnectionResponse,
@@ -140,6 +143,14 @@ def to_database_schema_metadata_response(
     """Convert discovered database schema metadata into a public response model."""
 
     return DatabaseSchemaMetadataResponse.model_validate(schema, from_attributes=True)
+
+
+def to_database_routines_metadata_response(
+    routines: DatabaseRoutinesMetadata,
+) -> DatabaseRoutinesMetadataResponse:
+    """Convert discovered database routine metadata into a public response model."""
+
+    return DatabaseRoutinesMetadataResponse.model_validate(routines, from_attributes=True)
 
 
 def get_workspace_or_404(session: Session, workspace_id: UUID) -> Workspace:
@@ -507,6 +518,55 @@ def discover_database_schema_endpoint(
     )
     session.commit()
     return to_database_schema_metadata_response(schema)
+
+
+@router.get(
+    "/{workspace_id}/database-connections/{database_connection_id}/routines",
+    response_model=DatabaseRoutinesMetadataResponse,
+)
+def discover_database_routines_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DatabaseRoutinesMetadataResponse:
+    """Discover stored procedure and function metadata for a database connection."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    connection = get_database_connection(session, workspace, database_connection_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection was not found.",
+        )
+
+    routines, error_message = try_discover_database_routines(connection, settings)
+    if routines is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=error_message or "Database routine discovery failed.",
+        )
+
+    create_audit_log(
+        session,
+        event_type="database_connection.routines_discovered",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "database_connection_id": str(connection.id),
+            "routine_count": len(routines.routines),
+        },
+    )
+    session.commit()
+    return to_database_routines_metadata_response(routines)
 
 
 @router.get("/{workspace_id}/sessions/{chat_session_id}", response_model=ChatSessionResponse)

@@ -345,3 +345,84 @@ def test_discover_database_schema_returns_400_for_unsupported_provider(
 
     assert response.status_code == 400
     assert response.json()["detail"] == "Database schema discovery failed: ValueError"
+
+
+def test_discover_database_routines_returns_empty_list_for_sqlite(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"routines": []}
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="database_connection.routines_discovered")
+        .one()
+    )
+    assert audit_log.metadata_json == {
+        "database_connection_id": database_connection_id,
+        "routine_count": 0,
+    }
+
+
+def test_discover_database_routines_returns_404_for_missing_connection(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/"
+        "00000000-0000-0000-0000-000000000000/routines",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+
+
+def test_discover_database_routines_returns_400_for_unsupported_provider(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Reporting MSSQL",
+            "provider_type": "mssql",
+            "database_name": "reporting",
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Database routine discovery failed: ValueError"

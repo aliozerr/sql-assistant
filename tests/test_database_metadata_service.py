@@ -12,7 +12,9 @@ from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.platform.database_connection_service import create_database_connection
 from sql_assistant.platform.database_metadata_service import (
+    discover_database_routines,
     discover_database_schema,
+    try_discover_database_routines,
     try_discover_database_schema,
 )
 from sql_assistant.platform.models import DatabaseProviderType
@@ -116,3 +118,50 @@ def test_try_discover_database_schema_returns_failure_for_unsupported_provider(
 
     assert schema is None
     assert error_message == "Database schema discovery failed: ValueError"
+
+
+def test_discover_database_routines_returns_empty_list_for_sqlite(
+    tmp_path: Path,
+    session: Session,
+    settings: Settings,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    routines = discover_database_routines(database_connection, settings)
+
+    assert routines.routines == []
+
+
+def test_try_discover_database_routines_returns_failure_for_unsupported_provider(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Reporting MSSQL",
+        provider_type=DatabaseProviderType.MSSQL,
+        database_name="reporting",
+    )
+
+    routines, error_message = try_discover_database_routines(database_connection, settings)
+
+    assert routines is None
+    assert error_message == "Database routine discovery failed: ValueError"

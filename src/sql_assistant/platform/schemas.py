@@ -142,3 +142,28 @@ class DatabaseSchemaMetadataResponse(BaseModel):
     """Database schema metadata returned by schema discovery endpoints."""
 
     tables: list[DatabaseTableMetadataResponse]
+
+
+class DatabaseRoutineParameterMetadataResponse(BaseModel):
+    """Routine parameter metadata returned by routine discovery endpoints."""
+
+    name: str | None
+    data_type: str | None
+    mode: str | None
+    ordinal_position: int | None
+
+
+class DatabaseRoutineMetadataResponse(BaseModel):
+    """Stored procedure or function metadata returned by routine discovery endpoints."""
+
+    schema_name: str | None
+    name: str
+    routine_type: str
+    return_type: str | None
+    parameters: list[DatabaseRoutineParameterMetadataResponse]
+
+
+class DatabaseRoutinesMetadataResponse(BaseModel):
+    """Database routine metadata returned by routine discovery endpoints."""
+
+    routines: list[DatabaseRoutineMetadataResponse]

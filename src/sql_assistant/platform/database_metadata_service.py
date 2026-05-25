@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from sqlalchemy import Engine, create_engine, inspect
+from sqlalchemy import Engine, RowMapping, create_engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from sql_assistant.core.config import Settings
 from sql_assistant.platform.database_connection_test_service import build_sqlalchemy_url
-from sql_assistant.platform.models import DatabaseConnection
+from sql_assistant.platform.models import DatabaseConnection, DatabaseProviderType
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,34 @@ class DatabaseSchemaMetadata:
     tables: list[DatabaseTableMetadata]
 
 
+@dataclass(frozen=True)
+class DatabaseRoutineParameterMetadata:
+    """Routine parameter metadata discovered from a target database."""
+
+    name: str | None
+    data_type: str | None
+    mode: str | None
+    ordinal_position: int | None
+
+
+@dataclass(frozen=True)
+class DatabaseRoutineMetadata:
+    """Stored procedure or function metadata discovered from a target database."""
+
+    schema_name: str | None
+    name: str
+    routine_type: str
+    return_type: str | None
+    parameters: list[DatabaseRoutineParameterMetadata] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class DatabaseRoutinesMetadata:
+    """Routine metadata discovered from a target database connection."""
+
+    routines: list[DatabaseRoutineMetadata]
+
+
 def _string_list(value: object) -> list[str]:
     """Convert SQLAlchemy inspector list values into strings."""
 
@@ -69,6 +98,12 @@ def _optional_string(value: object) -> str | None:
     """Convert SQLAlchemy inspector optional values into strings."""
 
     return value if isinstance(value, str) else None
+
+
+def _optional_int(value: object) -> int | None:
+    """Convert SQL query values into optional integers."""
+
+    return value if isinstance(value, int) else None
 
 
 def discover_database_schema(
@@ -144,3 +179,164 @@ def try_discover_database_schema(
         return discover_database_schema(connection, settings), None
     except (SQLAlchemyError, ValueError) as error:
         return None, f"Database schema discovery failed: {error.__class__.__name__}"
+
+
+def discover_database_routines(
+    connection: DatabaseConnection,
+    settings: Settings,
+) -> DatabaseRoutinesMetadata:
+    """Discover stored procedures and functions from a target database."""
+
+    url = build_sqlalchemy_url(connection, settings)
+    engine: Engine | None = None
+    try:
+        engine = create_engine(url, pool_pre_ping=True)
+        if connection.provider_type == DatabaseProviderType.POSTGRESQL:
+            routines = _discover_postgresql_routines(engine)
+        elif connection.provider_type == DatabaseProviderType.MYSQL:
+            routines = _discover_mysql_routines(engine)
+        elif connection.provider_type == DatabaseProviderType.SQLITE:
+            routines = []
+        else:
+            raise ValueError(f"Unsupported database provider: {connection.provider_type.value}")
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+    return DatabaseRoutinesMetadata(routines=routines)
+
+
+def _discover_postgresql_routines(engine: Engine) -> list[DatabaseRoutineMetadata]:
+    """Discover PostgreSQL routines from information_schema."""
+
+    with engine.connect() as connection:
+        routine_rows = connection.execute(
+            text(
+                """
+                SELECT routine_schema, routine_name, routine_type, data_type
+                FROM information_schema.routines
+                WHERE routine_schema NOT IN ('pg_catalog', 'information_schema')
+                ORDER BY routine_schema, routine_name
+                """
+            )
+        ).mappings()
+        parameter_rows = connection.execute(
+            text(
+                """
+                SELECT specific_schema, specific_name, parameter_name, data_type,
+                       parameter_mode, ordinal_position
+                FROM information_schema.parameters
+                WHERE specific_schema NOT IN ('pg_catalog', 'information_schema')
+                ORDER BY specific_schema, specific_name, ordinal_position
+                """
+            )
+        ).mappings()
+
+        parameters_by_routine = _group_parameters_by_routine(parameter_rows)
+        return [
+            _routine_from_row(
+                row,
+                schema_key="routine_schema",
+                name_key="routine_name",
+                type_key="routine_type",
+                return_type_key="data_type",
+                parameters=parameters_by_routine.get(
+                    (_optional_string(row.get("routine_schema")), str(row["routine_name"])),
+                    [],
+                ),
+            )
+            for row in routine_rows
+        ]
+
+
+def _discover_mysql_routines(engine: Engine) -> list[DatabaseRoutineMetadata]:
+    """Discover MySQL routines from information_schema."""
+
+    with engine.connect() as connection:
+        routine_rows = connection.execute(
+            text(
+                """
+                SELECT routine_schema, routine_name, routine_type, data_type
+                FROM information_schema.routines
+                WHERE routine_schema = DATABASE()
+                ORDER BY routine_schema, routine_name
+                """
+            )
+        ).mappings()
+        parameter_rows = connection.execute(
+            text(
+                """
+                SELECT specific_schema, specific_name, parameter_name, data_type,
+                       parameter_mode, ordinal_position
+                FROM information_schema.parameters
+                WHERE specific_schema = DATABASE()
+                ORDER BY specific_schema, specific_name, ordinal_position
+                """
+            )
+        ).mappings()
+
+        parameters_by_routine = _group_parameters_by_routine(parameter_rows)
+        return [
+            _routine_from_row(
+                row,
+                schema_key="routine_schema",
+                name_key="routine_name",
+                type_key="routine_type",
+                return_type_key="data_type",
+                parameters=parameters_by_routine.get(
+                    (_optional_string(row.get("routine_schema")), str(row["routine_name"])),
+                    [],
+                ),
+            )
+            for row in routine_rows
+        ]
+
+
+def _group_parameters_by_routine(
+    parameter_rows: Iterable[RowMapping],
+) -> dict[tuple[str | None, str], list[DatabaseRoutineParameterMetadata]]:
+    """Group information_schema parameter rows by routine identifier."""
+
+    parameters_by_routine: dict[tuple[str | None, str], list[DatabaseRoutineParameterMetadata]] = {}
+    for row in parameter_rows:
+        routine_key = (_optional_string(row.get("specific_schema")), str(row["specific_name"]))
+        parameters_by_routine.setdefault(routine_key, []).append(
+            DatabaseRoutineParameterMetadata(
+                name=_optional_string(row.get("parameter_name")),
+                data_type=_optional_string(row.get("data_type")),
+                mode=_optional_string(row.get("parameter_mode")),
+                ordinal_position=_optional_int(row.get("ordinal_position")),
+            )
+        )
+    return parameters_by_routine
+
+
+def _routine_from_row(
+    row: RowMapping,
+    schema_key: str,
+    name_key: str,
+    type_key: str,
+    return_type_key: str,
+    parameters: list[DatabaseRoutineParameterMetadata],
+) -> DatabaseRoutineMetadata:
+    """Convert an information_schema routine row into routine metadata."""
+
+    return DatabaseRoutineMetadata(
+        schema_name=_optional_string(row.get(schema_key)),
+        name=str(row[name_key]),
+        routine_type=str(row[type_key]),
+        return_type=_optional_string(row.get(return_type_key)),
+        parameters=parameters,
+    )
+
+
+def try_discover_database_routines(
+    connection: DatabaseConnection,
+    settings: Settings,
+) -> tuple[DatabaseRoutinesMetadata | None, str | None]:
+    """Discover database routines and return an error message instead of raising."""
+
+    try:
+        return discover_database_routines(connection, settings), None
+    except (SQLAlchemyError, ValueError) as error:
+        return None, f"Database routine discovery failed: {error.__class__.__name__}"
