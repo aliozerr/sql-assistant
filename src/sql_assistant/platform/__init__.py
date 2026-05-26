@@ -35,9 +35,16 @@ from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
     create_llm_provider_connection,
     decrypt_llm_provider_api_key,
+    get_llm_provider_connection,
     get_llm_provider_connection_by_name,
     list_llm_provider_connections,
     normalize_connection_name,
+)
+from sql_assistant.platform.llm_provider_test_service import (
+    LLMProviderTestRequest,
+    LLMProviderTestResult,
+    build_llm_provider_test_request,
+    check_llm_provider_connection,
 )
 from sql_assistant.platform.models import (
     AuditLog,
@@ -95,6 +102,8 @@ __all__ = [
     "DuplicateWorkspaceSlugError",
     "ChatSession",
     "LLMProviderConnection",
+    "LLMProviderTestRequest",
+    "LLMProviderTestResult",
     "LLMProviderType",
     "PlatformRole",
     "RefreshToken",
@@ -106,7 +115,9 @@ __all__ = [
     "WorkspaceRole",
     "WORKSPACE_ROLE_RANKS",
     "build_sqlalchemy_url",
+    "build_llm_provider_test_request",
     "check_database_connection",
+    "check_llm_provider_connection",
     "create_audit_log",
     "create_database_connection",
     "create_llm_provider_connection",
@@ -118,6 +129,7 @@ __all__ = [
     "discover_database_schema",
     "get_database_connection",
     "get_database_connection_by_name",
+    "get_llm_provider_connection",
     "get_llm_provider_connection_by_name",
     "get_workspace_by_id",
     "get_workspace_by_slug",

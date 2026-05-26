@@ -64,6 +64,13 @@ class LLMProviderConnectionResponse(BaseModel):
     updated_at: datetime
 
 
+class LLMProviderConnectionTestResponse(BaseModel):
+    """LLM provider connection health check result returned by test endpoints."""
+
+    is_successful: bool
+    message: str
+
+
 class DatabaseConnectionCreateRequest(BaseModel):
     """Payload for creating a workspace-scoped database connection."""
 

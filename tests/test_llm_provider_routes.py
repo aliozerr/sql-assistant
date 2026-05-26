@@ -12,6 +12,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.llm_provider_test_service import LLMProviderTestResult
 from sql_assistant.platform.models import AuditLog
 
 
@@ -198,3 +199,66 @@ def test_create_llm_provider_connection_rejects_workspace_non_member(
     )
 
     assert response.status_code == 403
+
+
+def test_test_llm_provider_connection_returns_result_and_audit_log(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI",
+            "provider_type": "openai",
+            "api_key": "sk-test-secret",
+        },
+        headers=auth_headers(token),
+    )
+    llm_provider_connection_id = create_response.json()["id"]
+
+    def fake_check_llm_provider_connection(*_args: object) -> LLMProviderTestResult:
+        """Return a deterministic provider check result for route tests."""
+
+        return LLMProviderTestResult(
+            is_successful=True,
+            message="LLM provider connection succeeded.",
+        )
+
+    monkeypatch.setattr(
+        "sql_assistant.api.routes.workspaces.check_llm_provider_connection",
+        fake_check_llm_provider_connection,
+    )
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers/{llm_provider_connection_id}/test",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "is_successful": True,
+        "message": "LLM provider connection succeeded.",
+    }
+    audit_log = session.query(AuditLog).filter_by(event_type="llm_provider_connection.tested").one()
+    assert audit_log.metadata_json == {
+        "llm_provider_connection_id": llm_provider_connection_id,
+        "is_successful": True,
+    }
+
+
+def test_test_llm_provider_connection_returns_404_for_missing_connection(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers/"
+        "00000000-0000-0000-0000-000000000000/test",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404

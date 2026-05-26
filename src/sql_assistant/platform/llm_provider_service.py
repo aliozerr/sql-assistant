@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,6 +31,20 @@ def get_llm_provider_connection_by_name(
     statement = select(LLMProviderConnection).where(
         LLMProviderConnection.workspace_id == workspace.id,
         LLMProviderConnection.name == normalized_name,
+    )
+    return session.scalars(statement).one_or_none()
+
+
+def get_llm_provider_connection(
+    session: Session,
+    workspace: Workspace,
+    llm_provider_connection_id: UUID,
+) -> LLMProviderConnection | None:
+    """Return an LLM provider connection by workspace and id."""
+
+    statement = select(LLMProviderConnection).where(
+        LLMProviderConnection.workspace_id == workspace.id,
+        LLMProviderConnection.id == llm_provider_connection_id,
     )
     return session.scalars(statement).one_or_none()
 
