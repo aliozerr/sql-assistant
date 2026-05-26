@@ -228,7 +228,7 @@ def test_test_llm_provider_connection_returns_result_and_audit_log(
         )
 
     monkeypatch.setattr(
-        "sql_assistant.api.routes.workspaces.check_llm_provider_connection",
+        "sql_assistant.api.routes.llm_providers.check_llm_provider_connection",
         fake_check_llm_provider_connection,
     )
 
