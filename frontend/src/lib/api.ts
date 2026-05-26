@@ -1,0 +1,85 @@
+import type { AuthResponse, User } from "../types";
+
+const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export function getApiBaseUrl(): string {
+  return import.meta.env.VITE_API_BASE_URL ?? DEFAULT_API_BASE_URL;
+}
+
+export function buildApiUrl(path: string, baseUrl = getApiBaseUrl()): string {
+  const normalizedBaseUrl = baseUrl.replace(/\/+$/, "");
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return `${normalizedBaseUrl}${normalizedPath}`;
+}
+
+export function extractApiErrorMessage(body: unknown): string {
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "detail" in body &&
+    typeof body.detail === "string"
+  ) {
+    return body.detail;
+  }
+  return "Request failed. Please try again.";
+}
+
+async function request<TResponse>(
+  path: string,
+  options: RequestInit = {},
+): Promise<TResponse> {
+  const response = await fetch(buildApiUrl(path), {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+  const body: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new ApiError(response.status, extractApiErrorMessage(body));
+  }
+
+  return body as TResponse;
+}
+
+export function login(email: string, password: string): Promise<AuthResponse> {
+  return request<AuthResponse>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function register(
+  email: string,
+  password: string,
+  fullName: string | null,
+): Promise<AuthResponse> {
+  return request<AuthResponse>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({
+      email,
+      password,
+      full_name: fullName,
+    }),
+  });
+}
+
+export function getCurrentUser(accessToken: string): Promise<User> {
+  return request<User>("/auth/me", {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+}
