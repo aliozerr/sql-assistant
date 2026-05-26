@@ -174,3 +174,44 @@ class DatabaseRoutinesMetadataResponse(BaseModel):
     """Database routine metadata returned by routine discovery endpoints."""
 
     routines: list[DatabaseRoutineMetadataResponse]
+
+
+class ConnectionFieldCapabilityResponse(BaseModel):
+    """Single frontend field definition for a provider connection form."""
+
+    key: str
+    label: str
+    field_type: str
+    required: bool
+    secret: bool
+    default_value: str | None = None
+
+
+class LLMProviderCapabilityResponse(BaseModel):
+    """Supported LLM provider metadata returned by capability endpoints."""
+
+    provider_type: LLMProviderType
+    label: str
+    requires_api_key: bool
+    supports_custom_base_url: bool
+    default_base_url: str | None
+    default_model: str | None
+    fields: list[ConnectionFieldCapabilityResponse]
+
+
+class DatabaseProviderCapabilityResponse(BaseModel):
+    """Supported database provider metadata returned by capability endpoints."""
+
+    provider_type: DatabaseProviderType
+    label: str
+    default_port: int | None
+    supports_schema_discovery: bool
+    supports_routine_discovery: bool
+    fields: list[ConnectionFieldCapabilityResponse]
+
+
+class ProviderCapabilitiesResponse(BaseModel):
+    """Supported provider metadata returned for UI configuration forms."""
+
+    llm_providers: list[LLMProviderCapabilityResponse]
+    database_providers: list[DatabaseProviderCapabilityResponse]
