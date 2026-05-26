@@ -352,6 +352,25 @@ function Dashboard({
   const [activeSection, setActiveSection] = useState<DashboardSectionId>(
     getInitialDashboardSection,
   );
+  const chatSetupRequirements = [
+    {
+      isComplete: llmConnections.length > 0,
+      label: "LLM provider",
+      detail:
+        llmConnections.length > 0
+          ? `${llmConnections.length} provider connected`
+          : "Connect an LLM provider before asking questions.",
+    },
+    {
+      isComplete: databaseConnections.length > 0,
+      label: "Database",
+      detail:
+        databaseConnections.length > 0
+          ? `${databaseConnections.length} database connected`
+          : "Connect a database before running analysis.",
+    },
+  ];
+  const isChatReady = chatSetupRequirements.every((requirement) => requirement.isComplete);
   const [llmForm, setLlmForm] = useState({
     name: "",
     providerType: "openai" as LlmProviderType,
@@ -1462,14 +1481,33 @@ function Dashboard({
                     <MessageSquareText size={22} />
                     <div>
                       <h3>{selectedChatSession.title}</h3>
-                      <p>This session is ready to hold analysis history for the workspace.</p>
+                      <p>
+                        {isChatReady
+                          ? "This session is ready."
+                          : "Complete the workspace setup before starting analysis."}
+                      </p>
                     </div>
                   </div>
-                  <div className="chat-empty-surface">
-                    <p className="empty-state">
-                      Query execution is not enabled for this session yet.
-                    </p>
-                  </div>
+                  {isChatReady ? (
+                    <div className="chat-empty-surface">
+                      <p className="empty-state">No messages yet.</p>
+                    </div>
+                  ) : (
+                    <div className="chat-requirements" aria-label="Chat setup requirements">
+                      {chatSetupRequirements.map((requirement) => (
+                        <div
+                          className={requirement.isComplete ? "complete" : ""}
+                          key={requirement.label}
+                        >
+                          <CheckCircle2 size={17} />
+                          <div>
+                            <strong>{requirement.label}</strong>
+                            <span>{requirement.detail}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </>
               ) : (
                 <p className="empty-state">No chat session selected.</p>

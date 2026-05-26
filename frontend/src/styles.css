@@ -1295,6 +1295,47 @@ h3 {
   text-align: center;
 }
 
+.chat-requirements {
+  display: grid;
+  gap: 10px;
+}
+
+.chat-requirements > div {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+
+.chat-requirements > div.complete {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.chat-requirements svg {
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.chat-requirements > div.complete svg {
+  color: var(--success);
+}
+
+.chat-requirements strong,
+.chat-requirements span {
+  display: block;
+}
+
+.chat-requirements span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
 @media (max-width: 920px) {
   .auth-page,
   .app-shell {
