@@ -938,149 +938,154 @@ function Dashboard({
           </button>
         </header>
 
-        <section className="workspace-layout" id="overview" aria-label="Workspace setup">
-          <section className="workspace-panel" aria-label="Workspace selection">
-            <div className="panel-header">
-              <div>
-                <p className="eyebrow">Workspace</p>
-                <h3>Select or create a workspace</h3>
+        {activeSection === "overview" ? (
+          <section className="workspace-layout" id="overview" aria-label="Workspace setup">
+            <section className="workspace-panel" aria-label="Workspace selection">
+              <div className="panel-header">
+                <div>
+                  <p className="eyebrow">Workspace</p>
+                  <h3>Select or create a workspace</h3>
+                </div>
+                <span>{workspaces.length}</span>
               </div>
-              <span>{workspaces.length}</span>
-            </div>
 
-            {workspaceError ? <p className="form-error">{workspaceError}</p> : null}
+              {workspaceError ? <p className="form-error">{workspaceError}</p> : null}
 
-            <form className="workspace-form" onSubmit={handleCreateWorkspace}>
-              <input
-                aria-label="Workspace name"
-                onChange={(event) => setWorkspaceName(event.target.value)}
-                placeholder="Acme analytics"
-                value={workspaceName}
-              />
-              <button
-                className="primary-button compact"
-                disabled={isCreatingWorkspace || !workspaceName.trim()}
-                type="submit"
-              >
-                <Plus size={17} />
-                {isCreatingWorkspace ? "Creating" : "Create"}
-              </button>
-            </form>
-
-            <div className="workspace-list">
-              {isLoadingWorkspaces ? <p className="empty-state">Loading workspaces...</p> : null}
-              {!isLoadingWorkspaces && workspaces.length === 0 ? (
-                <p className="empty-state">Create your first workspace to continue setup.</p>
-              ) : null}
-              {workspaces.map((workspace) => (
-                <article
-                  className={selectedWorkspace?.id === workspace.id ? "active" : ""}
-                  key={workspace.id}
+              <form className="workspace-form" onSubmit={handleCreateWorkspace}>
+                <input
+                  aria-label="Workspace name"
+                  onChange={(event) => setWorkspaceName(event.target.value)}
+                  placeholder="Acme analytics"
+                  value={workspaceName}
+                />
+                <button
+                  className="primary-button compact"
+                  disabled={isCreatingWorkspace || !workspaceName.trim()}
+                  type="submit"
                 >
-                  <button onClick={() => setSelectedWorkspace(workspace)} type="button">
-                    <span>{getWorkspaceInitials(workspace.name)}</span>
-                    <div>
-                      <strong>{workspace.name}</strong>
-                      <small>{workspace.role}</small>
-                    </div>
-                  </button>
-                  <button
-                    aria-label={`Delete ${workspace.name}`}
-                    className="workspace-delete-button"
-                    disabled={
-                      workspace.role !== "owner" || deletingWorkspaceIds.includes(workspace.id)
-                    }
-                    onClick={() => void handleDeleteWorkspace(workspace)}
-                    type="button"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </article>
-              ))}
-            </div>
-          </section>
+                  <Plus size={17} />
+                  {isCreatingWorkspace ? "Creating" : "Create"}
+                </button>
+              </form>
 
-          <section className="workspace-summary" aria-label="Selected workspace summary">
-            <p className="eyebrow">Selected workspace</p>
-            {selectedWorkspace ? (
-              <>
-                <div className="workspace-hero">
-                  <span>{getWorkspaceInitials(selectedWorkspace.name)}</span>
+              <div className="workspace-list">
+                {isLoadingWorkspaces ? <p className="empty-state">Loading workspaces...</p> : null}
+                {!isLoadingWorkspaces && workspaces.length === 0 ? (
+                  <p className="empty-state">Create your first workspace to continue setup.</p>
+                ) : null}
+                {workspaces.map((workspace) => (
+                  <article
+                    className={selectedWorkspace?.id === workspace.id ? "active" : ""}
+                    key={workspace.id}
+                  >
+                    <button onClick={() => setSelectedWorkspace(workspace)} type="button">
+                      <span>{getWorkspaceInitials(workspace.name)}</span>
+                      <div>
+                        <strong>{workspace.name}</strong>
+                        <small>{workspace.role}</small>
+                      </div>
+                    </button>
+                    <button
+                      aria-label={`Delete ${workspace.name}`}
+                      className="workspace-delete-button"
+                      disabled={
+                        workspace.role !== "owner" || deletingWorkspaceIds.includes(workspace.id)
+                      }
+                      onClick={() => void handleDeleteWorkspace(workspace)}
+                      type="button"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="workspace-summary" aria-label="Selected workspace summary">
+              <p className="eyebrow">Selected workspace</p>
+              {selectedWorkspace ? (
+                <>
+                  <div className="workspace-hero">
+                    <span>{getWorkspaceInitials(selectedWorkspace.name)}</span>
+                    <div>
+                      <h2>{selectedWorkspace.name}</h2>
+                      <p>{selectedWorkspace.slug}</p>
+                    </div>
+                  </div>
+                  <div className="workspace-summary-details">
+                    <div>
+                      <strong>{llmConnections.length}</strong>
+                      <span>LLM providers</span>
+                    </div>
+                    <div>
+                      <strong>{databaseConnections.length}</strong>
+                      <span>Databases</span>
+                    </div>
+                    <div>
+                      <strong>{chatSessions.length}</strong>
+                      <span>Chat sessions</span>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="empty-state">No workspace selected yet.</p>
+              )}
+            </section>
+          </section>
+        ) : null}
+
+        {activeSection === "connections" ? (
+          <section className="connection-setup" id="connections" aria-label="Connection setup">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">Connections</p>
+                <h3>Connect providers for {selectedWorkspace?.name ?? "a workspace"}</h3>
+              </div>
+              {isLoadingConnections ? <span>Loading</span> : null}
+            </div>
+
+            {connectionError ? <p className="form-error">{connectionError}</p> : null}
+
+            <div className="connection-grid">
+              <form className="connection-card" onSubmit={handleCreateLlmConnection}>
+                <div className="connection-card-header">
+                  <span>
+                    <Sparkles size={18} />
+                  </span>
                   <div>
-                    <h2>{selectedWorkspace.name}</h2>
-                    <p>{selectedWorkspace.slug}</p>
+                    <h3>LLM provider</h3>
+                    <p>{llmConnections.length} connected</p>
                   </div>
                 </div>
-                <div className="summary-steps">
-                  <SetupCard
-                    icon={<CheckCircle2 size={20} />}
-                    label="Workspace ready"
-                    text="Provider and database connections will be scoped here."
+
+                <label>
+                  Name
+                  <input
+                    onChange={(event) => setLlmForm({ ...llmForm, name: event.target.value })}
+                    placeholder="OpenAI production"
+                    required
+                    value={llmForm.name}
                   />
-                  <SetupCard
-                    icon={<Sparkles size={20} />}
-                    label="Workspace scope"
-                    text="Connections, metadata, audit logs, and chat sessions stay isolated here."
-                  />
-                </div>
-              </>
-            ) : (
-              <p className="empty-state">No workspace selected yet.</p>
-            )}
-          </section>
-        </section>
+                </label>
 
-        <section className="connection-setup" id="connections" aria-label="Connection setup">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Connections</p>
-              <h3>Connect providers for {selectedWorkspace?.name ?? "a workspace"}</h3>
-            </div>
-            {isLoadingConnections ? <span>Loading</span> : null}
-          </div>
-
-          {connectionError ? <p className="form-error">{connectionError}</p> : null}
-
-          <div className="connection-grid">
-            <form className="connection-card" onSubmit={handleCreateLlmConnection}>
-              <div className="connection-card-header">
-                <span>
-                  <Sparkles size={18} />
-                </span>
-                <div>
-                  <h3>LLM provider</h3>
-                  <p>{llmConnections.length} connected</p>
-                </div>
-              </div>
-
-              <label>
-                Name
-                <input
-                  onChange={(event) => setLlmForm({ ...llmForm, name: event.target.value })}
-                  placeholder="OpenAI production"
-                  required
-                  value={llmForm.name}
-                />
-              </label>
-
-              <label>
-                Provider
-                <select
-                  onChange={(event) =>
-                    setLlmForm({
-                      ...llmForm,
-                      providerType: event.target.value as LlmProviderType,
-                    })
-                  }
-                  value={llmForm.providerType}
-                >
-                  {(capabilities?.llm_providers ?? []).map((provider) => (
-                    <option key={provider.provider_type} value={provider.provider_type}>
-                      {provider.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <label>
+                  Provider
+                  <select
+                    onChange={(event) =>
+                      setLlmForm({
+                        ...llmForm,
+                        providerType: event.target.value as LlmProviderType,
+                      })
+                    }
+                    value={llmForm.providerType}
+                  >
+                    {(capabilities?.llm_providers ?? []).map((provider) => (
+                      <option key={provider.provider_type} value={provider.provider_type}>
+                        {provider.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
               <label>
                 API key
@@ -1281,7 +1286,10 @@ function Dashboard({
           </div>
         </section>
 
-        <section className="metadata-section" id="metadata" aria-label="Database metadata">
+        ) : null}
+
+        {activeSection === "metadata" ? (
+          <section className="metadata-section" id="metadata" aria-label="Database metadata">
           <div className="section-heading">
             <div>
               <p className="eyebrow">Metadata</p>
@@ -1330,9 +1338,11 @@ function Dashboard({
             <SchemaPanel schema={databaseSchema} />
             <RoutinesPanel routines={databaseRoutines} />
           </div>
-        </section>
+          </section>
+        ) : null}
 
-        <section className="audit-section" id="audit" aria-label="Workspace audit logs">
+        {activeSection === "audit" ? (
+          <section className="audit-section" id="audit" aria-label="Workspace audit logs">
           <div className="section-heading">
             <div>
               <p className="eyebrow">Audit logs</p>
@@ -1344,9 +1354,11 @@ function Dashboard({
           {auditLogError ? <p className="form-error">{auditLogError}</p> : null}
 
           <AuditLogList logs={auditLogs} />
-        </section>
+          </section>
+        ) : null}
 
-        <section className="chat-section" id="chat" aria-label="Chat sessions">
+        {activeSection === "chat" ? (
+          <section className="chat-section" id="chat" aria-label="Chat sessions">
           <div className="section-heading">
             <div>
               <p className="eyebrow">Chat</p>
@@ -1419,45 +1431,10 @@ function Dashboard({
               )}
             </article>
           </div>
-        </section>
-
-        <section className="status-grid" aria-label="Setup status">
-          <SetupCard
-            icon={<CheckCircle2 size={20} />}
-            label="Authentication"
-            text="JWT access and refresh token flow is connected."
-          />
-          <SetupCard
-            icon={<Sparkles size={20} />}
-            label="Connections"
-            text="Provider and database connection management is available."
-          />
-          <SetupCard
-            icon={<Database size={20} />}
-            label="Backend"
-            text="Provider, database, metadata, and audit endpoints are ready."
-          />
-        </section>
+          </section>
+        ) : null}
       </section>
     </main>
-  );
-}
-
-function SetupCard({
-  icon,
-  label,
-  text,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  text: string;
-}) {
-  return (
-    <article className="setup-card">
-      <span>{icon}</span>
-      <h3>{label}</h3>
-      <p>{text}</p>
-    </article>
   );
 }
 
