@@ -60,7 +60,7 @@ def test_register_creates_user_and_returns_access_token(
         "/auth/register",
         json={
             "email": " ADA@Example.COM ",
-            "password": "correct-password",
+            "password": "Correct-password1!",
             "full_name": "Ada Lovelace",
         },
     )
@@ -76,16 +76,26 @@ def test_register_creates_user_and_returns_access_token(
 
 
 def test_register_rejects_duplicate_email(client: TestClient) -> None:
-    payload = {"email": "ada@example.com", "password": "correct-password"}
+    payload = {"email": "ada@example.com", "password": "Correct-password1!"}
 
     first_response = client.post("/auth/register", json=payload)
     duplicate_response = client.post(
         "/auth/register",
-        json={"email": " ADA@EXAMPLE.COM ", "password": "correct-password"},
+        json={"email": " ADA@EXAMPLE.COM ", "password": "Correct-password1!"},
     )
 
     assert first_response.status_code == 201
     assert duplicate_response.status_code == 409
+
+
+def test_register_rejects_weak_password(client: TestClient) -> None:
+    response = client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "weak-password"},
+    )
+
+    assert response.status_code == 400
+    assert "uppercase letter" in response.json()["detail"]
 
 
 def test_login_returns_access_token_for_valid_credentials(
@@ -94,12 +104,12 @@ def test_login_returns_access_token_for_valid_credentials(
 ) -> None:
     client.post(
         "/auth/register",
-        json={"email": "ada@example.com", "password": "correct-password"},
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
     )
 
     response = client.post(
         "/auth/login",
-        json={"email": " ADA@EXAMPLE.COM ", "password": "correct-password"},
+        json={"email": " ADA@EXAMPLE.COM ", "password": "Correct-password1!"},
     )
 
     assert response.status_code == 200
@@ -112,7 +122,7 @@ def test_login_returns_access_token_for_valid_credentials(
 def test_login_rejects_invalid_password(client: TestClient) -> None:
     client.post(
         "/auth/register",
-        json={"email": "ada@example.com", "password": "correct-password"},
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
     )
 
     response = client.post(
@@ -126,7 +136,7 @@ def test_login_rejects_invalid_password(client: TestClient) -> None:
 def test_refresh_rotates_refresh_token_and_returns_new_token_pair(client: TestClient) -> None:
     register_response = client.post(
         "/auth/register",
-        json={"email": "ada@example.com", "password": "correct-password"},
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
     )
     old_refresh_token = register_response.json()["refresh_token"]
 
@@ -150,7 +160,7 @@ def test_refresh_rejects_invalid_refresh_token(client: TestClient) -> None:
 def test_logout_revokes_refresh_token(client: TestClient, session: Session) -> None:
     register_response = client.post(
         "/auth/register",
-        json={"email": "ada@example.com", "password": "correct-password"},
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
     )
     refresh_token = register_response.json()["refresh_token"]
 
@@ -173,7 +183,7 @@ def test_logout_returns_false_for_unknown_refresh_token(client: TestClient) -> N
 def test_me_returns_current_user_with_bearer_token(client: TestClient) -> None:
     register_response = client.post(
         "/auth/register",
-        json={"email": "ada@example.com", "password": "correct-password"},
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
     )
     token = register_response.json()["access_token"]
 

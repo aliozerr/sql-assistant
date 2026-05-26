@@ -68,7 +68,7 @@ def test_discover_database_schema_returns_tables_columns_and_keys(
         )
         connection.execute(text("CREATE INDEX ix_orders_customer_id ON orders(customer_id)"))
 
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     database_connection = create_database_connection(
         session,
@@ -103,7 +103,7 @@ def test_try_discover_database_schema_returns_failure_for_unsupported_provider(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     database_connection = create_database_connection(
         session,
@@ -130,7 +130,7 @@ def test_discover_database_routines_returns_empty_list_for_sqlite(
     with target_engine.begin() as connection:
         connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
 
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     database_connection = create_database_connection(
         session,
@@ -150,7 +150,7 @@ def test_try_discover_database_routines_returns_failure_for_unsupported_provider
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     database_connection = create_database_connection(
         session,

@@ -19,10 +19,10 @@ TEST_SECRET = "test-secret-with-at-least-32-bytes"
 
 
 def test_hash_password_creates_verifiable_non_plaintext_hash() -> None:
-    hashed_password = hash_password("correct-password")
+    hashed_password = hash_password("Correct-password1!")
 
-    assert hashed_password != "correct-password"
-    assert verify_password("correct-password", hashed_password) is True
+    assert hashed_password != "Correct-password1!"
+    assert verify_password("Correct-password1!", hashed_password) is True
     assert verify_password("wrong-password", hashed_password) is False
 
 

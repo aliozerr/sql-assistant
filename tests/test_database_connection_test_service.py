@@ -36,7 +36,7 @@ def test_build_sqlalchemy_url_creates_postgresql_url(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_database_connection(
         session,
@@ -65,7 +65,7 @@ def test_build_sqlalchemy_url_creates_mysql_url(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_database_connection(
         session,
@@ -94,7 +94,7 @@ def test_test_database_connection_succeeds_for_sqlite_memory_database(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_database_connection(
         session,
@@ -115,7 +115,7 @@ def test_test_database_connection_returns_failure_for_unsupported_provider(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_database_connection(
         session,

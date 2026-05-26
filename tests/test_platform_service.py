@@ -39,7 +39,7 @@ def test_slugify_workspace_name_returns_url_safe_slug() -> None:
 
 
 def test_create_workspace_assigns_owner_membership(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
 
     workspace = create_workspace(session, owner=owner, name=" Ada Analytics Team ")
 
@@ -50,7 +50,7 @@ def test_create_workspace_assigns_owner_membership(session: Session) -> None:
 
 
 def test_create_workspace_accepts_custom_slug(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
 
     workspace = create_workspace(
         session,
@@ -63,7 +63,7 @@ def test_create_workspace_accepts_custom_slug(session: Session) -> None:
 
 
 def test_create_workspace_rejects_duplicate_slug(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
     create_workspace(session, owner=owner, name="Ada Analytics Team")
 
     with pytest.raises(DuplicateWorkspaceSlugError):
@@ -71,7 +71,7 @@ def test_create_workspace_rejects_duplicate_slug(session: Session) -> None:
 
 
 def test_get_workspace_by_slug_uses_slugified_lookup(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics Team")
 
     found_workspace = get_workspace_by_slug(session, " ADA analytics team! ")
@@ -80,7 +80,7 @@ def test_get_workspace_by_slug_uses_slugified_lookup(session: Session) -> None:
 
 
 def test_get_workspace_by_id_returns_existing_workspace(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics Team")
 
     found_workspace = get_workspace_by_id(session, workspace.id)
@@ -89,8 +89,8 @@ def test_get_workspace_by_id_returns_existing_workspace(session: Session) -> Non
 
 
 def test_list_user_workspaces_returns_only_joined_workspaces(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
-    other_user = create_user(session, email="grace@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
+    other_user = create_user(session, email="grace@example.com", password="Correct-password1!")
     first_workspace = create_workspace(session, owner=owner, name="First Team")
     second_workspace = create_workspace(session, owner=owner, name="Second Team")
     create_workspace(session, owner=other_user, name="Other Team")

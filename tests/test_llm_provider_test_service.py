@@ -37,7 +37,7 @@ def test_build_llm_provider_test_request_creates_openai_request(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -58,7 +58,7 @@ def test_build_llm_provider_test_request_requires_openai_compatible_base_url(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -77,7 +77,7 @@ def test_check_llm_provider_connection_returns_success_for_successful_response(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -99,7 +99,7 @@ def test_check_llm_provider_connection_returns_failure_for_http_error(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,

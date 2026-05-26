@@ -357,6 +357,34 @@ h3 {
   line-height: 1.4;
 }
 
+.password-checklist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: -4px;
+}
+
+.password-checklist div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.password-checklist svg {
+  color: #a7b2c3;
+}
+
+.password-checklist .met {
+  color: var(--success);
+}
+
+.password-checklist .met svg {
+  color: var(--success);
+}
+
 .primary-button,
 .ghost-button {
   display: inline-flex;
@@ -546,6 +574,10 @@ h3 {
 
   h1 {
     font-size: 3rem;
+  }
+
+  .password-checklist {
+    grid-template-columns: 1fr;
   }
 
   .topbar {

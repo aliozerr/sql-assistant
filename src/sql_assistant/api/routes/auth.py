@@ -21,7 +21,12 @@ from sql_assistant.auth.schemas import (
     UserResponse,
 )
 from sql_assistant.auth.security import create_access_token
-from sql_assistant.auth.service import DuplicateUserEmailError, authenticate_user, create_user
+from sql_assistant.auth.service import (
+    DuplicateUserEmailError,
+    WeakPasswordError,
+    authenticate_user,
+    create_user,
+)
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
@@ -73,6 +78,11 @@ def register(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A user with this email already exists.",
+        ) from error
+    except WeakPasswordError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
         ) from error
 
     create_audit_log(session, event_type="auth.registered", user=user)

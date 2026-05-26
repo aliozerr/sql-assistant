@@ -55,7 +55,7 @@ def register_and_get_token(client: TestClient, email: str = "ada@example.com") -
 
     response = client.post(
         "/auth/register",
-        json={"email": email, "password": "correct-password"},
+        json={"email": email, "password": "Correct-password1!"},
     )
     return str(response.json()["access_token"])
 

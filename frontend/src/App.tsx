@@ -13,6 +13,7 @@ import {
 import { FormEvent, useState } from "react";
 
 import { ApiError, login, register } from "./lib/api";
+import { getPasswordRequirements, isPasswordPolicySatisfied } from "./lib/passwordPolicy";
 import type { AuthMode, User } from "./types";
 
 type AuthState = {
@@ -47,6 +48,9 @@ function AuthScreen({
   const [fullName, setFullName] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const passwordRequirements = getPasswordRequirements(password);
+  const canSubmit =
+    mode === "login" || (password.length > 0 && isPasswordPolicySatisfied(password));
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -174,9 +178,23 @@ function AuthScreen({
             />
           </label>
 
+          {mode === "register" ? (
+            <div className="password-checklist" aria-label="Password requirements">
+              {passwordRequirements.map((requirement) => (
+                <div
+                  className={requirement.isMet ? "met" : ""}
+                  key={requirement.key}
+                >
+                  <CheckCircle2 size={15} />
+                  {requirement.label}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
 
-          <button className="primary-button" disabled={isSubmitting} type="submit">
+          <button className="primary-button" disabled={isSubmitting || !canSubmit} type="submit">
             {isSubmitting ? "Working..." : authModeLabels[mode]}
             <ArrowRight size={18} />
           </button>
