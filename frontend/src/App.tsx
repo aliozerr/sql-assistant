@@ -61,6 +61,23 @@ const authModeLabels: Record<AuthMode, string> = {
   register: "Create account",
 };
 
+const dashboardSections = [
+  { id: "overview", label: "Overview" },
+  { id: "connections", label: "Connections" },
+  { id: "metadata", label: "Metadata" },
+  { id: "audit", label: "Audit logs" },
+  { id: "chat", label: "Chat" },
+] as const;
+
+type DashboardSectionId = (typeof dashboardSections)[number]["id"];
+
+/** Return the dashboard section from the current URL hash when it is known. */
+function getInitialDashboardSection(): DashboardSectionId {
+  const hash = globalThis.location?.hash.replace("#", "");
+  const matchedSection = dashboardSections.find((section) => section.id === hash);
+  return matchedSection?.id ?? "overview";
+}
+
 function App() {
   const [authState, setAuthState] = useState<AuthSession | null>(() => loadRememberedAuth());
 
@@ -138,7 +155,7 @@ function AuthScreen({
           </div>
           <div className="release-pill">
             <Sparkles size={15} />
-            Phase 3 ready foundation
+            Secure workspace console
           </div>
         </div>
 
@@ -330,6 +347,9 @@ function Dashboard({
   const [chatSessionError, setChatSessionError] = useState<string | null>(null);
   const [isLoadingChatSessions, setIsLoadingChatSessions] = useState(false);
   const [isCreatingChatSession, setIsCreatingChatSession] = useState(false);
+  const [activeSection, setActiveSection] = useState<DashboardSectionId>(
+    getInitialDashboardSection,
+  );
   const [llmForm, setLlmForm] = useState({
     name: "",
     providerType: "openai" as LlmProviderType,
@@ -893,13 +913,16 @@ function Dashboard({
           </div>
         </div>
         <nav aria-label="Main navigation">
-          <a className="active" href="#overview">
-            Overview
-          </a>
-          <a href="#connections">Connections</a>
-          <a href="#metadata">Metadata</a>
-          <a href="#audit">Audit logs</a>
-          <a href="#chat">Chat</a>
+          {dashboardSections.map((section) => (
+            <a
+              className={activeSection === section.id ? "active" : ""}
+              href={`#${section.id}`}
+              key={section.id}
+              onClick={() => setActiveSection(section.id)}
+            >
+              {section.label}
+            </a>
+          ))}
         </nav>
       </aside>
 
@@ -915,7 +938,7 @@ function Dashboard({
           </button>
         </header>
 
-        <section className="workspace-layout" aria-label="Workspace setup">
+        <section className="workspace-layout" id="overview" aria-label="Workspace setup">
           <section className="workspace-panel" aria-label="Workspace selection">
             <div className="panel-header">
               <div>
@@ -996,8 +1019,8 @@ function Dashboard({
                   />
                   <SetupCard
                     icon={<Sparkles size={20} />}
-                    label="Next step"
-                    text="Connect an LLM provider and a database in the next slice."
+                    label="Workspace scope"
+                    text="Connections, metadata, audit logs, and chat sessions stay isolated here."
                   />
                 </div>
               </>
@@ -1007,7 +1030,7 @@ function Dashboard({
           </section>
         </section>
 
-        <section className="connection-setup" aria-label="Connection setup">
+        <section className="connection-setup" id="connections" aria-label="Connection setup">
           <div className="section-heading">
             <div>
               <p className="eyebrow">Connections</p>
@@ -1382,13 +1405,12 @@ function Dashboard({
                     <MessageSquareText size={22} />
                     <div>
                       <h3>{selectedChatSession.title}</h3>
-                      <p>SQL generation and message history will attach to this session.</p>
+                      <p>This session is ready to hold analysis history for the workspace.</p>
                     </div>
                   </div>
                   <div className="chat-empty-surface">
                     <p className="empty-state">
-                      The session container is ready. The query pipeline will land in the next
-                      backend slice.
+                      Query execution is not enabled for this session yet.
                     </p>
                   </div>
                 </>
@@ -1407,8 +1429,8 @@ function Dashboard({
           />
           <SetupCard
             icon={<Sparkles size={20} />}
-            label="Next step"
-            text="Workspace and provider setup screens will land in the next slice."
+            label="Connections"
+            text="Provider and database connection management is available."
           />
           <SetupCard
             icon={<Database size={20} />}
