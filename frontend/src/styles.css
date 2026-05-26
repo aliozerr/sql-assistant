@@ -512,6 +512,7 @@ h3 {
   display: grid;
   grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
   gap: 18px;
+  align-items: stretch;
   margin-bottom: 18px;
 }
 
@@ -523,11 +524,12 @@ h3 {
 }
 
 .workspace-panel {
+  display: flex;
+  flex-direction: column;
   padding: 20px;
 }
 
 .workspace-summary {
-  min-height: 320px;
   padding: 24px;
 }
 
@@ -580,7 +582,26 @@ h3 {
 
 .workspace-list {
   display: grid;
+  align-content: start;
   gap: 8px;
+  max-height: 138px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.workspace-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.workspace-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.workspace-list::-webkit-scrollbar-thumb {
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+  background: #c6d0df;
 }
 
 .workspace-list button {
