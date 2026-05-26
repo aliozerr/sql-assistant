@@ -82,6 +82,8 @@ class LLMProviderAdapter(Protocol):
     def build_chat_payload(self, request: LLMChatRequest, api_key: str) -> LLMHTTPPayload:
         """Build provider-specific HTTP payload from a generic chat request."""
 
+        ...
+
 
 class OpenAIChatAdapter:
     """Build OpenAI-compatible chat completion payloads."""
