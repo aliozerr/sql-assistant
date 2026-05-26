@@ -8,15 +8,36 @@ import {
   LogOut,
   MessageSquareText,
   Plus,
+  Server,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 
-import { ApiError, createWorkspace, listWorkspaces, login, register } from "./lib/api";
+import {
+  ApiError,
+  createDatabaseConnection,
+  createLlmProviderConnection,
+  createWorkspace,
+  getProviderCapabilities,
+  listDatabaseConnections,
+  listLlmProviderConnections,
+  listWorkspaces,
+  login,
+  register,
+} from "./lib/api";
 import { getPasswordRequirements, isPasswordPolicySatisfied } from "./lib/passwordPolicy";
 import { getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
-import type { AuthMode, User, Workspace } from "./types";
+import type {
+  AuthMode,
+  DatabaseConnection,
+  DatabaseProviderType,
+  LlmProviderConnection,
+  LlmProviderType,
+  ProviderCapabilities,
+  User,
+  Workspace,
+} from "./types";
 
 type AuthState = {
   accessToken: string;
@@ -242,6 +263,30 @@ function Dashboard({
   const [isLoadingWorkspaces, setIsLoadingWorkspaces] = useState(true);
   const [isCreatingWorkspace, setIsCreatingWorkspace] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [capabilities, setCapabilities] = useState<ProviderCapabilities | null>(null);
+  const [llmConnections, setLlmConnections] = useState<LlmProviderConnection[]>([]);
+  const [databaseConnections, setDatabaseConnections] = useState<DatabaseConnection[]>([]);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [isLoadingConnections, setIsLoadingConnections] = useState(false);
+  const [isSavingLlmConnection, setIsSavingLlmConnection] = useState(false);
+  const [isSavingDatabaseConnection, setIsSavingDatabaseConnection] = useState(false);
+  const [llmForm, setLlmForm] = useState({
+    name: "",
+    providerType: "openai" as LlmProviderType,
+    apiKey: "",
+    baseUrl: "",
+    defaultModel: "",
+  });
+  const [databaseForm, setDatabaseForm] = useState({
+    name: "",
+    providerType: "postgresql" as DatabaseProviderType,
+    databaseName: "",
+    host: "",
+    port: "",
+    username: "",
+    password: "",
+    sslMode: "",
+  });
 
   useEffect(() => {
     let isMounted = true;
@@ -283,6 +328,87 @@ function Dashboard({
     };
   }, [authState.accessToken]);
 
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadCapabilities() {
+      try {
+        const providerCapabilities = await getProviderCapabilities();
+        if (!isMounted) {
+          return;
+        }
+        setCapabilities(providerCapabilities);
+        setLlmForm((currentForm) => ({
+          ...currentForm,
+          providerType: providerCapabilities.llm_providers[0]?.provider_type ?? "openai",
+        }));
+        setDatabaseForm((currentForm) => ({
+          ...currentForm,
+          providerType: providerCapabilities.database_providers[0]?.provider_type ?? "postgresql",
+        }));
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setConnectionError(
+          error instanceof ApiError ? error.message : "Could not load provider options.",
+        );
+      }
+    }
+
+    void loadCapabilities();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadConnections(workspace: Workspace) {
+      setConnectionError(null);
+      setIsLoadingConnections(true);
+
+      try {
+        const [llmConnectionList, databaseConnectionList] = await Promise.all([
+          listLlmProviderConnections(authState.accessToken, workspace.id),
+          listDatabaseConnections(authState.accessToken, workspace.id),
+        ]);
+        if (!isMounted) {
+          return;
+        }
+        setLlmConnections(llmConnectionList);
+        setDatabaseConnections(databaseConnectionList);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setConnectionError(
+          error instanceof ApiError ? error.message : "Could not load connections.",
+        );
+      } finally {
+        if (isMounted) {
+          setIsLoadingConnections(false);
+        }
+      }
+    }
+
+    if (selectedWorkspace === null) {
+      setLlmConnections([]);
+      setDatabaseConnections([]);
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadConnections(selectedWorkspace);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [authState.accessToken, selectedWorkspace]);
+
   async function handleCreateWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmedName = workspaceName.trim();
@@ -305,6 +431,88 @@ function Dashboard({
       );
     } finally {
       setIsCreatingWorkspace(false);
+    }
+  }
+
+  async function handleCreateLlmConnection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (selectedWorkspace === null) {
+      return;
+    }
+
+    setConnectionError(null);
+    setIsSavingLlmConnection(true);
+
+    try {
+      const connection = await createLlmProviderConnection(
+        authState.accessToken,
+        selectedWorkspace.id,
+        {
+          name: llmForm.name.trim(),
+          provider_type: llmForm.providerType,
+          api_key: llmForm.apiKey,
+          base_url: llmForm.baseUrl.trim() || null,
+          default_model: llmForm.defaultModel.trim() || null,
+        },
+      );
+      setLlmConnections((currentConnections) => [...currentConnections, connection]);
+      setLlmForm((currentForm) => ({
+        ...currentForm,
+        name: "",
+        apiKey: "",
+        baseUrl: "",
+        defaultModel: "",
+      }));
+    } catch (error) {
+      setConnectionError(
+        error instanceof ApiError ? error.message : "Could not save LLM provider.",
+      );
+    } finally {
+      setIsSavingLlmConnection(false);
+    }
+  }
+
+  async function handleCreateDatabaseConnection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (selectedWorkspace === null) {
+      return;
+    }
+
+    setConnectionError(null);
+    setIsSavingDatabaseConnection(true);
+
+    try {
+      const connection = await createDatabaseConnection(
+        authState.accessToken,
+        selectedWorkspace.id,
+        {
+          name: databaseForm.name.trim(),
+          provider_type: databaseForm.providerType,
+          database_name: databaseForm.databaseName.trim(),
+          host: databaseForm.host.trim() || null,
+          port: databaseForm.port ? Number(databaseForm.port) : null,
+          username: databaseForm.username.trim() || null,
+          password: databaseForm.password || null,
+          ssl_mode: databaseForm.sslMode.trim() || null,
+        },
+      );
+      setDatabaseConnections((currentConnections) => [...currentConnections, connection]);
+      setDatabaseForm((currentForm) => ({
+        ...currentForm,
+        name: "",
+        databaseName: "",
+        host: "",
+        port: "",
+        username: "",
+        password: "",
+        sslMode: "",
+      }));
+    } catch (error) {
+      setConnectionError(
+        error instanceof ApiError ? error.message : "Could not save database connection.",
+      );
+    } finally {
+      setIsSavingDatabaseConnection(false);
     }
   }
 
@@ -423,6 +631,243 @@ function Dashboard({
           </section>
         </section>
 
+        <section className="connection-setup" aria-label="Connection setup">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Connections</p>
+              <h3>Connect providers for {selectedWorkspace?.name ?? "a workspace"}</h3>
+            </div>
+            {isLoadingConnections ? <span>Loading</span> : null}
+          </div>
+
+          {connectionError ? <p className="form-error">{connectionError}</p> : null}
+
+          <div className="connection-grid">
+            <form className="connection-card" onSubmit={handleCreateLlmConnection}>
+              <div className="connection-card-header">
+                <span>
+                  <Sparkles size={18} />
+                </span>
+                <div>
+                  <h3>LLM provider</h3>
+                  <p>{llmConnections.length} connected</p>
+                </div>
+              </div>
+
+              <label>
+                Name
+                <input
+                  onChange={(event) => setLlmForm({ ...llmForm, name: event.target.value })}
+                  placeholder="OpenAI production"
+                  required
+                  value={llmForm.name}
+                />
+              </label>
+
+              <label>
+                Provider
+                <select
+                  onChange={(event) =>
+                    setLlmForm({
+                      ...llmForm,
+                      providerType: event.target.value as LlmProviderType,
+                    })
+                  }
+                  value={llmForm.providerType}
+                >
+                  {(capabilities?.llm_providers ?? []).map((provider) => (
+                    <option key={provider.provider_type} value={provider.provider_type}>
+                      {provider.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label>
+                API key
+                <input
+                  onChange={(event) => setLlmForm({ ...llmForm, apiKey: event.target.value })}
+                  placeholder="Stored encrypted"
+                  required
+                  type="password"
+                  value={llmForm.apiKey}
+                />
+              </label>
+
+              <div className="field-row">
+                <label>
+                  Base URL
+                  <input
+                    onChange={(event) => setLlmForm({ ...llmForm, baseUrl: event.target.value })}
+                    placeholder="Optional"
+                    value={llmForm.baseUrl}
+                  />
+                </label>
+                <label>
+                  Model
+                  <input
+                    onChange={(event) =>
+                      setLlmForm({ ...llmForm, defaultModel: event.target.value })
+                    }
+                    placeholder="Optional"
+                    value={llmForm.defaultModel}
+                  />
+                </label>
+              </div>
+
+              <button
+                className="primary-button compact"
+                disabled={
+                  selectedWorkspace === null ||
+                  isSavingLlmConnection ||
+                  !llmForm.name.trim() ||
+                  !llmForm.apiKey
+                }
+                type="submit"
+              >
+                <Plus size={17} />
+                {isSavingLlmConnection ? "Saving" : "Save provider"}
+              </button>
+
+              <ConnectionList
+                emptyText="No LLM providers yet."
+                items={llmConnections.map((connection) => ({
+                  id: connection.id,
+                  label: connection.name,
+                  meta: connection.provider_type,
+                }))}
+              />
+            </form>
+
+            <form className="connection-card" onSubmit={handleCreateDatabaseConnection}>
+              <div className="connection-card-header">
+                <span>
+                  <Server size={18} />
+                </span>
+                <div>
+                  <h3>Database</h3>
+                  <p>{databaseConnections.length} connected</p>
+                </div>
+              </div>
+
+              <label>
+                Name
+                <input
+                  onChange={(event) =>
+                    setDatabaseForm({ ...databaseForm, name: event.target.value })
+                  }
+                  placeholder="Production analytics"
+                  required
+                  value={databaseForm.name}
+                />
+              </label>
+
+              <div className="field-row">
+                <label>
+                  Provider
+                  <select
+                    onChange={(event) =>
+                      setDatabaseForm({
+                        ...databaseForm,
+                        providerType: event.target.value as DatabaseProviderType,
+                      })
+                    }
+                    value={databaseForm.providerType}
+                  >
+                    {(capabilities?.database_providers ?? []).map((provider) => (
+                      <option key={provider.provider_type} value={provider.provider_type}>
+                        {provider.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Database
+                  <input
+                    onChange={(event) =>
+                      setDatabaseForm({ ...databaseForm, databaseName: event.target.value })
+                    }
+                    placeholder="analytics"
+                    required
+                    value={databaseForm.databaseName}
+                  />
+                </label>
+              </div>
+
+              <div className="field-row">
+                <label>
+                  Host
+                  <input
+                    onChange={(event) =>
+                      setDatabaseForm({ ...databaseForm, host: event.target.value })
+                    }
+                    placeholder="localhost"
+                    value={databaseForm.host}
+                  />
+                </label>
+                <label>
+                  Port
+                  <input
+                    inputMode="numeric"
+                    onChange={(event) =>
+                      setDatabaseForm({ ...databaseForm, port: event.target.value })
+                    }
+                    placeholder="5432"
+                    value={databaseForm.port}
+                  />
+                </label>
+              </div>
+
+              <div className="field-row">
+                <label>
+                  Username
+                  <input
+                    onChange={(event) =>
+                      setDatabaseForm({ ...databaseForm, username: event.target.value })
+                    }
+                    placeholder="Optional"
+                    value={databaseForm.username}
+                  />
+                </label>
+                <label>
+                  Password
+                  <input
+                    onChange={(event) =>
+                      setDatabaseForm({ ...databaseForm, password: event.target.value })
+                    }
+                    placeholder="Stored encrypted"
+                    type="password"
+                    value={databaseForm.password}
+                  />
+                </label>
+              </div>
+
+              <button
+                className="primary-button compact"
+                disabled={
+                  selectedWorkspace === null ||
+                  isSavingDatabaseConnection ||
+                  !databaseForm.name.trim() ||
+                  !databaseForm.databaseName.trim()
+                }
+                type="submit"
+              >
+                <Plus size={17} />
+                {isSavingDatabaseConnection ? "Saving" : "Save database"}
+              </button>
+
+              <ConnectionList
+                emptyText="No databases yet."
+                items={databaseConnections.map((connection) => ({
+                  id: connection.id,
+                  label: connection.name,
+                  meta: connection.provider_type,
+                }))}
+              />
+            </form>
+          </div>
+        </section>
+
         <section className="status-grid" aria-label="Setup status">
           <SetupCard
             icon={<CheckCircle2 size={20} />}
@@ -460,6 +905,29 @@ function SetupCard({
       <h3>{label}</h3>
       <p>{text}</p>
     </article>
+  );
+}
+
+function ConnectionList({
+  emptyText,
+  items,
+}: {
+  emptyText: string;
+  items: Array<{ id: string; label: string; meta: string }>;
+}) {
+  if (items.length === 0) {
+    return <p className="empty-state">{emptyText}</p>;
+  }
+
+  return (
+    <div className="connection-list-compact">
+      {items.map((item) => (
+        <div key={item.id}>
+          <strong>{item.label}</strong>
+          <span>{item.meta}</span>
+        </div>
+      ))}
+    </div>
   );
 }
 

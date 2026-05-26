@@ -1,6 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { authHeaders, buildApiUrl, extractApiErrorMessage } from "./api";
+import {
+  authHeaders,
+  buildApiUrl,
+  createDatabaseConnection,
+  createLlmProviderConnection,
+  extractApiErrorMessage,
+  listWorkspaces,
+} from "./api";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("buildApiUrl", () => {
   it("joins base urls and paths with one slash", () => {
@@ -32,5 +43,99 @@ describe("authHeaders", () => {
     expect(authHeaders("token-123")).toEqual({
       Authorization: "Bearer token-123",
     });
+  });
+});
+
+describe("workspace and connection requests", () => {
+  it("lists workspaces with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listWorkspaces("token-123");
+
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/workspaces", {
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token-123",
+      },
+    });
+  });
+
+  it("creates LLM provider connections with secret payload fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "llm-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createLlmProviderConnection("token-123", "workspace-1", {
+      name: "OpenAI",
+      provider_type: "openai",
+      api_key: "secret",
+      base_url: null,
+      default_model: null,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/llm-providers",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          name: "OpenAI",
+          provider_type: "openai",
+          api_key: "secret",
+          base_url: null,
+          default_model: null,
+        }),
+      },
+    );
+  });
+
+  it("creates database connections with empty connection options", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "db-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createDatabaseConnection("token-123", "workspace-1", {
+      name: "Postgres",
+      provider_type: "postgresql",
+      database_name: "analytics",
+      host: "localhost",
+      port: 5432,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          name: "Postgres",
+          provider_type: "postgresql",
+          database_name: "analytics",
+          host: "localhost",
+          port: 5432,
+          connection_options: {},
+        }),
+      },
+    );
   });
 });

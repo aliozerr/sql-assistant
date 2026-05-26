@@ -21,3 +21,68 @@ export type Workspace = {
   slug: string;
   role: "owner" | "admin" | "member";
 };
+
+export type LlmProviderType = "openai" | "anthropic" | "google" | "openai_compatible";
+
+export type DatabaseProviderType = "postgresql" | "mysql" | "sqlite" | "mssql";
+
+export type ConnectionFieldCapability = {
+  key: string;
+  label: string;
+  field_type: string;
+  required: boolean;
+  secret: boolean;
+  default_value: string | null;
+};
+
+export type LlmProviderCapability = {
+  provider_type: LlmProviderType;
+  label: string;
+  requires_api_key: boolean;
+  supports_custom_base_url: boolean;
+  default_base_url: string | null;
+  default_model: string | null;
+  fields: ConnectionFieldCapability[];
+};
+
+export type DatabaseProviderCapability = {
+  provider_type: DatabaseProviderType;
+  label: string;
+  default_port: number | null;
+  supports_schema_discovery: boolean;
+  supports_routine_discovery: boolean;
+  fields: ConnectionFieldCapability[];
+};
+
+export type ProviderCapabilities = {
+  llm_providers: LlmProviderCapability[];
+  database_providers: DatabaseProviderCapability[];
+};
+
+export type LlmProviderConnection = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  provider_type: LlmProviderType;
+  base_url: string | null;
+  default_model: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type DatabaseConnection = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  provider_type: DatabaseProviderType;
+  database_name: string;
+  host: string | null;
+  port: number | null;
+  username: string | null;
+  ssl_mode: string | null;
+  connection_options: Record<string, unknown>;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};

@@ -1,4 +1,13 @@
-import type { AuthResponse, User, Workspace } from "../types";
+import type {
+  AuthResponse,
+  DatabaseConnection,
+  DatabaseProviderType,
+  LlmProviderConnection,
+  LlmProviderType,
+  ProviderCapabilities,
+  User,
+  Workspace,
+} from "../types";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
 
@@ -99,5 +108,66 @@ export function createWorkspace(accessToken: string, name: string): Promise<Work
     method: "POST",
     headers: authHeaders(accessToken),
     body: JSON.stringify({ name }),
+  });
+}
+
+export function getProviderCapabilities(): Promise<ProviderCapabilities> {
+  return request<ProviderCapabilities>("/capabilities/providers");
+}
+
+export function listLlmProviderConnections(
+  accessToken: string,
+  workspaceId: string,
+): Promise<LlmProviderConnection[]> {
+  return request<LlmProviderConnection[]>(`/workspaces/${workspaceId}/llm-providers`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createLlmProviderConnection(
+  accessToken: string,
+  workspaceId: string,
+  payload: {
+    name: string;
+    provider_type: LlmProviderType;
+    api_key: string;
+    base_url?: string | null;
+    default_model?: string | null;
+  },
+): Promise<LlmProviderConnection> {
+  return request<LlmProviderConnection>(`/workspaces/${workspaceId}/llm-providers`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listDatabaseConnections(
+  accessToken: string,
+  workspaceId: string,
+): Promise<DatabaseConnection[]> {
+  return request<DatabaseConnection[]>(`/workspaces/${workspaceId}/database-connections`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createDatabaseConnection(
+  accessToken: string,
+  workspaceId: string,
+  payload: {
+    name: string;
+    provider_type: DatabaseProviderType;
+    database_name: string;
+    host?: string | null;
+    port?: number | null;
+    username?: string | null;
+    password?: string | null;
+    ssl_mode?: string | null;
+  },
+): Promise<DatabaseConnection> {
+  return request<DatabaseConnection>(`/workspaces/${workspaceId}/database-connections`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ ...payload, connection_options: {} }),
   });
 }
