@@ -14,3 +14,10 @@ export type AuthResponse = {
   token_type: "bearer";
   user: User;
 };
+
+export type Workspace = {
+  id: string;
+  name: string;
+  slug: string;
+  role: "owner" | "admin" | "member";
+};

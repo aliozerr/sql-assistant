@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildApiUrl, extractApiErrorMessage } from "./api";
+import { authHeaders, buildApiUrl, extractApiErrorMessage } from "./api";
 
 describe("buildApiUrl", () => {
   it("joins base urls and paths with one slash", () => {
@@ -24,5 +24,13 @@ describe("extractApiErrorMessage", () => {
     expect(extractApiErrorMessage({ message: "ignored" })).toBe(
       "Request failed. Please try again.",
     );
+  });
+});
+
+describe("authHeaders", () => {
+  it("builds bearer authorization headers", () => {
+    expect(authHeaders("token-123")).toEqual({
+      Authorization: "Bearer token-123",
+    });
   });
 });

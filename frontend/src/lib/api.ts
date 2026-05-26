@@ -1,4 +1,4 @@
-import type { AuthResponse, User } from "../types";
+import type { AuthResponse, User, Workspace } from "../types";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
 
@@ -54,6 +54,12 @@ async function request<TResponse>(
   return body as TResponse;
 }
 
+export function authHeaders(accessToken: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${accessToken}`,
+  };
+}
+
 export function login(email: string, password: string): Promise<AuthResponse> {
   return request<AuthResponse>("/auth/login", {
     method: "POST",
@@ -78,8 +84,20 @@ export function register(
 
 export function getCurrentUser(accessToken: string): Promise<User> {
   return request<User>("/auth/me", {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listWorkspaces(accessToken: string): Promise<Workspace[]> {
+  return request<Workspace[]>("/workspaces", {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createWorkspace(accessToken: string, name: string): Promise<Workspace> {
+  return request<Workspace>("/workspaces", {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ name }),
   });
 }
