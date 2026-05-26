@@ -15,6 +15,12 @@ export type AuthResponse = {
   user: User;
 };
 
+export type AuthSession = {
+  accessToken: string;
+  refreshToken: string;
+  user: User;
+};
+
 export type Workspace = {
   id: string;
   name: string;

@@ -346,6 +346,20 @@ h3 {
   box-shadow: 0 0 0 3px rgb(51 92 255 / 14%);
 }
 
+.remember-row {
+  display: flex !important;
+  grid-template-columns: none !important;
+  align-items: center;
+  gap: 10px !important;
+  color: var(--muted) !important;
+}
+
+.remember-row input {
+  width: 16px;
+  min-height: 16px;
+  accent-color: var(--accent);
+}
+
 .form-error {
   margin: 0;
   padding: 12px 14px;
@@ -604,27 +618,59 @@ h3 {
   background: #c6d0df;
 }
 
-.workspace-list button {
+.workspace-list article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  gap: 12px;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.workspace-list article:hover,
+.workspace-list article.active {
+  border-color: var(--border);
+  background: var(--surface-muted);
+}
+
+.workspace-list article > button:first-child {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
   gap: 12px;
   width: 100%;
   align-items: center;
-  padding: 10px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  padding: 10px 0 10px 10px;
+  border: 0;
   background: transparent;
   color: var(--text);
   text-align: left;
 }
 
-.workspace-list button:hover,
-.workspace-list button.active {
-  border-color: var(--border);
-  background: var(--surface-muted);
+.workspace-delete-button {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
 }
 
-.workspace-list button > span,
+.workspace-delete-button:hover:not(:disabled) {
+  border-color: #fecaca;
+  background: #fff5f5;
+  color: #b42318;
+}
+
+.workspace-delete-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.workspace-list article > button:first-child > span,
 .workspace-hero > span {
   display: inline-flex;
   width: 40px;

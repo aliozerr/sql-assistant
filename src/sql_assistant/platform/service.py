@@ -70,3 +70,10 @@ def list_user_workspaces(session: Session, user: User) -> list[Workspace]:
         .order_by(Workspace.created_at)
     )
     return list(session.scalars(statement).all())
+
+
+def delete_workspace(session: Session, workspace: Workspace) -> None:
+    """Delete a workspace and its owned workspace-scoped records."""
+
+    session.delete(workspace)
+    session.flush()

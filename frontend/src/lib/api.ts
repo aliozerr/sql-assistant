@@ -112,6 +112,13 @@ export function createWorkspace(accessToken: string, name: string): Promise<Work
   });
 }
 
+export function deleteWorkspace(accessToken: string, workspaceId: string): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
 export function getProviderCapabilities(): Promise<ProviderCapabilities> {
   return request<ProviderCapabilities>("/capabilities/providers");
 }

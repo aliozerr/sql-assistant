@@ -5,6 +5,7 @@ import {
   buildApiUrl,
   createDatabaseConnection,
   createLlmProviderConnection,
+  deleteWorkspace,
   extractApiErrorMessage,
   listWorkspaces,
   testDatabaseConnection,
@@ -61,6 +62,25 @@ describe("workspace and connection requests", () => {
     await listWorkspaces("token-123");
 
     expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/workspaces", {
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token-123",
+      },
+    });
+  });
+
+  it("deletes workspaces with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 204,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await deleteWorkspace("token-123", "workspace-1");
+
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/workspaces/workspace-1", {
+      method: "DELETE",
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer token-123",

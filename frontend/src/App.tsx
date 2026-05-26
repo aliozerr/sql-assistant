@@ -11,6 +11,7 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 
@@ -19,6 +20,7 @@ import {
   createDatabaseConnection,
   createLlmProviderConnection,
   createWorkspace,
+  deleteWorkspace,
   getProviderCapabilities,
   listDatabaseConnections,
   listLlmProviderConnections,
@@ -28,25 +30,20 @@ import {
   testDatabaseConnection,
   testLlmProviderConnection,
 } from "./lib/api";
+import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./lib/authStorage";
 import { getPasswordRequirements, isPasswordPolicySatisfied } from "./lib/passwordPolicy";
 import { getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
 import type {
   AuthMode,
+  AuthSession,
   ConnectionTestResponse,
   DatabaseConnection,
   DatabaseProviderType,
   LlmProviderConnection,
   LlmProviderType,
   ProviderCapabilities,
-  User,
   Workspace,
 } from "./types";
-
-type AuthState = {
-  accessToken: string;
-  refreshToken: string;
-  user: User;
-};
 
 const authModeLabels: Record<AuthMode, string> = {
   login: "Sign in",
@@ -54,24 +51,39 @@ const authModeLabels: Record<AuthMode, string> = {
 };
 
 function App() {
-  const [authState, setAuthState] = useState<AuthState | null>(null);
+  const [authState, setAuthState] = useState<AuthSession | null>(() => loadRememberedAuth());
 
-  if (authState) {
-    return <Dashboard authState={authState} onLogout={() => setAuthState(null)} />;
+  function handleAuthenticated(authSession: AuthSession, shouldRemember: boolean): void {
+    setAuthState(authSession);
+    if (shouldRemember) {
+      saveRememberedAuth(authSession);
+      return;
+    }
+    clearRememberedAuth();
   }
 
-  return <AuthScreen onAuthenticated={setAuthState} />;
+  function handleLogout(): void {
+    clearRememberedAuth();
+    setAuthState(null);
+  }
+
+  if (authState) {
+    return <Dashboard authState={authState} onLogout={handleLogout} />;
+  }
+
+  return <AuthScreen onAuthenticated={handleAuthenticated} />;
 }
 
 function AuthScreen({
   onAuthenticated,
 }: {
-  onAuthenticated: (authState: AuthState) => void;
+  onAuthenticated: (authSession: AuthSession, shouldRemember: boolean) => void;
 }) {
   const [mode, setMode] = useState<AuthMode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const passwordRequirements = getPasswordRequirements(password);
@@ -89,11 +101,14 @@ function AuthScreen({
           ? await login(email, password)
           : await register(email, password, fullName.trim() || null);
 
-      onAuthenticated({
-        accessToken: response.access_token,
-        refreshToken: response.refresh_token,
-        user: response.user,
-      });
+      onAuthenticated(
+        {
+          accessToken: response.access_token,
+          refreshToken: response.refresh_token,
+          user: response.user,
+        },
+        mode === "login" && rememberMe,
+      );
     } catch (error) {
       setErrorMessage(
         error instanceof ApiError ? error.message : "Authentication failed. Please try again.",
@@ -218,6 +233,17 @@ function AuthScreen({
             </div>
           ) : null}
 
+          {mode === "login" ? (
+            <label className="remember-row">
+              <input
+                checked={rememberMe}
+                onChange={(event) => setRememberMe(event.target.checked)}
+                type="checkbox"
+              />
+              Keep me signed in
+            </label>
+          ) : null}
+
           {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
 
           <button className="primary-button" disabled={isSubmitting || !canSubmit} type="submit">
@@ -257,7 +283,7 @@ function Dashboard({
   authState,
   onLogout,
 }: {
-  authState: AuthState;
+  authState: AuthSession;
   onLogout: () => void;
 }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -265,6 +291,7 @@ function Dashboard({
   const [workspaceName, setWorkspaceName] = useState("");
   const [isLoadingWorkspaces, setIsLoadingWorkspaces] = useState(true);
   const [isCreatingWorkspace, setIsCreatingWorkspace] = useState(false);
+  const [deletingWorkspaceIds, setDeletingWorkspaceIds] = useState<string[]>([]);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<ProviderCapabilities | null>(null);
   const [llmConnections, setLlmConnections] = useState<LlmProviderConnection[]>([]);
@@ -438,6 +465,39 @@ function Dashboard({
       );
     } finally {
       setIsCreatingWorkspace(false);
+    }
+  }
+
+  async function handleDeleteWorkspace(workspace: Workspace): Promise<void> {
+    const confirmed = window.confirm(`Delete workspace "${workspace.name}"?`);
+    if (!confirmed) {
+      return;
+    }
+
+    setWorkspaceError(null);
+    setDeletingWorkspaceIds((currentIds) => [...currentIds, workspace.id]);
+
+    try {
+      await deleteWorkspace(authState.accessToken, workspace.id);
+      setWorkspaces((currentWorkspaces) => {
+        const nextWorkspaces = currentWorkspaces.filter(
+          (currentWorkspace) => currentWorkspace.id !== workspace.id,
+        );
+        setSelectedWorkspace((currentWorkspace) =>
+          currentWorkspace?.id === workspace.id
+            ? getInitialWorkspace(nextWorkspaces)
+            : currentWorkspace,
+        );
+        return nextWorkspaces;
+      });
+    } catch (error) {
+      setWorkspaceError(
+        error instanceof ApiError ? error.message : "Could not delete workspace.",
+      );
+    } finally {
+      setDeletingWorkspaceIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== workspace.id),
+      );
     }
   }
 
@@ -639,18 +699,29 @@ function Dashboard({
                 <p className="empty-state">Create your first workspace to continue setup.</p>
               ) : null}
               {workspaces.map((workspace) => (
-                <button
+                <article
                   className={selectedWorkspace?.id === workspace.id ? "active" : ""}
                   key={workspace.id}
-                  onClick={() => setSelectedWorkspace(workspace)}
-                  type="button"
                 >
-                  <span>{getWorkspaceInitials(workspace.name)}</span>
-                  <div>
-                    <strong>{workspace.name}</strong>
-                    <small>{workspace.role}</small>
-                  </div>
-                </button>
+                  <button onClick={() => setSelectedWorkspace(workspace)} type="button">
+                    <span>{getWorkspaceInitials(workspace.name)}</span>
+                    <div>
+                      <strong>{workspace.name}</strong>
+                      <small>{workspace.role}</small>
+                    </div>
+                  </button>
+                  <button
+                    aria-label={`Delete ${workspace.name}`}
+                    className="workspace-delete-button"
+                    disabled={
+                      workspace.role !== "owner" || deletingWorkspaceIds.includes(workspace.id)
+                    }
+                    onClick={() => void handleDeleteWorkspace(workspace)}
+                    type="button"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </article>
               ))}
             </div>
           </section>

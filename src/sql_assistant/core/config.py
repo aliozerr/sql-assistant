@@ -19,6 +19,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",
         "http://localhost:5173",
     ]
+    cors_allowed_origin_regex: str | None = r"^http://(127\.0\.0\.1|localhost):\d+$"
 
     database_url: str = Field(
         default="postgresql+psycopg://postgres:postgres@localhost:5432/sql_assistant"
