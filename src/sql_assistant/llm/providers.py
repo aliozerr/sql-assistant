@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Protocol, cast
+
+from sql_assistant.platform.models import LLMProviderType
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,42 @@ class SQLGenerationResult:
     rationale_summary: str | None = None
 
 
+@dataclass(frozen=True)
+class LLMMessage:
+    """Provider-agnostic chat message."""
+
+    role: str
+    content: str
+
+
+@dataclass(frozen=True)
+class LLMChatRequest:
+    """Provider-agnostic chat generation request."""
+
+    model: str
+    messages: list[LLMMessage]
+    temperature: float = 0
+    response_format: str | None = None
+    max_tokens: int | None = None
+
+
+@dataclass(frozen=True)
+class LLMChatResult:
+    """Provider-agnostic chat generation result."""
+
+    content: str
+    raw_response: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LLMHTTPPayload:
+    """Provider-specific HTTP request payload built from a generic chat request."""
+
+    path: str
+    headers: dict[str, str]
+    json_body: dict[str, object]
+
+
 class LLMProvider(Protocol):
     """Common surface for OpenAI, Anthropic, Gemini, local, and compatible providers."""
 
@@ -34,3 +72,150 @@ class LLMProvider(Protocol):
     def validate_key(self) -> None: ...
 
     def generate_sql(self, request: SQLGenerationRequest) -> SQLGenerationResult: ...
+
+
+class LLMProviderAdapter(Protocol):
+    """Adapter surface that hides provider-specific chat request formats."""
+
+    provider_type: LLMProviderType
+
+    def build_chat_payload(self, request: LLMChatRequest, api_key: str) -> LLMHTTPPayload:
+        """Build provider-specific HTTP payload from a generic chat request."""
+
+
+class OpenAIChatAdapter:
+    """Build OpenAI-compatible chat completion payloads."""
+
+    provider_type = LLMProviderType.OPENAI
+
+    def build_chat_payload(self, request: LLMChatRequest, api_key: str) -> LLMHTTPPayload:
+        """Build an OpenAI chat completions payload."""
+
+        body: dict[str, object] = {
+            "model": request.model,
+            "messages": [_message_to_openai(message) for message in request.messages],
+            "temperature": request.temperature,
+        }
+        if request.max_tokens is not None:
+            body["max_tokens"] = request.max_tokens
+        if request.response_format == "json":
+            body["response_format"] = {"type": "json_object"}
+
+        return LLMHTTPPayload(
+            path="/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json_body=body,
+        )
+
+
+class OpenAICompatibleChatAdapter(OpenAIChatAdapter):
+    """Build OpenAI-compatible provider chat completion payloads."""
+
+    provider_type = LLMProviderType.OPENAI_COMPATIBLE
+
+
+class AnthropicChatAdapter:
+    """Build Anthropic messages payloads."""
+
+    provider_type = LLMProviderType.ANTHROPIC
+
+    def build_chat_payload(self, request: LLMChatRequest, api_key: str) -> LLMHTTPPayload:
+        """Build an Anthropic messages payload."""
+
+        system_messages = [
+            message.content for message in request.messages if message.role == "system"
+        ]
+        chat_messages = [
+            _message_to_anthropic(message)
+            for message in request.messages
+            if message.role != "system"
+        ]
+        body: dict[str, object] = {
+            "model": request.model,
+            "messages": chat_messages,
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens or 1024,
+        }
+        if system_messages:
+            body["system"] = "\n\n".join(system_messages)
+
+        return LLMHTTPPayload(
+            path="/messages",
+            headers={
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+            },
+            json_body=body,
+        )
+
+
+class GoogleChatAdapter:
+    """Build Google Gemini generateContent payloads."""
+
+    provider_type = LLMProviderType.GOOGLE
+
+    def build_chat_payload(self, request: LLMChatRequest, api_key: str) -> LLMHTTPPayload:
+        """Build a Gemini generateContent payload."""
+
+        system_messages = [
+            message.content for message in request.messages if message.role == "system"
+        ]
+        body: dict[str, object] = {
+            "contents": [
+                _message_to_google(message)
+                for message in request.messages
+                if message.role != "system"
+            ],
+            "generationConfig": {
+                "temperature": request.temperature,
+            },
+        }
+        if request.max_tokens is not None:
+            body["generationConfig"] = {
+                **cast(dict[str, object], body["generationConfig"]),
+                "maxOutputTokens": request.max_tokens,
+            }
+        if system_messages:
+            body["systemInstruction"] = {
+                "parts": [{"text": "\n\n".join(system_messages)}],
+            }
+
+        return LLMHTTPPayload(
+            path=f"/models/{request.model}:generateContent?key={api_key}",
+            headers={},
+            json_body=body,
+        )
+
+
+def create_llm_provider_adapter(provider_type: LLMProviderType) -> LLMProviderAdapter:
+    """Create a chat adapter for a supported LLM provider type."""
+
+    if provider_type == LLMProviderType.OPENAI:
+        return OpenAIChatAdapter()
+    if provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+        return OpenAICompatibleChatAdapter()
+    if provider_type == LLMProviderType.ANTHROPIC:
+        return AnthropicChatAdapter()
+    if provider_type == LLMProviderType.GOOGLE:
+        return GoogleChatAdapter()
+    raise ValueError(f"Unsupported LLM provider type: {provider_type.value}")
+
+
+def _message_to_openai(message: LLMMessage) -> dict[str, str]:
+    """Convert a generic message to OpenAI chat format."""
+
+    return {"role": message.role, "content": message.content}
+
+
+def _message_to_anthropic(message: LLMMessage) -> dict[str, str]:
+    """Convert a generic message to Anthropic messages format."""
+
+    role = "assistant" if message.role == "assistant" else "user"
+    return {"role": role, "content": message.content}
+
+
+def _message_to_google(message: LLMMessage) -> dict[str, object]:
+    """Convert a generic message to Gemini content format."""
+
+    role = "model" if message.role == "assistant" else "user"
+    return {"role": role, "parts": [{"text": message.content}]}

@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+from sql_assistant.llm.providers import (
+    LLMChatRequest,
+    LLMMessage,
+    create_llm_provider_adapter,
+)
+from sql_assistant.platform.models import LLMProviderType
+
+
+def test_openai_adapter_builds_chat_completion_payload() -> None:
+    adapter = create_llm_provider_adapter(LLMProviderType.OPENAI)
+    request = LLMChatRequest(
+        model="gpt-4.1",
+        messages=[
+            LLMMessage(role="system", content="Return JSON."),
+            LLMMessage(role="user", content="Write SQL."),
+        ],
+        response_format="json",
+        max_tokens=256,
+    )
+
+    payload = adapter.build_chat_payload(request, api_key="sk-test")
+
+    assert payload.path == "/chat/completions"
+    assert payload.headers == {"Authorization": "Bearer sk-test"}
+    assert payload.json_body["model"] == "gpt-4.1"
+    assert payload.json_body["response_format"] == {"type": "json_object"}
+    assert payload.json_body["max_tokens"] == 256
+    assert payload.json_body["messages"] == [
+        {"role": "system", "content": "Return JSON."},
+        {"role": "user", "content": "Write SQL."},
+    ]
+
+
+def test_anthropic_adapter_moves_system_message_to_system_field() -> None:
+    adapter = create_llm_provider_adapter(LLMProviderType.ANTHROPIC)
+    request = LLMChatRequest(
+        model="claude-sonnet-4-5",
+        messages=[
+            LLMMessage(role="system", content="You are careful."),
+            LLMMessage(role="user", content="Write SQL."),
+        ],
+        max_tokens=512,
+    )
+
+    payload = adapter.build_chat_payload(request, api_key="anthropic-secret")
+
+    assert payload.path == "/messages"
+    assert payload.headers == {
+        "x-api-key": "anthropic-secret",
+        "anthropic-version": "2023-06-01",
+    }
+    assert payload.json_body["system"] == "You are careful."
+    assert payload.json_body["messages"] == [{"role": "user", "content": "Write SQL."}]
+    assert payload.json_body["max_tokens"] == 512
+
+
+def test_google_adapter_builds_generate_content_payload() -> None:
+    adapter = create_llm_provider_adapter(LLMProviderType.GOOGLE)
+    request = LLMChatRequest(
+        model="gemini-2.5-pro",
+        messages=[
+            LLMMessage(role="system", content="Return JSON."),
+            LLMMessage(role="user", content="Write SQL."),
+            LLMMessage(role="assistant", content="SELECT 1"),
+        ],
+        max_tokens=128,
+    )
+
+    payload = adapter.build_chat_payload(request, api_key="google-secret")
+
+    assert payload.path == "/models/gemini-2.5-pro:generateContent?key=google-secret"
+    assert payload.headers == {}
+    assert payload.json_body["systemInstruction"] == {
+        "parts": [{"text": "Return JSON."}],
+    }
+    assert payload.json_body["contents"] == [
+        {"role": "user", "parts": [{"text": "Write SQL."}]},
+        {"role": "model", "parts": [{"text": "SELECT 1"}]},
+    ]
+    assert payload.json_body["generationConfig"] == {
+        "temperature": 0,
+        "maxOutputTokens": 128,
+    }
+
+
+def test_openai_compatible_adapter_uses_openai_payload_shape() -> None:
+    adapter = create_llm_provider_adapter(LLMProviderType.OPENAI_COMPATIBLE)
+    request = LLMChatRequest(
+        model="local-model",
+        messages=[LLMMessage(role="user", content="Hello")],
+    )
+
+    payload = adapter.build_chat_payload(request, api_key="local-secret")
+
+    assert payload.path == "/chat/completions"
+    assert payload.headers == {"Authorization": "Bearer local-secret"}
+    assert payload.json_body["messages"] == [{"role": "user", "content": "Hello"}]
