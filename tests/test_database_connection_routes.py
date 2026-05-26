@@ -1,0 +1,430 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from sql_assistant.api.app import create_app
+from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.db.base import Base
+from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.models import AuditLog
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(
+        jwt_secret_key="test-secret-with-at-least-32-bytes",
+        fernet_key="test-fernet-key",
+    )
+
+
+@pytest.fixture
+def client(session: Session, settings: Settings) -> Generator[TestClient]:
+    app = create_app()
+
+    def override_db_session() -> Generator[Session]:
+        yield session
+
+    def override_settings() -> Settings:
+        return settings
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_settings] = override_settings
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def register_and_get_token(client: TestClient, email: str) -> str:
+    """Register a user and return its access token."""
+
+    response = client.post(
+        "/auth/register",
+        json={"email": email, "password": "correct-password"},
+    )
+    return str(response.json()["access_token"])
+
+
+def auth_headers(token: str) -> dict[str, str]:
+    """Return authorization headers for a bearer token."""
+
+    return {"Authorization": f"Bearer {token}"}
+
+
+def create_workspace(client: TestClient, token: str, name: str) -> dict[str, str]:
+    """Create a workspace and return the response body."""
+
+    response = client.post(
+        "/workspaces",
+        json={"name": name},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def test_create_database_connection_requires_authentication(client: TestClient) -> None:
+    response = client.post(
+        "/workspaces/00000000-0000-0000-0000-000000000000/database-connections",
+        json={
+            "name": "Production DB",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+            "password": "first-secret",
+        },
+    )
+
+    assert response.status_code == 401
+
+
+def test_create_database_connection_returns_secretless_response(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": " Production   Postgres ",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+            "host": "localhost",
+            "port": 5432,
+            "username": "analytics_user",
+            "password": "db-secret",
+            "ssl_mode": "require",
+            "connection_options": {"statement_timeout": 30},
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["workspace_id"] == workspace["id"]
+    assert body["name"] == "Production Postgres"
+    assert body["provider_type"] == "postgresql"
+    assert body["database_name"] == "analytics"
+    assert body["host"] == "localhost"
+    assert body["port"] == 5432
+    assert body["username"] == "analytics_user"
+    assert body["ssl_mode"] == "require"
+    assert body["connection_options"] == {"statement_timeout": 30}
+    assert "password" not in body
+    assert "encrypted_password" not in body
+    audit_log = session.query(AuditLog).filter_by(event_type="database_connection.created").one()
+    assert audit_log.metadata_json == {
+        "database_connection_id": body["id"],
+        "provider_type": "postgresql",
+    }
+
+
+def test_create_database_connection_rejects_duplicate_name(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    payload = {
+        "name": "Production DB",
+        "provider_type": "postgresql",
+        "database_name": "analytics",
+    }
+
+    first_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json=payload,
+        headers=auth_headers(token),
+    )
+    duplicate_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={**payload, "name": " Production   DB "},
+        headers=auth_headers(token),
+    )
+
+    assert first_response.status_code == 201
+    assert duplicate_response.status_code == 409
+
+
+def test_list_database_connections_returns_workspace_connections(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    client.post(
+        f"/workspaces/{first_workspace['id']}/database-connections",
+        json={
+            "name": "Production DB",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+        },
+        headers=auth_headers(first_token),
+    )
+    client.post(
+        f"/workspaces/{second_workspace['id']}/database-connections",
+        json={
+            "name": "Archive DB",
+            "provider_type": "mysql",
+            "database_name": "archive",
+        },
+        headers=auth_headers(second_token),
+    )
+
+    response = client.get(
+        f"/workspaces/{first_workspace['id']}/database-connections",
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 200
+    assert [connection["name"] for connection in response.json()] == ["Production DB"]
+    assert "password" not in response.json()[0]
+    assert "encrypted_password" not in response.json()[0]
+
+
+def test_create_database_connection_rejects_workspace_non_member(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, first_token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Production DB",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+        },
+        headers=auth_headers(second_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_test_database_connection_returns_result_and_audit_log(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Local SQLite",
+            "provider_type": "sqlite",
+            "database_name": ":memory:",
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/test",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "is_successful": True,
+        "message": "Database connection succeeded.",
+    }
+    audit_log = session.query(AuditLog).filter_by(event_type="database_connection.tested").one()
+    assert audit_log.metadata_json == {
+        "database_connection_id": database_connection_id,
+        "is_successful": True,
+    }
+
+
+def test_test_database_connection_returns_404_for_missing_connection(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections/"
+        "00000000-0000-0000-0000-000000000000/test",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+
+
+def test_discover_database_schema_returns_table_metadata(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["tables"][0]["name"] == "customers"
+    assert [column["name"] for column in response.json()["tables"][0]["columns"]] == [
+        "id",
+        "email",
+    ]
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="database_connection.schema_discovered")
+        .one()
+    )
+    assert audit_log.metadata_json == {
+        "database_connection_id": database_connection_id,
+        "table_count": 1,
+    }
+
+
+def test_discover_database_schema_returns_404_for_missing_connection(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/"
+        "00000000-0000-0000-0000-000000000000/schema",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+
+
+def test_discover_database_schema_returns_400_for_unsupported_provider(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Reporting MSSQL",
+            "provider_type": "mssql",
+            "database_name": "reporting",
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Database schema discovery failed: ValueError"
+
+
+def test_discover_database_routines_returns_empty_list_for_sqlite(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"routines": []}
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="database_connection.routines_discovered")
+        .one()
+    )
+    assert audit_log.metadata_json == {
+        "database_connection_id": database_connection_id,
+        "routine_count": 0,
+    }
+
+
+def test_discover_database_routines_returns_404_for_missing_connection(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/"
+        "00000000-0000-0000-0000-000000000000/routines",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+
+
+def test_discover_database_routines_returns_400_for_unsupported_provider(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Reporting MSSQL",
+            "provider_type": "mssql",
+            "database_name": "reporting",
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Database routine discovery failed: ValueError"

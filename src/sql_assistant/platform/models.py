@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from sql_assistant.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -23,6 +23,24 @@ class WorkspaceRole(StrEnum):
     OWNER = "owner"
     ADMIN = "admin"
     MEMBER = "member"
+
+
+class LLMProviderType(StrEnum):
+    """Supported LLM provider families."""
+
+    OPENAI = "openai"
+    ANTHROPIC = "anthropic"
+    GOOGLE = "google"
+    OPENAI_COMPATIBLE = "openai_compatible"
+
+
+class DatabaseProviderType(StrEnum):
+    """Supported SQL database provider families."""
+
+    POSTGRESQL = "postgresql"
+    MYSQL = "mysql"
+    MSSQL = "mssql"
+    SQLITE = "sqlite"
 
 
 def enum_values(enum_class: type[StrEnum]) -> list[str]:
@@ -81,6 +99,14 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     audit_logs: Mapped[list[AuditLog]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    llm_provider_connections: Mapped[list[LLMProviderConnection]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    database_connections: Mapped[list[DatabaseConnection]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -174,3 +200,71 @@ class AuditLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     user: Mapped[User | None] = relationship(back_populates="audit_logs")
     workspace: Mapped[Workspace | None] = relationship(back_populates="audit_logs")
+
+
+class LLMProviderConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Encrypted LLM provider credentials scoped to a workspace."""
+
+    __tablename__ = "llm_provider_connections"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "name",
+            name="uq_llm_provider_connections_workspace_id_name",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    provider_type: Mapped[LLMProviderType] = mapped_column(
+        Enum(LLMProviderType, name="llm_provider_type", values_callable=enum_values),
+        nullable=False,
+    )
+    encrypted_api_key: Mapped[str] = mapped_column(String(2048), nullable=False)
+    base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    default_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="llm_provider_connections")
+
+
+class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Encrypted database connection settings scoped to a workspace."""
+
+    __tablename__ = "database_connections"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "name",
+            name="uq_database_connections_workspace_id_name",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    provider_type: Mapped[DatabaseProviderType] = mapped_column(
+        Enum(DatabaseProviderType, name="database_provider_type", values_callable=enum_values),
+        nullable=False,
+    )
+    host: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    database_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    username: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    encrypted_password: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    ssl_mode: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    connection_options_json: Mapped[dict[str, object]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )
+    is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="database_connections")

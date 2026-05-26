@@ -15,14 +15,16 @@ so successful question-SQL examples can be reused safely.
 - Workspace creation and listing.
 - Workspace role foundation with owner/admin/member role hierarchy.
 - Workspace-scoped chat session creation, listing, and lookup.
-- Internal audit log model and service, with audit events written for auth,
-  workspace creation, and chat session creation.
+- Workspace-scoped encrypted LLM provider connections.
+- Workspace-scoped encrypted database connections.
+- Provider capability endpoint for frontend connection forms.
+- Database connection testing plus schema and stored routine discovery.
+- Workspace audit log endpoint for owner/admin users.
 - PostgreSQL-based internal platform database with Alembic migrations.
 - Local Docker Compose setup for PostgreSQL with pgvector support.
 
-Google OAuth, LLM provider connections, external database connections, query
-memory, SQL generation, and frontend screens are intentionally not implemented
-yet.
+Google OAuth, query memory, SQL execution/generation workflow, and frontend
+screens are intentionally not implemented yet.
 
 ## Architecture
 
@@ -120,6 +122,36 @@ GET  /workspaces/{workspace_id}/sessions
 GET  /workspaces/{workspace_id}/sessions/{chat_session_id}
 ```
 
+Capabilities:
+
+```text
+GET /capabilities/providers
+```
+
+LLM provider connections:
+
+```text
+POST /workspaces/{workspace_id}/llm-providers
+GET  /workspaces/{workspace_id}/llm-providers
+POST /workspaces/{workspace_id}/llm-providers/{llm_provider_connection_id}/test
+```
+
+Database connections:
+
+```text
+POST /workspaces/{workspace_id}/database-connections
+GET  /workspaces/{workspace_id}/database-connections
+POST /workspaces/{workspace_id}/database-connections/{database_connection_id}/test
+GET  /workspaces/{workspace_id}/database-connections/{database_connection_id}/schema
+GET  /workspaces/{workspace_id}/database-connections/{database_connection_id}/routines
+```
+
+Audit logs:
+
+```text
+GET /workspaces/{workspace_id}/audit-logs
+```
+
 Users create workspaces explicitly after registration/login. A default workspace
 is not auto-created.
 
@@ -179,6 +211,56 @@ List chat sessions:
 
 ```bash
 curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+List supported providers and connection form fields:
+
+```bash
+curl -s http://127.0.0.1:8000/capabilities/providers
+```
+
+Create an LLM provider connection:
+
+```bash
+LLM_PROVIDER_ID=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/llm-providers \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"name":"OpenAI","provider_type":"openai","api_key":"replace-with-api-key"}' \
+  | python -c "import sys,json; print(json.load(sys.stdin)['id'])")
+```
+
+Test an LLM provider connection:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/llm-providers/$LLM_PROVIDER_ID/test \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Create a SQLite database connection:
+
+```bash
+DATABASE_CONNECTION_ID=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/database-connections \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"name":"Local SQLite","provider_type":"sqlite","database_name":"/tmp/example.db"}' \
+  | python -c "import sys,json; print(json.load(sys.stdin)['id'])")
+```
+
+Discover database schema and routines:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/database-connections/$DATABASE_CONNECTION_ID/schema \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/database-connections/$DATABASE_CONNECTION_ID/routines \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+List workspace audit logs:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/audit-logs \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 

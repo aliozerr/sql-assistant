@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import cast
+
+import httpx
+
+from sql_assistant.core.config import Settings
+from sql_assistant.llm.providers import (
+    LLMChatRequest,
+    LLMChatResult,
+    create_llm_provider_adapter,
+)
+from sql_assistant.platform.llm_provider_service import decrypt_llm_provider_api_key
+from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
+
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
+GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+
+class LLMClientError(RuntimeError):
+    """Raised when an LLM provider request cannot be completed."""
+
+
+def send_chat_request(
+    connection: LLMProviderConnection,
+    settings: Settings,
+    request: LLMChatRequest,
+    client: httpx.Client | None = None,
+) -> LLMChatResult:
+    """Send a generic chat request through a stored provider connection."""
+
+    resolved_request = _resolve_request_model(connection, request)
+    adapter = create_llm_provider_adapter(connection.provider_type)
+    api_key = decrypt_llm_provider_api_key(connection, settings)
+    payload = adapter.build_chat_payload(resolved_request, api_key)
+    url = _join_base_url(_resolve_base_url(connection), payload.path)
+
+    owns_client = client is None
+    http_client = client or httpx.Client(timeout=30)
+    try:
+        response = http_client.post(url, headers=payload.headers, json=payload.json_body)
+        response.raise_for_status()
+    except httpx.HTTPStatusError as error:
+        raise LLMClientError(
+            f"LLM provider request failed: HTTP {error.response.status_code}"
+        ) from error
+    except httpx.RequestError as error:
+        raise LLMClientError(
+            f"LLM provider request failed: {error.__class__.__name__}"
+        ) from error
+    finally:
+        if owns_client:
+            http_client.close()
+
+    response_json = cast(dict[str, object], response.json())
+    return LLMChatResult(
+        content=_extract_response_content(connection.provider_type, response_json),
+        raw_response=response_json,
+    )
+
+
+def _resolve_request_model(
+    connection: LLMProviderConnection,
+    request: LLMChatRequest,
+) -> LLMChatRequest:
+    """Use a connection default model when a request does not specify one."""
+
+    if request.model:
+        return request
+    if connection.default_model:
+        return replace(request, model=connection.default_model)
+    raise LLMClientError("LLM model is required.")
+
+
+def _resolve_base_url(connection: LLMProviderConnection) -> str:
+    """Return the base URL used for provider chat calls."""
+
+    if connection.base_url:
+        return connection.base_url
+    if connection.provider_type == LLMProviderType.OPENAI:
+        return OPENAI_BASE_URL
+    if connection.provider_type == LLMProviderType.ANTHROPIC:
+        return ANTHROPIC_BASE_URL
+    if connection.provider_type == LLMProviderType.GOOGLE:
+        return GOOGLE_BASE_URL
+    if connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+        raise LLMClientError("Base URL is required for OpenAI-compatible providers.")
+    raise LLMClientError(f"Unsupported LLM provider type: {connection.provider_type.value}")
+
+
+def _join_base_url(base_url: str, path: str) -> str:
+    """Join a provider base URL and adapter path."""
+
+    return f"{base_url.rstrip('/')}/{path.lstrip('/')}"
+
+
+def _extract_response_content(
+    provider_type: LLMProviderType,
+    response_json: Mapping[str, object],
+) -> str:
+    """Extract assistant text from a provider-specific chat response."""
+
+    if provider_type in {LLMProviderType.OPENAI, LLMProviderType.OPENAI_COMPATIBLE}:
+        return _extract_openai_content(response_json)
+    if provider_type == LLMProviderType.ANTHROPIC:
+        return _extract_anthropic_content(response_json)
+    if provider_type == LLMProviderType.GOOGLE:
+        return _extract_google_content(response_json)
+    raise LLMClientError(f"Unsupported LLM provider type: {provider_type.value}")
+
+
+def _extract_openai_content(response_json: Mapping[str, object]) -> str:
+    """Extract assistant text from an OpenAI-compatible response."""
+
+    choices = _list_value(response_json, "choices")
+    first_choice = _mapping_at(choices, 0)
+    message = _mapping_value(first_choice, "message")
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    raise LLMClientError("OpenAI response did not include assistant content.")
+
+
+def _extract_anthropic_content(response_json: Mapping[str, object]) -> str:
+    """Extract assistant text from an Anthropic response."""
+
+    content_blocks = _list_value(response_json, "content")
+    first_block = _mapping_at(content_blocks, 0)
+    text = first_block.get("text")
+    if isinstance(text, str):
+        return text
+    raise LLMClientError("Anthropic response did not include assistant content.")
+
+
+def _extract_google_content(response_json: Mapping[str, object]) -> str:
+    """Extract assistant text from a Gemini response."""
+
+    candidates = _list_value(response_json, "candidates")
+    first_candidate = _mapping_at(candidates, 0)
+    content = _mapping_value(first_candidate, "content")
+    parts = _list_value(content, "parts")
+    first_part = _mapping_at(parts, 0)
+    text = first_part.get("text")
+    if isinstance(text, str):
+        return text
+    raise LLMClientError("Google response did not include assistant content.")
+
+
+def _list_value(mapping: Mapping[str, object], key: str) -> list[object]:
+    """Return a list value from a response mapping."""
+
+    value = mapping.get(key)
+    if isinstance(value, list):
+        return value
+    raise LLMClientError(f"LLM response field '{key}' was missing or invalid.")
+
+
+def _mapping_value(mapping: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """Return a mapping value from a response mapping."""
+
+    value = mapping.get(key)
+    if isinstance(value, dict):
+        return cast(dict[str, object], value)
+    raise LLMClientError(f"LLM response field '{key}' was missing or invalid.")
+
+
+def _mapping_at(values: list[object], index: int) -> Mapping[str, object]:
+    """Return a mapping item from a response list."""
+
+    try:
+        value = values[index]
+    except IndexError as error:
+        raise LLMClientError("LLM response list was empty.") from error
+    if isinstance(value, dict):
+        return cast(dict[str, object], value)
+    raise LLMClientError("LLM response list item was invalid.")

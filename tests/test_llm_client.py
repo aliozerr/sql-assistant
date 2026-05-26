@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+import httpx
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from sql_assistant.auth.service import create_user
+from sql_assistant.core.config import Settings
+from sql_assistant.db.base import Base
+from sql_assistant.llm.client import LLMClientError, send_chat_request
+from sql_assistant.llm.providers import LLMChatRequest, LLMMessage
+from sql_assistant.platform.llm_provider_service import create_llm_provider_connection
+from sql_assistant.platform.models import LLMProviderType
+from sql_assistant.platform.service import create_workspace
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(fernet_key="test-fernet-key")
+
+
+def test_send_chat_request_posts_openai_payload_and_extracts_content(
+    session: Session,
+    settings: Settings,
+) -> None:
+    seen_request: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_request["url"] = str(request.url)
+        seen_request["authorization"] = request.headers["authorization"]
+        seen_request["body"] = request.read().decode("utf-8")
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "SELECT 1"}}]},
+        )
+
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+    )
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="gpt-4.1",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+        ),
+        client,
+    )
+
+    assert result.content == "SELECT 1"
+    assert seen_request["url"] == "https://api.openai.com/v1/chat/completions"
+    assert seen_request["authorization"] == "Bearer sk-test-secret"
+    assert '"model":"gpt-4.1"' in str(seen_request["body"])
+
+
+def test_send_chat_request_uses_connection_default_model(
+    session: Session,
+    settings: Settings,
+) -> None:
+    seen_request: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_request["body"] = request.read().decode("utf-8")
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "SELECT 1"}}]},
+        )
+
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-default",
+    )
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+        ),
+        client,
+    )
+
+    assert result.content == "SELECT 1"
+    assert '"model":"gpt-default"' in str(seen_request["body"])
+
+
+def test_send_chat_request_extracts_anthropic_content(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Anthropic",
+        provider_type=LLMProviderType.ANTHROPIC,
+        api_key="anthropic-secret",
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"content": [{"text": "SELECT 2"}]})
+        )
+    )
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="claude-sonnet-4-5",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+        ),
+        client,
+    )
+
+    assert result.content == "SELECT 2"
+
+
+def test_send_chat_request_extracts_google_content(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Google",
+        provider_type=LLMProviderType.GOOGLE,
+        api_key="google-secret",
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "SELECT 3"}]}},
+                    ]
+                },
+            )
+        )
+    )
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="gemini-2.5-pro",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+        ),
+        client,
+    )
+
+    assert result.content == "SELECT 3"
+
+
+def test_send_chat_request_raises_for_http_error(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="correct-password")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+    )
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(401)))
+
+    with pytest.raises(LLMClientError, match="HTTP 401"):
+        send_chat_request(
+            connection,
+            settings,
+            LLMChatRequest(
+                model="gpt-4.1",
+                messages=[LLMMessage(role="user", content="Write SQL")],
+            ),
+            client,
+        )

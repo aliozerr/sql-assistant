@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from sql_assistant.platform.models import WorkspaceRole
+from sql_assistant.platform.models import DatabaseProviderType, LLMProviderType, WorkspaceRole
 
 
 class WorkspaceCreateRequest(BaseModel):
@@ -38,3 +38,191 @@ class ChatSessionResponse(BaseModel):
     title: str
     created_at: datetime
     updated_at: datetime
+
+
+class AuditLogResponse(BaseModel):
+    """Audit log fields returned by workspace audit endpoints."""
+
+    id: UUID
+    user_id: UUID | None
+    workspace_id: UUID | None
+    event_type: str
+    metadata: dict[str, object]
+    created_at: datetime
+
+
+class LLMProviderConnectionCreateRequest(BaseModel):
+    """Payload for creating a workspace-scoped LLM provider connection."""
+
+    name: str = Field(min_length=1, max_length=120)
+    provider_type: LLMProviderType
+    api_key: str = Field(min_length=1, max_length=4096)
+    base_url: str | None = Field(default=None, max_length=500)
+    default_model: str | None = Field(default=None, max_length=200)
+
+
+class LLMProviderConnectionResponse(BaseModel):
+    """LLM provider connection fields returned without secret data."""
+
+    id: UUID
+    workspace_id: UUID
+    name: str
+    provider_type: LLMProviderType
+    base_url: str | None
+    default_model: str | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class LLMProviderConnectionTestResponse(BaseModel):
+    """LLM provider connection health check result returned by test endpoints."""
+
+    is_successful: bool
+    message: str
+
+
+class DatabaseConnectionCreateRequest(BaseModel):
+    """Payload for creating a workspace-scoped database connection."""
+
+    name: str = Field(min_length=1, max_length=120)
+    provider_type: DatabaseProviderType
+    database_name: str = Field(min_length=1, max_length=255)
+    host: str | None = Field(default=None, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=4096)
+    ssl_mode: str | None = Field(default=None, max_length=80)
+    connection_options: dict[str, object] = Field(default_factory=dict)
+
+
+class DatabaseConnectionResponse(BaseModel):
+    """Database connection fields returned without secret data."""
+
+    id: UUID
+    workspace_id: UUID
+    name: str
+    provider_type: DatabaseProviderType
+    database_name: str
+    host: str | None
+    port: int | None
+    username: str | None
+    ssl_mode: str | None
+    connection_options: dict[str, object]
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class DatabaseConnectionTestResponse(BaseModel):
+    """Database connection health check result returned by test endpoints."""
+
+    is_successful: bool
+    message: str
+
+
+class DatabaseColumnMetadataResponse(BaseModel):
+    """Column metadata returned by schema discovery endpoints."""
+
+    name: str
+    data_type: str
+    is_nullable: bool
+    default: str | None
+
+
+class DatabaseForeignKeyMetadataResponse(BaseModel):
+    """Foreign key metadata returned by schema discovery endpoints."""
+
+    constrained_columns: list[str]
+    referred_table: str | None
+    referred_columns: list[str]
+
+
+class DatabaseIndexMetadataResponse(BaseModel):
+    """Index metadata returned by schema discovery endpoints."""
+
+    name: str
+    column_names: list[str]
+    is_unique: bool
+
+
+class DatabaseTableMetadataResponse(BaseModel):
+    """Table metadata returned by schema discovery endpoints."""
+
+    name: str
+    columns: list[DatabaseColumnMetadataResponse]
+    primary_key_columns: list[str]
+    foreign_keys: list[DatabaseForeignKeyMetadataResponse]
+    indexes: list[DatabaseIndexMetadataResponse]
+
+
+class DatabaseSchemaMetadataResponse(BaseModel):
+    """Database schema metadata returned by schema discovery endpoints."""
+
+    tables: list[DatabaseTableMetadataResponse]
+
+
+class DatabaseRoutineParameterMetadataResponse(BaseModel):
+    """Routine parameter metadata returned by routine discovery endpoints."""
+
+    name: str | None
+    data_type: str | None
+    mode: str | None
+    ordinal_position: int | None
+
+
+class DatabaseRoutineMetadataResponse(BaseModel):
+    """Stored procedure or function metadata returned by routine discovery endpoints."""
+
+    schema_name: str | None
+    name: str
+    routine_type: str
+    return_type: str | None
+    parameters: list[DatabaseRoutineParameterMetadataResponse]
+
+
+class DatabaseRoutinesMetadataResponse(BaseModel):
+    """Database routine metadata returned by routine discovery endpoints."""
+
+    routines: list[DatabaseRoutineMetadataResponse]
+
+
+class ConnectionFieldCapabilityResponse(BaseModel):
+    """Single frontend field definition for a provider connection form."""
+
+    key: str
+    label: str
+    field_type: str
+    required: bool
+    secret: bool
+    default_value: str | None = None
+
+
+class LLMProviderCapabilityResponse(BaseModel):
+    """Supported LLM provider metadata returned by capability endpoints."""
+
+    provider_type: LLMProviderType
+    label: str
+    requires_api_key: bool
+    supports_custom_base_url: bool
+    default_base_url: str | None
+    default_model: str | None
+    fields: list[ConnectionFieldCapabilityResponse]
+
+
+class DatabaseProviderCapabilityResponse(BaseModel):
+    """Supported database provider metadata returned by capability endpoints."""
+
+    provider_type: DatabaseProviderType
+    label: str
+    default_port: int | None
+    supports_schema_discovery: bool
+    supports_routine_discovery: bool
+    fields: list[ConnectionFieldCapabilityResponse]
+
+
+class ProviderCapabilitiesResponse(BaseModel):
+    """Supported provider metadata returned for UI configuration forms."""
+
+    llm_providers: list[LLMProviderCapabilityResponse]
+    database_providers: list[DatabaseProviderCapabilityResponse]
