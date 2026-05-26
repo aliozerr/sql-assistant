@@ -8,6 +8,8 @@ import {
   deleteDatabaseConnection,
   deleteLlmProviderConnection,
   deleteWorkspace,
+  discoverDatabaseRoutines,
+  discoverDatabaseSchema,
   extractApiErrorMessage,
   listWorkspaces,
   testDatabaseConnection,
@@ -245,6 +247,50 @@ describe("workspace and connection requests", () => {
       "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1",
       {
         method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("discovers database schema with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ tables: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await discoverDatabaseSchema("token-123", "workspace-1", "db-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/schema",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("discovers database routines with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ routines: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await discoverDatabaseRoutines("token-123", "workspace-1", "db-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/routines",
+      {
         headers: {
           "Content-Type": "application/json",
           Authorization: "Bearer token-123",

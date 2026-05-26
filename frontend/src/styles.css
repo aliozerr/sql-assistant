@@ -942,6 +942,117 @@ h3 {
   color: #b42318;
 }
 
+.metadata-section {
+  margin-bottom: 18px;
+}
+
+.metadata-toolbar {
+  display: grid;
+  grid-template-columns: minmax(240px, 380px) auto;
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 14px;
+}
+
+.metadata-toolbar label {
+  display: grid;
+  gap: 7px;
+  color: #344258;
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+
+.metadata-toolbar select {
+  min-height: 42px;
+  width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: var(--text);
+  outline: none;
+}
+
+.metadata-toolbar select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(51 92 255 / 14%);
+}
+
+.metadata-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr);
+  gap: 16px;
+}
+
+.metadata-card {
+  min-height: 220px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.metadata-card h3 {
+  margin-bottom: 14px;
+}
+
+.schema-list,
+.routine-list {
+  display: grid;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.schema-list details,
+.routine-list > div {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+
+.schema-list summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  cursor: pointer;
+}
+
+.schema-list summary span,
+.routine-list span,
+.column-list span {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.column-list {
+  display: grid;
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+
+.column-list div,
+.routine-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.column-list div {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.routine-list > div {
+  padding: 12px;
+}
+
 .status-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -996,6 +1107,7 @@ h3 {
 
   .workspace-layout,
   .connection-grid,
+  .metadata-grid,
   .status-grid {
     grid-template-columns: 1fr;
   }
@@ -1027,6 +1139,10 @@ h3 {
   }
 
   .workspace-form {
+    grid-template-columns: 1fr;
+  }
+
+  .metadata-toolbar {
     grid-template-columns: 1fr;
   }
 

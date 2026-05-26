@@ -97,3 +97,53 @@ export type ConnectionTestResponse = {
   is_successful: boolean;
   message: string;
 };
+
+export type DatabaseColumnMetadata = {
+  name: string;
+  data_type: string;
+  is_nullable: boolean;
+  default: string | null;
+};
+
+export type DatabaseForeignKeyMetadata = {
+  constrained_columns: string[];
+  referred_table: string | null;
+  referred_columns: string[];
+};
+
+export type DatabaseIndexMetadata = {
+  name: string;
+  column_names: string[];
+  is_unique: boolean;
+};
+
+export type DatabaseTableMetadata = {
+  name: string;
+  columns: DatabaseColumnMetadata[];
+  primary_key_columns: string[];
+  foreign_keys: DatabaseForeignKeyMetadata[];
+  indexes: DatabaseIndexMetadata[];
+};
+
+export type DatabaseSchemaMetadata = {
+  tables: DatabaseTableMetadata[];
+};
+
+export type DatabaseRoutineParameterMetadata = {
+  name: string | null;
+  data_type: string | null;
+  mode: string | null;
+  ordinal_position: number | null;
+};
+
+export type DatabaseRoutineMetadata = {
+  schema_name: string | null;
+  name: string;
+  routine_type: string;
+  return_type: string | null;
+  parameters: DatabaseRoutineParameterMetadata[];
+};
+
+export type DatabaseRoutinesMetadata = {
+  routines: DatabaseRoutineMetadata[];
+};

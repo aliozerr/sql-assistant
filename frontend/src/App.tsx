@@ -23,6 +23,8 @@ import {
   deleteDatabaseConnection,
   deleteLlmProviderConnection,
   deleteWorkspace,
+  discoverDatabaseRoutines,
+  discoverDatabaseSchema,
   getProviderCapabilities,
   listDatabaseConnections,
   listLlmProviderConnections,
@@ -41,6 +43,8 @@ import type {
   ConnectionTestResponse,
   DatabaseConnection,
   DatabaseProviderType,
+  DatabaseRoutinesMetadata,
+  DatabaseSchemaMetadata,
   LlmProviderConnection,
   LlmProviderType,
   ProviderCapabilities,
@@ -307,6 +311,11 @@ function Dashboard({
   const [isLoadingConnections, setIsLoadingConnections] = useState(false);
   const [isSavingLlmConnection, setIsSavingLlmConnection] = useState(false);
   const [isSavingDatabaseConnection, setIsSavingDatabaseConnection] = useState(false);
+  const [metadataConnectionId, setMetadataConnectionId] = useState("");
+  const [metadataError, setMetadataError] = useState<string | null>(null);
+  const [isDiscoveringMetadata, setIsDiscoveringMetadata] = useState(false);
+  const [databaseSchema, setDatabaseSchema] = useState<DatabaseSchemaMetadata | null>(null);
+  const [databaseRoutines, setDatabaseRoutines] = useState<DatabaseRoutinesMetadata | null>(null);
   const [llmForm, setLlmForm] = useState({
     name: "",
     providerType: "openai" as LlmProviderType,
@@ -417,6 +426,12 @@ function Dashboard({
         }
         setLlmConnections(llmConnectionList);
         setDatabaseConnections(databaseConnectionList);
+        setMetadataConnectionId((currentConnectionId) => {
+          if (databaseConnectionList.some((connection) => connection.id === currentConnectionId)) {
+            return currentConnectionId;
+          }
+          return databaseConnectionList[0]?.id ?? "";
+        });
       } catch (error) {
         if (!isMounted) {
           return;
@@ -434,6 +449,9 @@ function Dashboard({
     if (selectedWorkspace === null) {
       setLlmConnections([]);
       setDatabaseConnections([]);
+      setMetadataConnectionId("");
+      setDatabaseSchema(null);
+      setDatabaseRoutines(null);
       return () => {
         isMounted = false;
       };
@@ -567,6 +585,7 @@ function Dashboard({
         },
       );
       setDatabaseConnections((currentConnections) => [...currentConnections, connection]);
+      setMetadataConnectionId((currentConnectionId) => currentConnectionId || connection.id);
       setDatabaseForm((currentForm) => ({
         ...currentForm,
         name: "",
@@ -661,6 +680,11 @@ function Dashboard({
         setDatabaseConnections((currentConnections) =>
           currentConnections.filter((connection) => connection.id !== connectionId),
         );
+        setMetadataConnectionId((currentConnectionId) =>
+          currentConnectionId === connectionId ? "" : currentConnectionId,
+        );
+        setDatabaseSchema(null);
+        setDatabaseRoutines(null);
       }
       setConnectionTestResults((currentResults) => {
         const nextResults = { ...currentResults };
@@ -675,6 +699,30 @@ function Dashboard({
       setDeletingConnectionIds((currentIds) =>
         currentIds.filter((currentId) => currentId !== connectionId),
       );
+    }
+  }
+
+  async function handleDiscoverMetadata(): Promise<void> {
+    if (selectedWorkspace === null || !metadataConnectionId) {
+      return;
+    }
+
+    setMetadataError(null);
+    setIsDiscoveringMetadata(true);
+
+    try {
+      const [schema, routines] = await Promise.all([
+        discoverDatabaseSchema(authState.accessToken, selectedWorkspace.id, metadataConnectionId),
+        discoverDatabaseRoutines(authState.accessToken, selectedWorkspace.id, metadataConnectionId),
+      ]);
+      setDatabaseSchema(schema);
+      setDatabaseRoutines(routines);
+    } catch (error) {
+      setMetadataError(
+        error instanceof ApiError ? error.message : "Could not discover database metadata.",
+      );
+    } finally {
+      setIsDiscoveringMetadata(false);
     }
   }
 
@@ -1055,6 +1103,57 @@ function Dashboard({
           </div>
         </section>
 
+        <section className="metadata-section" id="metadata" aria-label="Database metadata">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Metadata</p>
+              <h3>Inspect connected database structure</h3>
+            </div>
+            {databaseSchema ? <span>{databaseSchema.tables.length} tables</span> : null}
+          </div>
+
+          <div className="metadata-toolbar">
+            <label>
+              Database connection
+              <select
+                disabled={databaseConnections.length === 0}
+                onChange={(event) => {
+                  setMetadataConnectionId(event.target.value);
+                  setDatabaseSchema(null);
+                  setDatabaseRoutines(null);
+                  setMetadataError(null);
+                }}
+                value={metadataConnectionId}
+              >
+                {databaseConnections.length === 0 ? (
+                  <option value="">No database connections</option>
+                ) : null}
+                {databaseConnections.map((connection) => (
+                  <option key={connection.id} value={connection.id}>
+                    {connection.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="primary-button compact"
+              disabled={!metadataConnectionId || isDiscoveringMetadata}
+              onClick={() => void handleDiscoverMetadata()}
+              type="button"
+            >
+              <Database size={17} />
+              {isDiscoveringMetadata ? "Discovering" : "Discover metadata"}
+            </button>
+          </div>
+
+          {metadataError ? <p className="form-error">{metadataError}</p> : null}
+
+          <div className="metadata-grid">
+            <SchemaPanel schema={databaseSchema} />
+            <RoutinesPanel routines={databaseRoutines} />
+          </div>
+        </section>
+
         <section className="status-grid" aria-label="Setup status">
           <SetupCard
             icon={<CheckCircle2 size={20} />}
@@ -1091,6 +1190,90 @@ function SetupCard({
       <span>{icon}</span>
       <h3>{label}</h3>
       <p>{text}</p>
+    </article>
+  );
+}
+
+function SchemaPanel({ schema }: { schema: DatabaseSchemaMetadata | null }) {
+  if (schema === null) {
+    return (
+      <article className="metadata-card">
+        <h3>Schema</h3>
+        <p className="empty-state">Run discovery to inspect tables and columns.</p>
+      </article>
+    );
+  }
+
+  if (schema.tables.length === 0) {
+    return (
+      <article className="metadata-card">
+        <h3>Schema</h3>
+        <p className="empty-state">No tables were discovered.</p>
+      </article>
+    );
+  }
+
+  return (
+    <article className="metadata-card">
+      <h3>Schema</h3>
+      <div className="schema-list">
+        {schema.tables.map((table) => (
+          <details key={table.name} open={schema.tables.length === 1}>
+            <summary>
+              <strong>{table.name}</strong>
+              <span>{table.columns.length} columns</span>
+            </summary>
+            <div className="column-list">
+              {table.columns.map((column) => (
+                <div key={column.name}>
+                  <strong>{column.name}</strong>
+                  <span>
+                    {column.data_type}
+                    {column.is_nullable ? "" : " not null"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </details>
+        ))}
+      </div>
+    </article>
+  );
+}
+
+function RoutinesPanel({ routines }: { routines: DatabaseRoutinesMetadata | null }) {
+  if (routines === null) {
+    return (
+      <article className="metadata-card">
+        <h3>Stored routines</h3>
+        <p className="empty-state">Run discovery to inspect procedures and functions.</p>
+      </article>
+    );
+  }
+
+  if (routines.routines.length === 0) {
+    return (
+      <article className="metadata-card">
+        <h3>Stored routines</h3>
+        <p className="empty-state">No routines were discovered.</p>
+      </article>
+    );
+  }
+
+  return (
+    <article className="metadata-card">
+      <h3>Stored routines</h3>
+      <div className="routine-list">
+        {routines.routines.map((routine) => (
+          <div key={`${routine.schema_name ?? "default"}.${routine.name}`}>
+            <strong>{routine.name}</strong>
+            <span>
+              {routine.routine_type}
+              {routine.parameters.length > 0 ? ` · ${routine.parameters.length} params` : ""}
+            </span>
+          </div>
+        ))}
+      </div>
     </article>
   );
 }

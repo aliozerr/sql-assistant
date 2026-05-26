@@ -3,6 +3,8 @@ import type {
   ConnectionTestResponse,
   DatabaseConnection,
   DatabaseProviderType,
+  DatabaseRoutinesMetadata,
+  DatabaseSchemaMetadata,
   LlmProviderConnection,
   LlmProviderType,
   ProviderCapabilities,
@@ -228,4 +230,30 @@ export function deleteDatabaseConnection(
     method: "DELETE",
     headers: authHeaders(accessToken),
   });
+}
+
+export function discoverDatabaseSchema(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<DatabaseSchemaMetadata> {
+  return request<DatabaseSchemaMetadata>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/schema`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function discoverDatabaseRoutines(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<DatabaseRoutinesMetadata> {
+  return request<DatabaseRoutinesMetadata>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/routines`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
 }
