@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  BadgeCheck,
   CheckCircle2,
   Database,
   KeyRound,
@@ -75,9 +76,16 @@ function AuthScreen({
   return (
     <main className="auth-page">
       <section className="auth-visual" aria-label="Product overview">
-        <div className="brand-mark">
-          <Database size={24} strokeWidth={2.2} />
+        <div className="auth-visual-top">
+          <div className="brand-mark">
+            <Database size={24} strokeWidth={2.2} />
+          </div>
+          <div className="release-pill">
+            <Sparkles size={15} />
+            Phase 3 ready foundation
+          </div>
         </div>
+
         <div className="auth-copy">
           <p className="eyebrow">Provider-agnostic data assistant</p>
           <h1>SQL Assistant</h1>
@@ -85,10 +93,20 @@ function AuthScreen({
             Connect workspaces, LLM providers, and databases from one secure control surface.
           </p>
         </div>
-        <div className="signal-panel" aria-label="System readiness">
-          <SignalRow icon={<ShieldCheck size={18} />} label="Workspace isolation" value="Ready" />
-          <SignalRow icon={<KeyRound size={18} />} label="Encrypted credentials" value="Ready" />
-          <SignalRow icon={<MessageSquareText size={18} />} label="Chat sessions" value="Ready" />
+
+        <div className="connection-panel" aria-label="Workspace setup summary">
+          <div className="connection-panel-header">
+            <div>
+              <p className="eyebrow">Workspace setup</p>
+              <h3>Start with a private environment</h3>
+            </div>
+            <span>Local</span>
+          </div>
+          <div className="connection-list">
+            <SignalRow icon={<ShieldCheck size={18} />} label="Workspace isolation" value="On" />
+            <SignalRow icon={<KeyRound size={18} />} label="Encrypted credentials" value="On" />
+            <SignalRow icon={<MessageSquareText size={18} />} label="Session history" value="On" />
+          </div>
         </div>
       </section>
 
@@ -163,6 +181,11 @@ function AuthScreen({
             <ArrowRight size={18} />
           </button>
         </form>
+
+        <div className="auth-assurance" aria-label="Security notes">
+          <BadgeCheck size={17} />
+          <span>Credentials stay encrypted and scoped to your workspace.</span>
+        </div>
       </section>
     </main>
   );
