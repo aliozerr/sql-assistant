@@ -88,6 +88,7 @@ def test_create_database_connection_requires_authentication(client: TestClient) 
             "name": "Production DB",
             "provider_type": "postgresql",
             "database_name": "analytics",
+            "password": "first-secret",
         },
     )
 
@@ -192,6 +193,7 @@ def test_list_database_connections_returns_workspace_connections(client: TestCli
 
     assert response.status_code == 200
     assert [connection["name"] for connection in response.json()] == ["Production DB"]
+    assert "password" not in response.json()[0]
     assert "encrypted_password" not in response.json()[0]
 
 

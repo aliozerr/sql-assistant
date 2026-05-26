@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,9 +12,6 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.models import Workspace
-from sql_assistant.platform.service import get_workspace_by_id
 
 
 @pytest.fixture
@@ -80,34 +76,28 @@ def create_workspace(client: TestClient, token: str, name: str) -> dict[str, str
     return dict(response.json())
 
 
-def get_workspace(session: Session, workspace_id: str) -> Workspace:
-    """Return a persisted workspace by id for test setup."""
-
-    workspace = get_workspace_by_id(session, UUID(workspace_id))
-    assert workspace is not None
-    return workspace
-
-
 def test_list_workspace_audit_logs_requires_authentication(client: TestClient) -> None:
     response = client.get("/workspaces/00000000-0000-0000-0000-000000000000/audit-logs")
 
     assert response.status_code == 401
 
 
-def test_list_workspace_audit_logs_returns_workspace_events(
+def test_list_workspace_audit_logs_returns_secretless_workspace_events(
     client: TestClient,
-    session: Session,
 ) -> None:
     token = register_and_get_token(client, "ada@example.com")
     workspace_body = create_workspace(client, token, "Ada Analytics")
-    workspace = get_workspace(session, workspace_body["id"])
-    create_audit_log(
-        session,
-        event_type="database_connection.created",
-        workspace=workspace,
-        metadata={"database_connection_id": "db-1"},
+    connection_response = client.post(
+        f"/workspaces/{workspace_body['id']}/database-connections",
+        json={
+            "name": "Production DB",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+            "password": "db-secret",
+        },
+        headers=auth_headers(token),
     )
-    session.commit()
+    assert connection_response.status_code == 201
 
     response = client.get(
         f"/workspaces/{workspace_body['id']}/audit-logs",
@@ -120,7 +110,12 @@ def test_list_workspace_audit_logs_returns_workspace_events(
         "workspace.created",
         "database_connection.created",
     ]
-    assert events[1]["metadata"] == {"database_connection_id": "db-1"}
+    assert events[1]["metadata"] == {
+        "database_connection_id": connection_response.json()["id"],
+        "provider_type": "postgresql",
+    }
+    assert "password" not in events[1]["metadata"]
+    assert "encrypted_password" not in events[1]["metadata"]
 
 
 def test_list_workspace_audit_logs_rejects_workspace_non_member(client: TestClient) -> None:

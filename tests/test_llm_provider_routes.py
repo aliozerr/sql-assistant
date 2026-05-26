@@ -178,6 +178,7 @@ def test_list_llm_provider_connections_returns_workspace_connections(
 
     assert response.status_code == 200
     assert [connection["name"] for connection in response.json()] == ["OpenAI"]
+    assert "api_key" not in response.json()[0]
     assert "encrypted_api_key" not in response.json()[0]
 
 
