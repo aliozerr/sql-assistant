@@ -21,4 +21,5 @@ node_modules/
 .next/
 out/
 
-docs/
+docs/*
+!docs/backend_smoke_test.md
