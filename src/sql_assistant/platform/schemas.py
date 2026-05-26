@@ -40,6 +40,17 @@ class ChatSessionResponse(BaseModel):
     updated_at: datetime
 
 
+class AuditLogResponse(BaseModel):
+    """Audit log fields returned by workspace audit endpoints."""
+
+    id: UUID
+    user_id: UUID | None
+    workspace_id: UUID | None
+    event_type: str
+    metadata: dict[str, object]
+    created_at: datetime
+
+
 class LLMProviderConnectionCreateRequest(BaseModel):
     """Payload for creating a workspace-scoped LLM provider connection."""
 

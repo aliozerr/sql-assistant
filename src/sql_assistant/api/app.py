@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 
+from sql_assistant.api.routes.audit_logs import router as audit_logs_router
 from sql_assistant.api.routes.auth import router as auth_router
 from sql_assistant.api.routes.capabilities import router as capabilities_router
 from sql_assistant.api.routes.chat_sessions import router as chat_sessions_router
@@ -26,5 +27,6 @@ def create_app() -> FastAPI:
     app.include_router(chat_sessions_router)
     app.include_router(llm_providers_router)
     app.include_router(database_connections_router)
+    app.include_router(audit_logs_router)
     app.include_router(health_router)
     return app
