@@ -97,3 +97,17 @@ def test_openai_compatible_adapter_uses_openai_payload_shape() -> None:
     assert payload.path == "/chat/completions"
     assert payload.headers == {"Authorization": "Bearer local-secret"}
     assert payload.json_body["messages"] == [{"role": "user", "content": "Hello"}]
+
+
+def test_groq_adapter_uses_openai_payload_shape() -> None:
+    adapter = create_llm_provider_adapter(LLMProviderType.GROQ)
+    request = LLMChatRequest(
+        model="openai/gpt-oss-120b",
+        messages=[LLMMessage(role="user", content="Hello")],
+    )
+
+    payload = adapter.build_chat_payload(request, api_key="groq-secret")
+
+    assert payload.path == "/chat/completions"
+    assert payload.headers == {"Authorization": "Bearer groq-secret"}
+    assert payload.json_body["model"] == "openai/gpt-oss-120b"

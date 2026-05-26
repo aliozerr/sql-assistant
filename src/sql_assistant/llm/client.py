@@ -18,6 +18,7 @@ from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
 GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 
 
 class LLMClientError(RuntimeError):
@@ -86,6 +87,8 @@ def _resolve_base_url(connection: LLMProviderConnection) -> str:
         return ANTHROPIC_BASE_URL
     if connection.provider_type == LLMProviderType.GOOGLE:
         return GOOGLE_BASE_URL
+    if connection.provider_type == LLMProviderType.GROQ:
+        return GROQ_BASE_URL
     if connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE:
         raise LLMClientError("Base URL is required for OpenAI-compatible providers.")
     raise LLMClientError(f"Unsupported LLM provider type: {connection.provider_type.value}")
@@ -103,7 +106,11 @@ def _extract_response_content(
 ) -> str:
     """Extract assistant text from a provider-specific chat response."""
 
-    if provider_type in {LLMProviderType.OPENAI, LLMProviderType.OPENAI_COMPATIBLE}:
+    if provider_type in {
+        LLMProviderType.OPENAI,
+        LLMProviderType.GROQ,
+        LLMProviderType.OPENAI_COMPATIBLE,
+    }:
         return _extract_openai_content(response_json)
     if provider_type == LLMProviderType.ANTHROPIC:
         return _extract_anthropic_content(response_json)

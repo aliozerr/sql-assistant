@@ -45,7 +45,7 @@ export type ChatSession = {
   updated_at: string;
 };
 
-export type LlmProviderType = "openai" | "anthropic" | "google" | "openai_compatible";
+export type LlmProviderType = "openai" | "anthropic" | "google" | "groq" | "openai_compatible";
 
 export type DatabaseProviderType = "postgresql" | "mysql" | "sqlite" | "mssql";
 

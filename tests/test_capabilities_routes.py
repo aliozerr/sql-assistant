@@ -14,6 +14,7 @@ def test_provider_capabilities_returns_supported_provider_options() -> None:
         "openai",
         "anthropic",
         "google",
+        "groq",
         "openai_compatible",
     ]
     assert [provider["provider_type"] for provider in body["database_providers"]] == [

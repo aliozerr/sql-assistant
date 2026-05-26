@@ -85,6 +85,31 @@ def get_llm_provider_capabilities() -> list[LLMProviderCapabilityResponse]:
             ],
         ),
         LLMProviderCapabilityResponse(
+            provider_type=LLMProviderType.GROQ,
+            label="Groq",
+            requires_api_key=True,
+            supports_custom_base_url=False,
+            default_base_url="https://api.groq.com/openai/v1",
+            default_model="openai/gpt-oss-120b",
+            fields=[
+                ConnectionFieldCapabilityResponse(
+                    key="api_key",
+                    label="API Key",
+                    field_type="password",
+                    required=True,
+                    secret=True,
+                ),
+                ConnectionFieldCapabilityResponse(
+                    key="default_model",
+                    label="Default Model",
+                    field_type="text",
+                    required=False,
+                    secret=False,
+                    default_value="openai/gpt-oss-120b",
+                ),
+            ],
+        ),
+        LLMProviderCapabilityResponse(
             provider_type=LLMProviderType.OPENAI_COMPATIBLE,
             label="OpenAI Compatible",
             requires_api_key=True,

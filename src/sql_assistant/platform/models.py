@@ -31,6 +31,7 @@ class LLMProviderType(StrEnum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     GOOGLE = "google"
+    GROQ = "groq"
     OPENAI_COMPATIBLE = "openai_compatible"
 
 

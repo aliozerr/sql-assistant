@@ -388,6 +388,9 @@ function Dashboard({
     password: "",
     sslMode: "",
   });
+  const selectedLlmCapability = capabilities?.llm_providers.find(
+    (provider) => provider.provider_type === llmForm.providerType,
+  );
 
   useEffect(() => {
     let isMounted = true;
@@ -1126,12 +1129,18 @@ function Dashboard({
                 <label>
                   Provider
                   <select
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const providerType = event.target.value as LlmProviderType;
+                      const providerCapability = capabilities?.llm_providers.find(
+                        (provider) => provider.provider_type === providerType,
+                      );
                       setLlmForm({
                         ...llmForm,
-                        providerType: event.target.value as LlmProviderType,
-                      })
-                    }
+                        providerType,
+                        baseUrl: providerCapability?.default_base_url ?? "",
+                        defaultModel: providerCapability?.default_model ?? "",
+                      });
+                    }}
                     value={llmForm.providerType}
                   >
                     {(capabilities?.llm_providers ?? []).map((provider) => (
@@ -1157,8 +1166,12 @@ function Dashboard({
                 <label>
                   Base URL
                   <input
+                    disabled={selectedLlmCapability?.supports_custom_base_url === false}
                     onChange={(event) => setLlmForm({ ...llmForm, baseUrl: event.target.value })}
-                    placeholder="Optional"
+                    placeholder={
+                      selectedLlmCapability?.default_base_url ??
+                      (selectedLlmCapability?.supports_custom_base_url ? "Optional" : "Managed")
+                    }
                     value={llmForm.baseUrl}
                   />
                 </label>

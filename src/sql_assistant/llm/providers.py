@@ -116,6 +116,12 @@ class OpenAICompatibleChatAdapter(OpenAIChatAdapter):
     provider_type = LLMProviderType.OPENAI_COMPATIBLE
 
 
+class GroqChatAdapter(OpenAIChatAdapter):
+    """Build Groq chat completion payloads through its OpenAI-compatible API."""
+
+    provider_type = LLMProviderType.GROQ
+
+
 class AnthropicChatAdapter:
     """Build Anthropic messages payloads."""
 
@@ -196,6 +202,8 @@ def create_llm_provider_adapter(provider_type: LLMProviderType) -> LLMProviderAd
         return OpenAIChatAdapter()
     if provider_type == LLMProviderType.OPENAI_COMPATIBLE:
         return OpenAICompatibleChatAdapter()
+    if provider_type == LLMProviderType.GROQ:
+        return GroqChatAdapter()
     if provider_type == LLMProviderType.ANTHROPIC:
         return AnthropicChatAdapter()
     if provider_type == LLMProviderType.GOOGLE:
