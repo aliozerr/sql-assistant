@@ -148,6 +148,17 @@ export function getChatSession(
   });
 }
 
+export function deleteChatSession(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/sessions/${chatSessionId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
 export function createWorkspace(accessToken: string, name: string): Promise<Workspace> {
   return request<Workspace>("/workspaces", {
     method: "POST",

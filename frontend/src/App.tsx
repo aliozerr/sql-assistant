@@ -21,6 +21,7 @@ import {
   createDatabaseConnection,
   createLlmProviderConnection,
   createWorkspace,
+  deleteChatSession,
   deleteDatabaseConnection,
   deleteLlmProviderConnection,
   deleteWorkspace,
@@ -347,6 +348,7 @@ function Dashboard({
   const [chatSessionError, setChatSessionError] = useState<string | null>(null);
   const [isLoadingChatSessions, setIsLoadingChatSessions] = useState(false);
   const [isCreatingChatSession, setIsCreatingChatSession] = useState(false);
+  const [deletingChatSessionIds, setDeletingChatSessionIds] = useState<string[]>([]);
   const [activeSection, setActiveSection] = useState<DashboardSectionId>(
     getInitialDashboardSection,
   );
@@ -900,6 +902,40 @@ function Dashboard({
     }
   }
 
+  async function handleDeleteChatSession(chatSession: ChatSession): Promise<void> {
+    if (selectedWorkspace === null) {
+      return;
+    }
+
+    const confirmed = window.confirm(`Delete chat "${chatSession.title}"?`);
+    if (!confirmed) {
+      return;
+    }
+
+    setChatSessionError(null);
+    setDeletingChatSessionIds((currentIds) => [...currentIds, chatSession.id]);
+
+    try {
+      await deleteChatSession(authState.accessToken, selectedWorkspace.id, chatSession.id);
+      setChatSessions((currentSessions) => {
+        const nextSessions = currentSessions.filter((session) => session.id !== chatSession.id);
+        setSelectedChatSession((currentSession) =>
+          currentSession?.id === chatSession.id ? nextSessions[0] ?? null : currentSession,
+        );
+        return nextSessions;
+      });
+      await refreshAuditLogs(selectedWorkspace);
+    } catch (error) {
+      setChatSessionError(
+        error instanceof ApiError ? error.message : "Could not delete chat session.",
+      );
+    } finally {
+      setDeletingChatSessionIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== chatSession.id),
+      );
+    }
+  }
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -1397,15 +1433,24 @@ function Dashboard({
                   <p className="empty-state">Create a session to start the chat workspace.</p>
                 ) : null}
                 {chatSessions.map((session) => (
-                  <button
+                  <article
                     className={selectedChatSession?.id === session.id ? "active" : ""}
                     key={session.id}
-                    onClick={() => setSelectedChatSession(session)}
-                    type="button"
                   >
-                    <strong>{session.title}</strong>
-                    <span>{new Date(session.updated_at).toLocaleString()}</span>
-                  </button>
+                    <button onClick={() => setSelectedChatSession(session)} type="button">
+                      <strong>{session.title}</strong>
+                      <span>{new Date(session.updated_at).toLocaleString()}</span>
+                    </button>
+                    <button
+                      aria-label={`Delete ${session.title}`}
+                      className="chat-session-delete-button"
+                      disabled={deletingChatSessionIds.includes(session.id)}
+                      onClick={() => void handleDeleteChatSession(session)}
+                      type="button"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </article>
                 ))}
               </div>
             </aside>

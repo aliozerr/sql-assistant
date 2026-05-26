@@ -1191,22 +1191,54 @@ h3 {
   overflow-y: auto;
 }
 
-.chat-session-list button {
+.chat-session-list article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.chat-session-list article > button:first-child {
   display: grid;
   gap: 4px;
   width: 100%;
-  padding: 12px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  min-width: 0;
+  padding: 12px 0 12px 12px;
+  border: 0;
   background: transparent;
   color: var(--text);
   text-align: left;
 }
 
-.chat-session-list button:hover,
-.chat-session-list button.active {
+.chat-session-list article:hover,
+.chat-session-list article.active {
   border-color: var(--border);
   background: var(--surface-muted);
+}
+
+.chat-session-delete-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: #ef4444;
+}
+
+.chat-session-delete-button:hover:not(:disabled) {
+  border-color: #fecaca;
+  background: #fff1f2;
+}
+
+.chat-session-delete-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .chat-session-list strong,

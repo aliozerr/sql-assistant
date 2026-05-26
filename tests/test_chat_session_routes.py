@@ -196,3 +196,38 @@ def test_get_chat_session_returns_404_for_other_users_session(client: TestClient
     )
 
     assert response.status_code == 404
+
+
+def test_delete_chat_session_removes_owned_session_and_logs_audit(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+
+    response = client.delete(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}",
+        headers=auth_headers(token),
+    )
+    list_response = client.get(
+        f"/workspaces/{workspace['id']}/sessions",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 204
+    assert list_response.json() == []
+    audit_log = session.query(AuditLog).filter_by(event_type="chat_session.deleted").one()
+    assert audit_log.metadata_json == {"chat_session_id": chat_session["id"]}
+
+
+def test_delete_chat_session_returns_404_for_missing_session(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.delete(
+        f"/workspaces/{workspace['id']}/sessions/00000000-0000-0000-0000-000000000000",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
