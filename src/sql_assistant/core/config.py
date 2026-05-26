@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     api_port: int = 8000
     reload: bool = True
     enable_docs: bool = True
+    cors_allowed_origins: list[str] = [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
 
     database_url: str = Field(
         default="postgresql+psycopg://postgres:postgres@localhost:5432/sql_assistant"

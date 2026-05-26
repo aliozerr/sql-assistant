@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from sql_assistant.api.routes.audit_logs import router as audit_logs_router
 from sql_assistant.api.routes.auth import router as auth_router
@@ -20,6 +21,13 @@ def create_app() -> FastAPI:
         version="0.1.0",
         docs_url="/docs" if settings.enable_docs else None,
         redoc_url="/redoc" if settings.enable_docs else None,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_allowed_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     app.include_router(auth_router)
     app.include_router(capabilities_router)
