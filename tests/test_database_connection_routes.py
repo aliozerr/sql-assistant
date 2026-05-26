@@ -264,6 +264,56 @@ def test_test_database_connection_returns_404_for_missing_connection(
     assert response.status_code == 404
 
 
+def test_delete_database_connection_removes_connection_and_logs_audit(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Local SQLite",
+            "provider_type": "sqlite",
+            "database_name": ":memory:",
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.delete(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}",
+        headers=auth_headers(token),
+    )
+    list_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 204
+    assert list_response.json() == []
+    audit_log = session.query(AuditLog).filter_by(event_type="database_connection.deleted").one()
+    assert audit_log.metadata_json == {
+        "database_connection_id": database_connection_id,
+        "provider_type": "sqlite",
+    }
+
+
+def test_delete_database_connection_returns_404_for_missing_connection(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.delete(
+        f"/workspaces/{workspace['id']}/database-connections/"
+        "00000000-0000-0000-0000-000000000000",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+
+
 def test_discover_database_schema_returns_table_metadata(
     client: TestClient,
     session: Session,

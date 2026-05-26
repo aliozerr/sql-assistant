@@ -20,6 +20,8 @@ import {
   createDatabaseConnection,
   createLlmProviderConnection,
   createWorkspace,
+  deleteDatabaseConnection,
+  deleteLlmProviderConnection,
   deleteWorkspace,
   getProviderCapabilities,
   listDatabaseConnections,
@@ -301,6 +303,7 @@ function Dashboard({
     Record<string, ConnectionTestResponse>
   >({});
   const [testingConnectionIds, setTestingConnectionIds] = useState<string[]>([]);
+  const [deletingConnectionIds, setDeletingConnectionIds] = useState<string[]>([]);
   const [isLoadingConnections, setIsLoadingConnections] = useState(false);
   const [isSavingLlmConnection, setIsSavingLlmConnection] = useState(false);
   const [isSavingDatabaseConnection, setIsSavingDatabaseConnection] = useState(false);
@@ -630,6 +633,51 @@ function Dashboard({
     }
   }
 
+  async function handleDeleteConnection(
+    connectionType: "llm" | "database",
+    connectionId: string,
+    connectionName: string,
+  ): Promise<void> {
+    if (selectedWorkspace === null) {
+      return;
+    }
+
+    const confirmed = window.confirm(`Delete connection "${connectionName}"?`);
+    if (!confirmed) {
+      return;
+    }
+
+    setConnectionError(null);
+    setDeletingConnectionIds((currentIds) => [...currentIds, connectionId]);
+
+    try {
+      if (connectionType === "llm") {
+        await deleteLlmProviderConnection(authState.accessToken, selectedWorkspace.id, connectionId);
+        setLlmConnections((currentConnections) =>
+          currentConnections.filter((connection) => connection.id !== connectionId),
+        );
+      } else {
+        await deleteDatabaseConnection(authState.accessToken, selectedWorkspace.id, connectionId);
+        setDatabaseConnections((currentConnections) =>
+          currentConnections.filter((connection) => connection.id !== connectionId),
+        );
+      }
+      setConnectionTestResults((currentResults) => {
+        const nextResults = { ...currentResults };
+        delete nextResults[connectionId];
+        return nextResults;
+      });
+    } catch (error) {
+      setConnectionError(
+        error instanceof ApiError ? error.message : "Could not delete connection.",
+      );
+    } finally {
+      setDeletingConnectionIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== connectionId),
+      );
+    }
+  }
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -862,8 +910,12 @@ function Dashboard({
                   meta: connection.provider_type,
                   result: connectionTestResults[connection.id],
                   isTesting: testingConnectionIds.includes(connection.id),
+                  isDeleting: deletingConnectionIds.includes(connection.id),
                 }))}
                 onTest={(connectionId) => void handleTestConnection("llm", connectionId)}
+                onDelete={(connectionId, connectionName) =>
+                  void handleDeleteConnection("llm", connectionId, connectionName)
+                }
               />
             </form>
 
@@ -992,8 +1044,12 @@ function Dashboard({
                   meta: connection.provider_type,
                   result: connectionTestResults[connection.id],
                   isTesting: testingConnectionIds.includes(connection.id),
+                  isDeleting: deletingConnectionIds.includes(connection.id),
                 }))}
                 onTest={(connectionId) => void handleTestConnection("database", connectionId)}
+                onDelete={(connectionId, connectionName) =>
+                  void handleDeleteConnection("database", connectionId, connectionName)
+                }
               />
             </form>
           </div>
@@ -1042,6 +1098,7 @@ function SetupCard({
 function ConnectionList({
   emptyText,
   items,
+  onDelete,
   onTest,
 }: {
   emptyText: string;
@@ -1050,8 +1107,10 @@ function ConnectionList({
     label: string;
     meta: string;
     result?: ConnectionTestResponse;
+    isDeleting: boolean;
     isTesting: boolean;
   }>;
+  onDelete: (connectionId: string, connectionName: string) => void;
   onTest: (connectionId: string) => void;
 }) {
   if (items.length === 0) {
@@ -1067,14 +1126,25 @@ function ConnectionList({
               <strong>{item.label}</strong>
               <span>{item.meta}</span>
             </div>
-            <button
-              className="connection-test-button"
-              disabled={item.isTesting}
-              onClick={() => onTest(item.id)}
-              type="button"
-            >
-              {item.isTesting ? "Testing" : "Test"}
-            </button>
+            <div className="connection-row-actions">
+              <button
+                className="connection-test-button"
+                disabled={item.isTesting || item.isDeleting}
+                onClick={() => onTest(item.id)}
+                type="button"
+              >
+                {item.isTesting ? "Testing" : "Test"}
+              </button>
+              <button
+                aria-label={`Delete ${item.label}`}
+                className="connection-delete-button"
+                disabled={item.isDeleting}
+                onClick={() => onDelete(item.id, item.label)}
+                type="button"
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
           </div>
           {item.result ? (
             <p

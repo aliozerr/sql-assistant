@@ -876,6 +876,12 @@ h3 {
   font-weight: 800;
 }
 
+.connection-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .connection-test-button {
   min-height: 32px;
   padding: 0 12px;
@@ -895,6 +901,29 @@ h3 {
 .connection-test-button:disabled {
   color: var(--muted);
   cursor: not-allowed;
+}
+
+.connection-delete-button {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.connection-delete-button:hover:not(:disabled) {
+  border-color: #fecaca;
+  background: #fff5f5;
+  color: #b42318;
+}
+
+.connection-delete-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .connection-test-result {

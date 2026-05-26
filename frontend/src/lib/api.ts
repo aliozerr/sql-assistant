@@ -164,6 +164,17 @@ export function testLlmProviderConnection(
   );
 }
 
+export function deleteLlmProviderConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/llm-providers/${connectionId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
 export function listDatabaseConnections(
   accessToken: string,
   workspaceId: string,
@@ -206,4 +217,15 @@ export function testDatabaseConnection(
       headers: authHeaders(accessToken),
     },
   );
+}
+
+export function deleteDatabaseConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/database-connections/${connectionId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
 }

@@ -105,6 +105,16 @@ def list_database_connections(
     return list(session.scalars(statement).all())
 
 
+def delete_database_connection(
+    session: Session,
+    connection: DatabaseConnection,
+) -> None:
+    """Delete a database connection from a workspace."""
+
+    session.delete(connection)
+    session.flush()
+
+
 def decrypt_database_password(
     connection: DatabaseConnection,
     settings: Settings,

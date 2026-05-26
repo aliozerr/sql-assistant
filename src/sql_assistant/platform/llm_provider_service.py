@@ -97,6 +97,16 @@ def list_llm_provider_connections(
     return list(session.scalars(statement).all())
 
 
+def delete_llm_provider_connection(
+    session: Session,
+    connection: LLMProviderConnection,
+) -> None:
+    """Delete an LLM provider connection from a workspace."""
+
+    session.delete(connection)
+    session.flush()
+
+
 def decrypt_llm_provider_api_key(
     connection: LLMProviderConnection,
     settings: Settings,

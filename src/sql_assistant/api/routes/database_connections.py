@@ -17,6 +17,7 @@ from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.database_connection_service import (
     DuplicateDatabaseConnectionNameError,
     create_database_connection,
+    delete_database_connection,
     get_database_connection,
     list_database_connections,
 )
@@ -157,6 +158,47 @@ def list_database_connections_endpoint(
 
     connections = list_database_connections(session, workspace)
     return [to_database_connection_response(connection) for connection in connections]
+
+
+@router.delete(
+    "/{workspace_id}/database-connections/{database_connection_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_database_connection_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> None:
+    """Delete a stored database connection inside a workspace."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    connection = get_database_connection(session, workspace, database_connection_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection was not found.",
+        )
+
+    create_audit_log(
+        session,
+        event_type="database_connection.deleted",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "database_connection_id": str(connection.id),
+            "provider_type": connection.provider_type.value,
+        },
+    )
+    delete_database_connection(session, connection)
+    session.commit()
 
 
 @router.post(
