@@ -1,5 +1,6 @@
 import type {
   AuthResponse,
+  ConnectionTestResponse,
   DatabaseConnection,
   DatabaseProviderType,
   LlmProviderConnection,
@@ -142,6 +143,20 @@ export function createLlmProviderConnection(
   });
 }
 
+export function testLlmProviderConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<ConnectionTestResponse> {
+  return request<ConnectionTestResponse>(
+    `/workspaces/${workspaceId}/llm-providers/${connectionId}/test`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
 export function listDatabaseConnections(
   accessToken: string,
   workspaceId: string,
@@ -170,4 +185,18 @@ export function createDatabaseConnection(
     headers: authHeaders(accessToken),
     body: JSON.stringify({ ...payload, connection_options: {} }),
   });
+}
+
+export function testDatabaseConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<ConnectionTestResponse> {
+  return request<ConnectionTestResponse>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/test`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+    },
+  );
 }

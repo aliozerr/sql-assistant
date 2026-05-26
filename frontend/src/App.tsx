@@ -25,11 +25,14 @@ import {
   listWorkspaces,
   login,
   register,
+  testDatabaseConnection,
+  testLlmProviderConnection,
 } from "./lib/api";
 import { getPasswordRequirements, isPasswordPolicySatisfied } from "./lib/passwordPolicy";
 import { getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
 import type {
   AuthMode,
+  ConnectionTestResponse,
   DatabaseConnection,
   DatabaseProviderType,
   LlmProviderConnection,
@@ -267,6 +270,10 @@ function Dashboard({
   const [llmConnections, setLlmConnections] = useState<LlmProviderConnection[]>([]);
   const [databaseConnections, setDatabaseConnections] = useState<DatabaseConnection[]>([]);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [connectionTestResults, setConnectionTestResults] = useState<
+    Record<string, ConnectionTestResponse>
+  >({});
+  const [testingConnectionIds, setTestingConnectionIds] = useState<string[]>([]);
   const [isLoadingConnections, setIsLoadingConnections] = useState(false);
   const [isSavingLlmConnection, setIsSavingLlmConnection] = useState(false);
   const [isSavingDatabaseConnection, setIsSavingDatabaseConnection] = useState(false);
@@ -516,6 +523,53 @@ function Dashboard({
     }
   }
 
+  async function handleTestConnection(
+    connectionType: "llm" | "database",
+    connectionId: string,
+  ) {
+    if (selectedWorkspace === null) {
+      return;
+    }
+
+    setTestingConnectionIds((currentIds) => [...currentIds, connectionId]);
+    setConnectionTestResults((currentResults) => {
+      const nextResults = { ...currentResults };
+      delete nextResults[connectionId];
+      return nextResults;
+    });
+
+    try {
+      const result =
+        connectionType === "llm"
+          ? await testLlmProviderConnection(
+              authState.accessToken,
+              selectedWorkspace.id,
+              connectionId,
+            )
+          : await testDatabaseConnection(
+              authState.accessToken,
+              selectedWorkspace.id,
+              connectionId,
+            );
+      setConnectionTestResults((currentResults) => ({
+        ...currentResults,
+        [connectionId]: result,
+      }));
+    } catch (error) {
+      setConnectionTestResults((currentResults) => ({
+        ...currentResults,
+        [connectionId]: {
+          is_successful: false,
+          message: error instanceof ApiError ? error.message : "Connection test failed.",
+        },
+      }));
+    } finally {
+      setTestingConnectionIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== connectionId),
+      );
+    }
+  }
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -735,7 +789,10 @@ function Dashboard({
                   id: connection.id,
                   label: connection.name,
                   meta: connection.provider_type,
+                  result: connectionTestResults[connection.id],
+                  isTesting: testingConnectionIds.includes(connection.id),
                 }))}
+                onTest={(connectionId) => void handleTestConnection("llm", connectionId)}
               />
             </form>
 
@@ -862,7 +919,10 @@ function Dashboard({
                   id: connection.id,
                   label: connection.name,
                   meta: connection.provider_type,
+                  result: connectionTestResults[connection.id],
+                  isTesting: testingConnectionIds.includes(connection.id),
                 }))}
+                onTest={(connectionId) => void handleTestConnection("database", connectionId)}
               />
             </form>
           </div>
@@ -911,9 +971,17 @@ function SetupCard({
 function ConnectionList({
   emptyText,
   items,
+  onTest,
 }: {
   emptyText: string;
-  items: Array<{ id: string; label: string; meta: string }>;
+  items: Array<{
+    id: string;
+    label: string;
+    meta: string;
+    result?: ConnectionTestResponse;
+    isTesting: boolean;
+  }>;
+  onTest: (connectionId: string) => void;
 }) {
   if (items.length === 0) {
     return <p className="empty-state">{emptyText}</p>;
@@ -922,10 +990,33 @@ function ConnectionList({
   return (
     <div className="connection-list-compact">
       {items.map((item) => (
-        <div key={item.id}>
-          <strong>{item.label}</strong>
-          <span>{item.meta}</span>
-        </div>
+        <article key={item.id}>
+          <div className="connection-list-row">
+            <div>
+              <strong>{item.label}</strong>
+              <span>{item.meta}</span>
+            </div>
+            <button
+              className="connection-test-button"
+              disabled={item.isTesting}
+              onClick={() => onTest(item.id)}
+              type="button"
+            >
+              {item.isTesting ? "Testing" : "Test"}
+            </button>
+          </div>
+          {item.result ? (
+            <p
+              className={
+                item.result.is_successful
+                  ? "connection-test-result success"
+                  : "connection-test-result failure"
+              }
+            >
+              {item.result.message}
+            </p>
+          ) : null}
+        </article>
       ))}
     </div>
   );

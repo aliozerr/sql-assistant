@@ -798,27 +798,73 @@ h3 {
   overflow-y: auto;
 }
 
-.connection-list-compact div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.connection-list-compact article {
   padding: 10px 12px;
   border-radius: 8px;
   background: var(--surface-muted);
 }
 
-.connection-list-compact strong,
-.connection-list-compact span {
+.connection-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.connection-list-row > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.connection-list-row strong,
+.connection-list-row span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.connection-list-compact span {
+.connection-list-row span {
   color: var(--muted);
   font-size: 0.82rem;
   font-weight: 800;
+}
+
+.connection-test-button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.connection-test-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.connection-test-button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.connection-test-result {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.connection-test-result.success {
+  color: #047857;
+}
+
+.connection-test-result.failure {
+  color: #b42318;
 }
 
 .status-grid {

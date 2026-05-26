@@ -7,6 +7,8 @@ import {
   createLlmProviderConnection,
   extractApiErrorMessage,
   listWorkspaces,
+  testDatabaseConnection,
+  testLlmProviderConnection,
 } from "./api";
 
 afterEach(() => {
@@ -135,6 +137,52 @@ describe("workspace and connection requests", () => {
           port: 5432,
           connection_options: {},
         }),
+      },
+    );
+  });
+
+  it("tests LLM provider connections with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ is_successful: true, message: "ok" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await testLlmProviderConnection("token-123", "workspace-1", "llm-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/llm-providers/llm-1/test",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("tests database connections with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ is_successful: false, message: "failed" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await testDatabaseConnection("token-123", "workspace-1", "db-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/test",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
       },
     );
   });

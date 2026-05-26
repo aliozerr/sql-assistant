@@ -86,3 +86,8 @@ export type DatabaseConnection = {
   created_at: string;
   updated_at: string;
 };
+
+export type ConnectionTestResponse = {
+  is_successful: boolean;
+  message: string;
+};
