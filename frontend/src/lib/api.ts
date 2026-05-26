@@ -1,6 +1,7 @@
 import type {
   AuditLog,
   AuthResponse,
+  ChatSession,
   ConnectionTestResponse,
   DatabaseConnection,
   DatabaseProviderType,
@@ -112,6 +113,37 @@ export function listWorkspaceAuditLogs(
   workspaceId: string,
 ): Promise<AuditLog[]> {
   return request<AuditLog[]>(`/workspaces/${workspaceId}/audit-logs`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listChatSessions(
+  accessToken: string,
+  workspaceId: string,
+): Promise<ChatSession[]> {
+  return request<ChatSession[]>(`/workspaces/${workspaceId}/sessions`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createChatSession(
+  accessToken: string,
+  workspaceId: string,
+  title: string | null,
+): Promise<ChatSession> {
+  return request<ChatSession>(`/workspaces/${workspaceId}/sessions`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ title }),
+  });
+}
+
+export function getChatSession(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+): Promise<ChatSession> {
+  return request<ChatSession>(`/workspaces/${workspaceId}/sessions/${chatSessionId}`, {
     headers: authHeaders(accessToken),
   });
 }

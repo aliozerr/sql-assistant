@@ -37,6 +37,14 @@ export type AuditLog = {
   created_at: string;
 };
 
+export type ChatSession = {
+  id: string;
+  workspace_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type LlmProviderType = "openai" | "anthropic" | "google" | "openai_compatible";
 
 export type DatabaseProviderType = "postgresql" | "mysql" | "sqlite" | "mssql";

@@ -1114,6 +1114,131 @@ h3 {
   white-space: nowrap;
 }
 
+.chat-section {
+  margin-bottom: 18px;
+}
+
+.chat-shell {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.chat-session-panel,
+.chat-preview {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.chat-session-panel {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  padding: 18px;
+}
+
+.chat-session-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.chat-session-form input {
+  min-height: 42px;
+  width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: var(--text);
+  outline: none;
+}
+
+.chat-session-form input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(51 92 255 / 14%);
+}
+
+.chat-session-list {
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.chat-session-list button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.chat-session-list button:hover,
+.chat-session-list button.active {
+  border-color: var(--border);
+  background: var(--surface-muted);
+}
+
+.chat-session-list strong,
+.chat-session-list span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-session-list span {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+
+.chat-preview {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  min-height: 260px;
+  padding: 22px;
+}
+
+.chat-preview > div:first-child {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.chat-preview svg {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.chat-preview h3,
+.chat-preview p {
+  margin: 0;
+}
+
+.chat-preview p {
+  margin-top: 4px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.chat-empty-surface {
+  display: grid;
+  min-height: 150px;
+  place-items: center;
+  padding: 18px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  text-align: center;
+}
+
 .status-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1170,6 +1295,7 @@ h3 {
   .connection-grid,
   .metadata-grid,
   .audit-list article,
+  .chat-shell,
   .status-grid {
     grid-template-columns: 1fr;
   }
@@ -1205,6 +1331,10 @@ h3 {
   }
 
   .metadata-toolbar {
+    grid-template-columns: 1fr;
+  }
+
+  .chat-session-form {
     grid-template-columns: 1fr;
   }
 

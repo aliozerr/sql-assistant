@@ -17,6 +17,7 @@ import { FormEvent, useEffect, useState } from "react";
 
 import {
   ApiError,
+  createChatSession,
   createDatabaseConnection,
   createLlmProviderConnection,
   createWorkspace,
@@ -26,6 +27,7 @@ import {
   discoverDatabaseRoutines,
   discoverDatabaseSchema,
   getProviderCapabilities,
+  listChatSessions,
   listDatabaseConnections,
   listLlmProviderConnections,
   listWorkspaceAuditLogs,
@@ -42,6 +44,7 @@ import type {
   AuthMode,
   AuthSession,
   AuditLog,
+  ChatSession,
   ConnectionTestResponse,
   DatabaseConnection,
   DatabaseProviderType,
@@ -321,6 +324,12 @@ function Dashboard({
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [auditLogError, setAuditLogError] = useState<string | null>(null);
   const [isLoadingAuditLogs, setIsLoadingAuditLogs] = useState(false);
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [selectedChatSession, setSelectedChatSession] = useState<ChatSession | null>(null);
+  const [chatSessionTitle, setChatSessionTitle] = useState("");
+  const [chatSessionError, setChatSessionError] = useState<string | null>(null);
+  const [isLoadingChatSessions, setIsLoadingChatSessions] = useState(false);
+  const [isCreatingChatSession, setIsCreatingChatSession] = useState(false);
   const [llmForm, setLlmForm] = useState({
     name: "",
     providerType: "openai" as LlmProviderType,
@@ -463,6 +472,54 @@ function Dashboard({
     }
 
     void loadConnections(selectedWorkspace);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [authState.accessToken, selectedWorkspace]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadChatSessions(workspace: Workspace) {
+      setChatSessionError(null);
+      setIsLoadingChatSessions(true);
+
+      try {
+        const sessions = await listChatSessions(authState.accessToken, workspace.id);
+        if (!isMounted) {
+          return;
+        }
+        setChatSessions(sessions);
+        setSelectedChatSession((currentSession) => {
+          if (currentSession !== null) {
+            return sessions.find((session) => session.id === currentSession.id) ?? null;
+          }
+          return sessions[0] ?? null;
+        });
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setChatSessionError(
+          error instanceof ApiError ? error.message : "Could not load chat sessions.",
+        );
+      } finally {
+        if (isMounted) {
+          setIsLoadingChatSessions(false);
+        }
+      }
+    }
+
+    if (selectedWorkspace === null) {
+      setChatSessions([]);
+      setSelectedChatSession(null);
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadChatSessions(selectedWorkspace);
 
     return () => {
       isMounted = false;
@@ -795,6 +852,34 @@ function Dashboard({
     }
   }
 
+  async function handleCreateChatSession(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (selectedWorkspace === null) {
+      return;
+    }
+
+    setChatSessionError(null);
+    setIsCreatingChatSession(true);
+
+    try {
+      const session = await createChatSession(
+        authState.accessToken,
+        selectedWorkspace.id,
+        chatSessionTitle.trim() || null,
+      );
+      setChatSessions((currentSessions) => [session, ...currentSessions]);
+      setSelectedChatSession(session);
+      setChatSessionTitle("");
+      await refreshAuditLogs(selectedWorkspace);
+    } catch (error) {
+      setChatSessionError(
+        error instanceof ApiError ? error.message : "Could not create chat session.",
+      );
+    } finally {
+      setIsCreatingChatSession(false);
+    }
+  }
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -814,6 +899,7 @@ function Dashboard({
           <a href="#connections">Connections</a>
           <a href="#metadata">Metadata</a>
           <a href="#audit">Audit logs</a>
+          <a href="#chat">Chat</a>
         </nav>
       </aside>
 
@@ -1235,6 +1321,82 @@ function Dashboard({
           {auditLogError ? <p className="form-error">{auditLogError}</p> : null}
 
           <AuditLogList logs={auditLogs} />
+        </section>
+
+        <section className="chat-section" id="chat" aria-label="Chat sessions">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Chat</p>
+              <h3>Prepare analysis sessions</h3>
+            </div>
+            {isLoadingChatSessions ? (
+              <span>Loading</span>
+            ) : (
+              <span>{chatSessions.length} sessions</span>
+            )}
+          </div>
+
+          {chatSessionError ? <p className="form-error">{chatSessionError}</p> : null}
+
+          <div className="chat-shell">
+            <aside className="chat-session-panel" aria-label="Chat session list">
+              <form className="chat-session-form" onSubmit={handleCreateChatSession}>
+                <input
+                  aria-label="Chat session title"
+                  onChange={(event) => setChatSessionTitle(event.target.value)}
+                  placeholder="Revenue analysis"
+                  value={chatSessionTitle}
+                />
+                <button
+                  className="primary-button compact"
+                  disabled={selectedWorkspace === null || isCreatingChatSession}
+                  type="submit"
+                >
+                  <Plus size={17} />
+                  {isCreatingChatSession ? "Creating" : "New"}
+                </button>
+              </form>
+
+              <div className="chat-session-list">
+                {chatSessions.length === 0 ? (
+                  <p className="empty-state">Create a session to start the chat workspace.</p>
+                ) : null}
+                {chatSessions.map((session) => (
+                  <button
+                    className={selectedChatSession?.id === session.id ? "active" : ""}
+                    key={session.id}
+                    onClick={() => setSelectedChatSession(session)}
+                    type="button"
+                  >
+                    <strong>{session.title}</strong>
+                    <span>{new Date(session.updated_at).toLocaleString()}</span>
+                  </button>
+                ))}
+              </div>
+            </aside>
+
+            <article className="chat-preview" aria-label="Selected chat session">
+              {selectedChatSession ? (
+                <>
+                  <div>
+                    <MessageSquareText size={22} />
+                    <div>
+                      <h3>{selectedChatSession.title}</h3>
+                      <p>SQL generation and message history will attach to this session.</p>
+                    </div>
+                  </div>
+                  <div className="chat-empty-surface">
+                    <p className="empty-state">
+                      The session container is ready. The query pipeline will land in the next
+                      backend slice.
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <p className="empty-state">No chat session selected.</p>
+              )}
+            </article>
+          </div>
         </section>
 
         <section className="status-grid" aria-label="Setup status">
