@@ -1,4 +1,5 @@
 import type {
+  AuditLog,
   AuthResponse,
   ConnectionTestResponse,
   DatabaseConnection,
@@ -102,6 +103,15 @@ export function getCurrentUser(accessToken: string): Promise<User> {
 
 export function listWorkspaces(accessToken: string): Promise<Workspace[]> {
   return request<Workspace[]>("/workspaces", {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listWorkspaceAuditLogs(
+  accessToken: string,
+  workspaceId: string,
+): Promise<AuditLog[]> {
+  return request<AuditLog[]>(`/workspaces/${workspaceId}/audit-logs`, {
     headers: authHeaders(accessToken),
   });
 }

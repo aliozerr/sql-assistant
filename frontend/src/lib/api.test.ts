@@ -11,6 +11,7 @@ import {
   discoverDatabaseRoutines,
   discoverDatabaseSchema,
   extractApiErrorMessage,
+  listWorkspaceAuditLogs,
   listWorkspaces,
   testDatabaseConnection,
   testLlmProviderConnection,
@@ -71,6 +72,28 @@ describe("workspace and connection requests", () => {
         Authorization: "Bearer token-123",
       },
     });
+  });
+
+  it("lists workspace audit logs with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listWorkspaceAuditLogs("token-123", "workspace-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/audit-logs",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
   });
 
   it("deletes workspaces with bearer auth", async () => {

@@ -1053,6 +1053,67 @@ h3 {
   padding: 12px;
 }
 
+.audit-section {
+  margin-bottom: 18px;
+}
+
+.audit-card,
+.audit-list article {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.audit-card {
+  padding: 20px;
+}
+
+.audit-list {
+  display: grid;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.audit-list article {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.45fr) minmax(0, 0.55fr);
+  gap: 14px;
+  align-items: center;
+  padding: 14px;
+}
+
+.audit-list article > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.audit-list strong,
+.audit-list span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-list span {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+
+.audit-list code {
+  overflow: hidden;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: #344258;
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .status-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1108,6 +1169,7 @@ h3 {
   .workspace-layout,
   .connection-grid,
   .metadata-grid,
+  .audit-list article,
   .status-grid {
     grid-template-columns: 1fr;
   }

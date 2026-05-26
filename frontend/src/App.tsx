@@ -28,6 +28,7 @@ import {
   getProviderCapabilities,
   listDatabaseConnections,
   listLlmProviderConnections,
+  listWorkspaceAuditLogs,
   listWorkspaces,
   login,
   register,
@@ -40,6 +41,7 @@ import { getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
 import type {
   AuthMode,
   AuthSession,
+  AuditLog,
   ConnectionTestResponse,
   DatabaseConnection,
   DatabaseProviderType,
@@ -316,6 +318,9 @@ function Dashboard({
   const [isDiscoveringMetadata, setIsDiscoveringMetadata] = useState(false);
   const [databaseSchema, setDatabaseSchema] = useState<DatabaseSchemaMetadata | null>(null);
   const [databaseRoutines, setDatabaseRoutines] = useState<DatabaseRoutinesMetadata | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [auditLogError, setAuditLogError] = useState<string | null>(null);
+  const [isLoadingAuditLogs, setIsLoadingAuditLogs] = useState(false);
   const [llmForm, setLlmForm] = useState({
     name: "",
     providerType: "openai" as LlmProviderType,
@@ -464,6 +469,64 @@ function Dashboard({
     };
   }, [authState.accessToken, selectedWorkspace]);
 
+  async function refreshAuditLogs(workspace: Workspace | null = selectedWorkspace): Promise<void> {
+    if (workspace === null) {
+      setAuditLogs([]);
+      return;
+    }
+
+    try {
+      const logs = await listWorkspaceAuditLogs(authState.accessToken, workspace.id);
+      setAuditLogs(logs);
+      setAuditLogError(null);
+    } catch (error) {
+      setAuditLogError(
+        error instanceof ApiError ? error.message : "Could not refresh audit logs.",
+      );
+    }
+  }
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadAuditLogs(workspace: Workspace) {
+      setAuditLogError(null);
+      setIsLoadingAuditLogs(true);
+
+      try {
+        const logs = await listWorkspaceAuditLogs(authState.accessToken, workspace.id);
+        if (!isMounted) {
+          return;
+        }
+        setAuditLogs(logs);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setAuditLogError(
+          error instanceof ApiError ? error.message : "Could not load audit logs.",
+        );
+      } finally {
+        if (isMounted) {
+          setIsLoadingAuditLogs(false);
+        }
+      }
+    }
+
+    if (selectedWorkspace === null) {
+      setAuditLogs([]);
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadAuditLogs(selectedWorkspace);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [authState.accessToken, selectedWorkspace]);
+
   async function handleCreateWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmedName = workspaceName.trim();
@@ -511,6 +574,7 @@ function Dashboard({
         );
         return nextWorkspaces;
       });
+      setAuditLogs([]);
     } catch (error) {
       setWorkspaceError(
         error instanceof ApiError ? error.message : "Could not delete workspace.",
@@ -544,6 +608,7 @@ function Dashboard({
         },
       );
       setLlmConnections((currentConnections) => [...currentConnections, connection]);
+      await refreshAuditLogs();
       setLlmForm((currentForm) => ({
         ...currentForm,
         name: "",
@@ -586,6 +651,7 @@ function Dashboard({
       );
       setDatabaseConnections((currentConnections) => [...currentConnections, connection]);
       setMetadataConnectionId((currentConnectionId) => currentConnectionId || connection.id);
+      await refreshAuditLogs();
       setDatabaseForm((currentForm) => ({
         ...currentForm,
         name: "",
@@ -637,6 +703,7 @@ function Dashboard({
         ...currentResults,
         [connectionId]: result,
       }));
+      await refreshAuditLogs();
     } catch (error) {
       setConnectionTestResults((currentResults) => ({
         ...currentResults,
@@ -691,6 +758,7 @@ function Dashboard({
         delete nextResults[connectionId];
         return nextResults;
       });
+      await refreshAuditLogs();
     } catch (error) {
       setConnectionError(
         error instanceof ApiError ? error.message : "Could not delete connection.",
@@ -717,6 +785,7 @@ function Dashboard({
       ]);
       setDatabaseSchema(schema);
       setDatabaseRoutines(routines);
+      await refreshAuditLogs(selectedWorkspace);
     } catch (error) {
       setMetadataError(
         error instanceof ApiError ? error.message : "Could not discover database metadata.",
@@ -1154,6 +1223,20 @@ function Dashboard({
           </div>
         </section>
 
+        <section className="audit-section" id="audit" aria-label="Workspace audit logs">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Audit logs</p>
+              <h3>Review workspace activity</h3>
+            </div>
+            {isLoadingAuditLogs ? <span>Loading</span> : <span>{auditLogs.length} events</span>}
+          </div>
+
+          {auditLogError ? <p className="form-error">{auditLogError}</p> : null}
+
+          <AuditLogList logs={auditLogs} />
+        </section>
+
         <section className="status-grid" aria-label="Setup status">
           <SetupCard
             icon={<CheckCircle2 size={20} />}
@@ -1275,6 +1358,30 @@ function RoutinesPanel({ routines }: { routines: DatabaseRoutinesMetadata | null
         ))}
       </div>
     </article>
+  );
+}
+
+function AuditLogList({ logs }: { logs: AuditLog[] }) {
+  if (logs.length === 0) {
+    return (
+      <article className="audit-card">
+        <p className="empty-state">No workspace events yet.</p>
+      </article>
+    );
+  }
+
+  return (
+    <div className="audit-list">
+      {logs.map((log) => (
+        <article key={log.id}>
+          <div>
+            <strong>{log.event_type}</strong>
+            <span>{new Date(log.created_at).toLocaleString()}</span>
+          </div>
+          <code>{JSON.stringify(log.metadata)}</code>
+        </article>
+      ))}
+    </div>
   );
 }
 

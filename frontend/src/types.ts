@@ -28,6 +28,15 @@ export type Workspace = {
   role: "owner" | "admin" | "member";
 };
 
+export type AuditLog = {
+  id: string;
+  user_id: string | null;
+  workspace_id: string | null;
+  event_type: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+};
+
 export type LlmProviderType = "openai" | "anthropic" | "google" | "openai_compatible";
 
 export type DatabaseProviderType = "postgresql" | "mysql" | "sqlite" | "mssql";
