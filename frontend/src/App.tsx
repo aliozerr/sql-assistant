@@ -1512,11 +1512,11 @@ function Dashboard({
                     ))}
                   </select>
                 </label>
-                <button
-                  className="primary-button compact"
-                  disabled={!metadataConnectionId || isDiscoveringMetadata}
-                  onClick={() => void handleDiscoverMetadata()}
-                  type="button"
+            <button
+              className="primary-button compact metadata-discover-button"
+              disabled={!metadataConnectionId || isDiscoveringMetadata}
+              onClick={() => void handleDiscoverMetadata()}
+              type="button"
                 >
                   <Database size={17} />
                   {isDiscoveringMetadata ? "Discovering" : "Discover metadata"}
@@ -1758,6 +1758,19 @@ function AccessNotice({ message }: { message: string }) {
   );
 }
 
+function formatAuditMetadataValue(value: unknown): string {
+  if (value === null) {
+    return "null";
+  }
+  if (typeof value === "boolean") {
+    return value ? "yes" : "no";
+  }
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value);
+  }
+  return JSON.stringify(value);
+}
+
 function AuditLogList({ logs }: { logs: AuditLog[] }) {
   if (logs.length === 0) {
     return (
@@ -1775,7 +1788,18 @@ function AuditLogList({ logs }: { logs: AuditLog[] }) {
             <strong>{log.event_type}</strong>
             <span>{new Date(log.created_at).toLocaleString()}</span>
           </div>
-          <code>{JSON.stringify(log.metadata)}</code>
+          <div className="audit-metadata">
+            {Object.entries(log.metadata).length === 0 ? (
+              <span className="audit-metadata-empty">No metadata</span>
+            ) : (
+              Object.entries(log.metadata).map(([key, value]) => (
+                <div key={key}>
+                  <span>{key}</span>
+                  <strong>{formatAuditMetadataValue(value)}</strong>
+                </div>
+              ))
+            )}
+          </div>
         </article>
       ))}
     </div>

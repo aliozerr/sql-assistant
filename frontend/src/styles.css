@@ -1064,6 +1064,11 @@ h3 {
   box-shadow: 0 0 0 3px rgb(51 92 255 / 14%);
 }
 
+.metadata-discover-button {
+  min-height: 38px;
+  padding: 0 12px;
+}
+
 .metadata-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr);
@@ -1189,15 +1194,41 @@ h3 {
   font-weight: 750;
 }
 
-.audit-list code {
-  overflow: hidden;
-  padding: 9px 10px;
+.audit-metadata {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.audit-metadata > div,
+.audit-metadata-empty {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.42fr) minmax(0, 0.58fr);
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
   border-radius: 8px;
   background: var(--surface-muted);
-  color: #344258;
   font-size: 0.78rem;
+}
+
+.audit-metadata > div span {
+  color: var(--muted);
+  font-weight: 800;
+}
+
+.audit-metadata > div strong {
+  overflow: hidden;
+  color: #344258;
+  font-weight: 800;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.audit-metadata-empty {
+  display: block;
+  color: var(--muted);
+  font-weight: 800;
 }
 
 .chat-section {
@@ -1287,20 +1318,21 @@ h3 {
   justify-content: center;
   width: 32px;
   height: 32px;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: 8px;
-  background: var(--surface);
-  color: #ef4444;
+  background: transparent;
+  color: var(--muted);
 }
 
 .chat-session-delete-button:hover:not(:disabled) {
   border-color: #fecaca;
-  background: #fff1f2;
+  background: #fff5f5;
+  color: #b42318;
 }
 
 .chat-session-delete-button:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.4;
 }
 
 .chat-session-list strong,
@@ -1537,9 +1569,11 @@ h3 {
     gap: 4px;
   }
 
-  .audit-list code {
-    overflow: visible;
-    text-overflow: clip;
+  .audit-metadata > div {
+    grid-template-columns: 1fr;
+  }
+
+  .audit-metadata > div strong {
     white-space: normal;
     overflow-wrap: anywhere;
   }
