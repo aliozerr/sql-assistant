@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Workspace } from "../types";
-import { getInitialWorkspace, getWorkspaceInitials } from "./workspace";
+import { canManageWorkspace, getInitialWorkspace, getWorkspaceInitials } from "./workspace";
 
 describe("getInitialWorkspace", () => {
   it("returns the first workspace when workspaces exist", () => {
@@ -26,5 +26,23 @@ describe("getWorkspaceInitials", () => {
 
   it("falls back when the name is blank", () => {
     expect(getWorkspaceInitials("   ")).toBe("W");
+  });
+});
+
+describe("canManageWorkspace", () => {
+  it("allows owners and admins to manage workspace settings", () => {
+    expect(
+      canManageWorkspace({ id: "1", name: "Ada", slug: "ada", role: "owner" }),
+    ).toBe(true);
+    expect(
+      canManageWorkspace({ id: "2", name: "Grace", slug: "grace", role: "admin" }),
+    ).toBe(true);
+  });
+
+  it("rejects members and missing workspaces", () => {
+    expect(
+      canManageWorkspace({ id: "3", name: "Linus", slug: "linus", role: "member" }),
+    ).toBe(false);
+    expect(canManageWorkspace(null)).toBe(false);
   });
 });

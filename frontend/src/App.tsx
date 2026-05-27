@@ -40,7 +40,7 @@ import {
 } from "./lib/api";
 import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./lib/authStorage";
 import { getPasswordRequirements, isPasswordPolicySatisfied } from "./lib/passwordPolicy";
-import { getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
+import { canManageWorkspace, getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
 import type {
   AuthMode,
   AuthSession,
@@ -396,6 +396,7 @@ function Dashboard({
   );
   const shouldShowLlmBaseUrl = selectedLlmCapability?.supports_custom_base_url === true;
   const isSqliteDatabase = databaseForm.providerType === "sqlite";
+  const canManageSelectedWorkspace = canManageWorkspace(selectedWorkspace);
 
   useEffect(() => {
     let isMounted = true;
@@ -512,12 +513,13 @@ function Dashboard({
       }
     }
 
-    if (selectedWorkspace === null) {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
       setLlmConnections([]);
       setDatabaseConnections([]);
       setMetadataConnectionId("");
       setDatabaseSchema(null);
       setDatabaseRoutines(null);
+      setConnectionError(null);
       return () => {
         isMounted = false;
       };
@@ -528,7 +530,7 @@ function Dashboard({
     return () => {
       isMounted = false;
     };
-  }, [authState.accessToken, selectedWorkspace]);
+  }, [authState.accessToken, canManageSelectedWorkspace, selectedWorkspace]);
 
   useEffect(() => {
     let isMounted = true;
@@ -579,8 +581,9 @@ function Dashboard({
   }, [authState.accessToken, selectedWorkspace]);
 
   async function refreshAuditLogs(workspace: Workspace | null = selectedWorkspace): Promise<void> {
-    if (workspace === null) {
+    if (workspace === null || !canManageWorkspace(workspace)) {
       setAuditLogs([]);
+      setAuditLogError(null);
       return;
     }
 
@@ -622,8 +625,9 @@ function Dashboard({
       }
     }
 
-    if (selectedWorkspace === null) {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
       setAuditLogs([]);
+      setAuditLogError(null);
       return () => {
         isMounted = false;
       };
@@ -634,7 +638,7 @@ function Dashboard({
     return () => {
       isMounted = false;
     };
-  }, [authState.accessToken, selectedWorkspace]);
+  }, [authState.accessToken, canManageSelectedWorkspace, selectedWorkspace]);
 
   async function handleCreateWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -697,7 +701,7 @@ function Dashboard({
 
   async function handleCreateLlmConnection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selectedWorkspace === null) {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
       return;
     }
 
@@ -739,7 +743,7 @@ function Dashboard({
 
   async function handleCreateDatabaseConnection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selectedWorkspace === null) {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
       return;
     }
 
@@ -788,7 +792,7 @@ function Dashboard({
     connectionType: "llm" | "database",
     connectionId: string,
   ) {
-    if (selectedWorkspace === null) {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
       return;
     }
 
@@ -837,7 +841,7 @@ function Dashboard({
     connectionId: string,
     connectionName: string,
   ): Promise<void> {
-    if (selectedWorkspace === null) {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
       return;
     }
 
@@ -884,7 +888,7 @@ function Dashboard({
   }
 
   async function handleDiscoverMetadata(): Promise<void> {
-    if (selectedWorkspace === null || !metadataConnectionId) {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace || !metadataConnectionId) {
       return;
     }
 
@@ -1116,7 +1120,10 @@ function Dashboard({
 
             {connectionError ? <p className="form-error">{connectionError}</p> : null}
 
-            <div className="connection-grid">
+            {!canManageSelectedWorkspace ? (
+              <AccessNotice message="Workspace admin access is required to manage provider and database connections." />
+            ) : (
+              <div className="connection-grid">
               <form className="connection-card" onSubmit={handleCreateLlmConnection}>
                 <div className="connection-card-header">
                   <span>
@@ -1384,7 +1391,8 @@ function Dashboard({
                 }
               />
             </form>
-          </div>
+              </div>
+            )}
         </section>
 
         ) : null}
@@ -1399,46 +1407,52 @@ function Dashboard({
             {databaseSchema ? <span>{databaseSchema.tables.length} tables</span> : null}
           </div>
 
-          <div className="metadata-toolbar">
-            <label>
-              Database connection
-              <select
-                disabled={databaseConnections.length === 0}
-                onChange={(event) => {
-                  setMetadataConnectionId(event.target.value);
-                  setDatabaseSchema(null);
-                  setDatabaseRoutines(null);
-                  setMetadataError(null);
-                }}
-                value={metadataConnectionId}
-              >
-                {databaseConnections.length === 0 ? (
-                  <option value="">No database connections</option>
-                ) : null}
-                {databaseConnections.map((connection) => (
-                  <option key={connection.id} value={connection.id}>
-                    {connection.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              className="primary-button compact"
-              disabled={!metadataConnectionId || isDiscoveringMetadata}
-              onClick={() => void handleDiscoverMetadata()}
-              type="button"
-            >
-              <Database size={17} />
-              {isDiscoveringMetadata ? "Discovering" : "Discover metadata"}
-            </button>
-          </div>
+          {!canManageSelectedWorkspace ? (
+            <AccessNotice message="Workspace admin access is required to inspect database metadata." />
+          ) : (
+            <>
+              <div className="metadata-toolbar">
+                <label>
+                  Database connection
+                  <select
+                    disabled={databaseConnections.length === 0}
+                    onChange={(event) => {
+                      setMetadataConnectionId(event.target.value);
+                      setDatabaseSchema(null);
+                      setDatabaseRoutines(null);
+                      setMetadataError(null);
+                    }}
+                    value={metadataConnectionId}
+                  >
+                    {databaseConnections.length === 0 ? (
+                      <option value="">No database connections</option>
+                    ) : null}
+                    {databaseConnections.map((connection) => (
+                      <option key={connection.id} value={connection.id}>
+                        {connection.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="primary-button compact"
+                  disabled={!metadataConnectionId || isDiscoveringMetadata}
+                  onClick={() => void handleDiscoverMetadata()}
+                  type="button"
+                >
+                  <Database size={17} />
+                  {isDiscoveringMetadata ? "Discovering" : "Discover metadata"}
+                </button>
+              </div>
 
-          {metadataError ? <p className="form-error">{metadataError}</p> : null}
+              {metadataError ? <p className="form-error">{metadataError}</p> : null}
 
-          <div className="metadata-grid">
-            <SchemaPanel schema={databaseSchema} />
-            <RoutinesPanel routines={databaseRoutines} />
-          </div>
+              <div className="metadata-grid">
+                <SchemaPanel schema={databaseSchema} />
+                <RoutinesPanel routines={databaseRoutines} />
+              </div>
+            </>
+          )}
           </section>
         ) : null}
 
@@ -1452,9 +1466,15 @@ function Dashboard({
             {isLoadingAuditLogs ? <span>Loading</span> : <span>{auditLogs.length} events</span>}
           </div>
 
-          {auditLogError ? <p className="form-error">{auditLogError}</p> : null}
+          {!canManageSelectedWorkspace ? (
+            <AccessNotice message="Workspace admin access is required to review audit logs." />
+          ) : (
+            <>
+              {auditLogError ? <p className="form-error">{auditLogError}</p> : null}
 
-          <AuditLogList logs={auditLogs} />
+              <AuditLogList logs={auditLogs} />
+            </>
+          )}
           </section>
         ) : null}
 
@@ -1647,6 +1667,15 @@ function RoutinesPanel({ routines }: { routines: DatabaseRoutinesMetadata | null
           </div>
         ))}
       </div>
+    </article>
+  );
+}
+
+function AccessNotice({ message }: { message: string }) {
+  return (
+    <article className="access-notice">
+      <ShieldCheck size={18} />
+      <p>{message}</p>
     </article>
   );
 }

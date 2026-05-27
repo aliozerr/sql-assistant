@@ -879,6 +879,29 @@ h3 {
   line-height: 1.45;
 }
 
+.access-notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 750;
+  line-height: 1.45;
+}
+
+.access-notice svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+.access-notice p {
+  margin: 0;
+}
+
 .connection-list-compact {
   display: grid;
   gap: 8px;

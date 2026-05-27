@@ -4,6 +4,10 @@ export function getInitialWorkspace(workspaces: Workspace[]): Workspace | null {
   return workspaces[0] ?? null;
 }
 
+export function canManageWorkspace(workspace: Workspace | null): boolean {
+  return workspace?.role === "owner" || workspace?.role === "admin";
+}
+
 export function getWorkspaceInitials(name: string): string {
   const words = name
     .trim()
