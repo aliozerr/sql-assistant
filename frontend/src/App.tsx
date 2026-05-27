@@ -720,6 +720,7 @@ function Dashboard({
       );
       setLlmConnections((currentConnections) => [...currentConnections, connection]);
       await refreshAuditLogs();
+      await handleTestConnection("llm", connection.id);
       setLlmForm((currentForm) => ({
         ...currentForm,
         name: "",
@@ -763,6 +764,7 @@ function Dashboard({
       setDatabaseConnections((currentConnections) => [...currentConnections, connection]);
       setMetadataConnectionId((currentConnectionId) => currentConnectionId || connection.id);
       await refreshAuditLogs();
+      await handleTestConnection("database", connection.id);
       setDatabaseForm((currentForm) => ({
         ...currentForm,
         name: "",
@@ -1212,7 +1214,7 @@ function Dashboard({
                 type="submit"
               >
                 <Plus size={17} />
-                {isSavingLlmConnection ? "Saving" : "Save provider"}
+                {isSavingLlmConnection ? "Saving" : "Save and test"}
               </button>
 
               <ConnectionList
@@ -1363,7 +1365,7 @@ function Dashboard({
                 type="submit"
               >
                 <Plus size={17} />
-                {isSavingDatabaseConnection ? "Saving" : "Save database"}
+                {isSavingDatabaseConnection ? "Saving" : "Save and test"}
               </button>
 
               <ConnectionList
