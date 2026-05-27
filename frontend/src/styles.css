@@ -32,6 +32,10 @@ body,
   margin: 0;
 }
 
+html {
+  overflow-x: hidden;
+}
+
 body {
   background:
     radial-gradient(circle at 12% 18%, rgb(18 164 183 / 13%), transparent 28%),
@@ -41,8 +45,10 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
+  min-width: 0;
 }
 
 button {
@@ -515,6 +521,7 @@ h3 {
 }
 
 .workspace-view {
+  min-width: 0;
   padding: 28px;
 }
 
@@ -524,6 +531,14 @@ h3 {
   justify-content: space-between;
   gap: 20px;
   margin-bottom: 28px;
+}
+
+.topbar > div {
+  min-width: 0;
+}
+
+.topbar h2 {
+  overflow-wrap: anywhere;
 }
 
 .workspace-layout {
@@ -768,6 +783,10 @@ h3 {
   margin-bottom: 14px;
 }
 
+.section-heading > div {
+  min-width: 0;
+}
+
 .section-heading h3 {
   margin-bottom: 0;
   font-size: 1.08rem;
@@ -945,6 +964,7 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex: 0 0 auto;
 }
 
 .connection-test-button {
@@ -955,6 +975,7 @@ h3 {
   background: var(--surface);
   color: var(--text);
   font-weight: 800;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -1401,8 +1422,22 @@ h3 {
   .sidebar {
     position: static;
     height: auto;
+    gap: 16px;
+    padding: 16px 20px;
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+
+  .sidebar nav {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  }
+
+  .workspace-view {
+    padding: 20px;
+  }
+
+  .topbar {
+    margin-bottom: 20px;
   }
 
   .workspace-layout,
@@ -1421,6 +1456,33 @@ h3 {
 @media (max-width: 560px) {
   .auth-page {
     padding: 12px;
+  }
+
+  .auth-visual-top {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .release-pill {
+    max-width: 100%;
+  }
+
+  .workspace-view {
+    padding: 12px;
+  }
+
+  .sidebar {
+    padding: 14px 12px;
+  }
+
+  .sidebar nav {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .sidebar nav a {
+    flex: 0 0 auto;
   }
 
   .signal-row {
@@ -1443,8 +1505,56 @@ h3 {
     grid-template-columns: 1fr;
   }
 
+  .section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .workspace-list article {
+    grid-template-columns: minmax(0, 1fr) 34px;
+    gap: 8px;
+  }
+
+  .workspace-list article > button:first-child {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+
+  .workspace-list article > button:first-child > span,
+  .workspace-hero > span {
+    width: 36px;
+    height: 36px;
+  }
+
   .metadata-toolbar {
     grid-template-columns: 1fr;
+  }
+
+  .schema-list summary,
+  .column-list div,
+  .routine-list > div {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .audit-list code {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .connection-list-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .connection-row-actions {
+    width: 100%;
+  }
+
+  .connection-test-button {
+    flex: 1 1 auto;
   }
 
   .chat-session-form {
