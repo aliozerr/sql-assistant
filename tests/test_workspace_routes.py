@@ -104,6 +104,28 @@ def test_create_workspace_rejects_duplicate_slug(client: TestClient) -> None:
     assert duplicate_response.status_code == 409
 
 
+def test_create_workspace_allows_same_name_for_different_users(client: TestClient) -> None:
+    first_token = register_and_get_token(client, email="ada@example.com")
+    second_token = register_and_get_token(client, email="grace@example.com")
+
+    first_response = client.post(
+        "/workspaces",
+        json={"name": "Shared Analytics"},
+        headers=auth_headers(first_token),
+    )
+    second_response = client.post(
+        "/workspaces",
+        json={"name": "Shared Analytics"},
+        headers=auth_headers(second_token),
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 201
+    assert first_response.json()["slug"] == "shared-analytics"
+    assert second_response.json()["slug"] == "shared-analytics"
+    assert first_response.json()["id"] != second_response.json()["id"]
+
+
 def test_list_workspaces_returns_current_user_workspaces_only(client: TestClient) -> None:
     first_token = register_and_get_token(client, email="ada@example.com")
     second_token = register_and_get_token(client, email="grace@example.com")
