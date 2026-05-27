@@ -13,6 +13,11 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { AuthScreen } from "./AuthScreen";
 import {
+  dashboardSections,
+  getInitialDashboardSection,
+  type DashboardSectionId,
+} from "./dashboardConfig";
+import {
   ApiError,
   createChatSession,
   createDatabaseConnection,
@@ -50,23 +55,6 @@ import type {
   ProviderCapabilities,
   Workspace,
 } from "./types";
-
-const dashboardSections = [
-  { id: "overview", label: "Overview" },
-  { id: "connections", label: "Connections" },
-  { id: "metadata", label: "Metadata" },
-  { id: "audit", label: "Audit logs" },
-  { id: "chat", label: "Chat" },
-] as const;
-
-type DashboardSectionId = (typeof dashboardSections)[number]["id"];
-
-/** Return the dashboard section from the current URL hash when it is known. */
-function getInitialDashboardSection(): DashboardSectionId {
-  const hash = globalThis.location?.hash.replace("#", "");
-  const matchedSection = dashboardSections.find((section) => section.id === hash);
-  return matchedSection?.id ?? "overview";
-}
 
 function App() {
   const [authState, setAuthState] = useState<AuthSession | null>(() => loadRememberedAuth());
