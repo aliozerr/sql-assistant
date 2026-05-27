@@ -19,19 +19,22 @@ and which backend or product phase it depends on.
 3. Frontend smoke checklist
    - Added `docs/frontend_smoke_test.md` for manual PR smoke coverage.
 
-## Before Phase 3
-
-These items should be completed before starting the chat/message and query
-pipeline foundation.
-
-1. README update
+4. README update
    - Document frontend setup, backend setup, migrations, Docker Postgres,
      SMTP email verification, Groq support, test commands, and common local
      troubleshooting.
 
-2. PR final check
-   - Run backend tests, frontend tests, frontend build, and migrations.
-   - Confirm manual smoke paths before opening or updating the PR.
+5. PR final check
+   - Backend tests passed: `179 passed`.
+   - Frontend build passed.
+   - Frontend tests passed: `34 passed`.
+   - Alembic upgrade head passed.
+
+## Before Phase 3
+
+No blocking frontend foundation items remain before starting the chat/message
+and query pipeline foundation. Run the manual smoke checklist before merging
+the frontend foundation PR.
 
 ## Phase 3 Dependent
 
