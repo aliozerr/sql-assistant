@@ -15,11 +15,26 @@ from sql_assistant.auth.email_delivery import (
 from sql_assistant.core.config import Settings
 
 
+def settings_without_smtp(**overrides: object) -> Settings:
+    """Create settings that do not inherit SMTP values from local .env."""
+
+    values = {
+        "email_from_address": None,
+        "smtp_host": None,
+        "smtp_username": None,
+        "smtp_password": None,
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
 def test_is_email_delivery_configured_requires_host_and_from_address() -> None:
     settings = Settings(smtp_host="smtp.example.com", email_from_address="noreply@example.com")
 
     assert is_email_delivery_configured(settings) is True
-    assert is_email_delivery_configured(Settings(smtp_host="smtp.example.com")) is False
+    assert is_email_delivery_configured(
+        settings_without_smtp(smtp_host="smtp.example.com"),
+    ) is False
 
 
 def test_build_email_verification_message_contains_code() -> None:
@@ -34,7 +49,7 @@ def test_build_email_verification_message_contains_code() -> None:
 
 def test_send_email_verification_code_skips_missing_smtp_in_local() -> None:
     result = send_email_verification_code(
-        Settings(app_env="local"),
+        settings_without_smtp(app_env="local"),
         "ada@example.com",
         "123456",
     )
@@ -45,7 +60,7 @@ def test_send_email_verification_code_skips_missing_smtp_in_local() -> None:
 def test_send_email_verification_code_requires_smtp_outside_local() -> None:
     with pytest.raises(EmailDeliveryConfigurationError):
         send_email_verification_code(
-            Settings(app_env="production"),
+            settings_without_smtp(app_env="production"),
             "ada@example.com",
             "123456",
         )
