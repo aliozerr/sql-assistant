@@ -71,8 +71,17 @@ def test_register_creates_user_and_returns_access_token(
     assert body["refresh_token"]
     assert body["user"]["email"] == "ada@example.com"
     assert body["user"]["full_name"] == "Ada Lovelace"
+    assert body["user"]["email_verified_at"] is None
+    assert body["email_verification_required"] is True
+    assert len(body["email_verification_code"]) == 6
     assert decode_access_token(body["access_token"], settings).subject == body["user"]["id"]
     assert session.query(AuditLog).filter_by(event_type="auth.registered").count() == 1
+    assert (
+        session.query(AuditLog)
+        .filter_by(event_type="auth.email_verification_code_created")
+        .count()
+        == 1
+    )
 
 
 def test_register_rejects_duplicate_email(client: TestClient) -> None:
@@ -116,7 +125,75 @@ def test_login_returns_access_token_for_valid_credentials(
     assert response.json()["user"]["email"] == "ada@example.com"
     assert response.json()["access_token"]
     assert response.json()["refresh_token"]
+    assert response.json()["email_verification_required"] is True
     assert session.query(AuditLog).filter_by(event_type="auth.login").count() == 1
+
+
+def test_verify_email_accepts_current_code_and_returns_tokens(
+    client: TestClient,
+    session: Session,
+) -> None:
+    register_response = client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
+    )
+    verification_code = register_response.json()["email_verification_code"]
+
+    response = client.post(
+        "/auth/verify-email",
+        json={"email": " ADA@EXAMPLE.COM ", "code": verification_code},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["access_token"]
+    assert response.json()["refresh_token"]
+    assert response.json()["email_verification_required"] is False
+    assert response.json()["user"]["email_verified_at"] is not None
+    assert session.query(AuditLog).filter_by(event_type="auth.email_verified").count() == 1
+
+
+def test_verify_email_rejects_invalid_code(client: TestClient) -> None:
+    client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
+    )
+
+    response = client.post(
+        "/auth/verify-email",
+        json={"email": "ada@example.com", "code": "000000"},
+    )
+
+    assert response.status_code == 400
+
+
+def test_resend_email_verification_returns_fresh_local_code(client: TestClient) -> None:
+    register_response = client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
+    )
+
+    response = client.post(
+        "/auth/verify-email/resend",
+        json={"email": "ada@example.com"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["sent"] is True
+    assert response.json()["email_verification_code"]
+    assert response.json()["email_verification_code"] != register_response.json()[
+        "email_verification_code"
+    ]
+
+
+def test_resend_email_verification_does_not_reveal_unknown_email(client: TestClient) -> None:
+    response = client.post(
+        "/auth/verify-email/resend",
+        json={"email": "missing@example.com"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["sent"] is True
+    assert response.json()["email_verification_code"] is None
 
 
 def test_login_rejects_invalid_password(client: TestClient) -> None:

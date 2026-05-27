@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -30,6 +31,7 @@ class UserResponse(BaseModel):
     full_name: str | None
     platform_role: PlatformRole
     is_active: bool
+    email_verified_at: datetime | None
 
 
 class TokenResponse(BaseModel):
@@ -39,6 +41,30 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     user: UserResponse
+    email_verification_required: bool = False
+    email_verification_code: str | None = None
+
+
+class EmailVerificationRequest(BaseModel):
+    """Payload for verifying an email with a one-time code."""
+
+    email: str = Field(min_length=3, max_length=320)
+    code: str = Field(min_length=6, max_length=6)
+
+
+class ResendEmailVerificationRequest(BaseModel):
+    """Payload for requesting a fresh email verification code."""
+
+    email: str = Field(min_length=3, max_length=320)
+
+
+class EmailVerificationResponse(BaseModel):
+    """Response returned after creating or verifying an email code."""
+
+    sent: bool | None = None
+    verified: bool | None = None
+    email_verification_required: bool = True
+    email_verification_code: str | None = None
 
 
 class RefreshTokenRequest(BaseModel):
