@@ -1,3 +1,11 @@
+from sql_assistant.auth.email_delivery import (
+    EmailDeliveryConfigurationError,
+    EmailDeliveryError,
+    build_email_verification_message,
+    is_email_delivery_configured,
+    is_local_email_environment,
+    send_email_verification_code,
+)
 from sql_assistant.auth.email_verification import (
     create_email_verification_code,
     expire_active_email_verification_codes,
@@ -35,11 +43,14 @@ __all__ = [
     "TokenClaims",
     "authenticate_user",
     "as_utc_datetime",
+    "build_email_verification_message",
     "create_access_token",
     "create_email_verification_code",
     "create_refresh_token",
     "create_user",
     "decode_access_token",
+    "EmailDeliveryConfigurationError",
+    "EmailDeliveryError",
     "expire_active_email_verification_codes",
     "generate_email_verification_code",
     "generate_refresh_token",
@@ -50,8 +61,11 @@ __all__ = [
     "hash_email_verification_code",
     "hash_password",
     "hash_refresh_token",
+    "is_email_delivery_configured",
+    "is_local_email_environment",
     "normalize_email",
     "revoke_refresh_token",
+    "send_email_verification_code",
     "verify_user_email_code",
     "verify_password",
 ]

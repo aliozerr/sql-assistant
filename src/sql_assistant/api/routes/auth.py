@@ -6,6 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.auth.email_delivery import (
+    EmailDeliveryConfigurationError,
+    EmailDeliveryError,
+    send_email_verification_code,
+)
 from sql_assistant.auth.email_verification import (
     create_email_verification_code,
     verify_user_email_code,
@@ -62,6 +67,27 @@ def should_expose_email_verification_code(settings: Settings) -> bool:
     return settings.app_env.lower() in {"local", "development", "test"}
 
 
+def deliver_email_verification_code(
+    settings: Settings,
+    user: User,
+    verification_code: str,
+) -> bool:
+    """Send a verification code or raise an HTTP error when delivery is required."""
+
+    try:
+        return send_email_verification_code(settings, user.email, verification_code)
+    except EmailDeliveryConfigurationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured.",
+        ) from error
+    except EmailDeliveryError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not send verification email.",
+        ) from error
+
+
 def create_token_response(
     session: Session,
     user: User,
@@ -115,8 +141,14 @@ def register(
         user,
         settings,
     )
+    email_sent = deliver_email_verification_code(settings, user, email_verification_code)
     create_audit_log(session, event_type="auth.registered", user=user)
-    create_audit_log(session, event_type="auth.email_verification_code_created", user=user)
+    create_audit_log(
+        session,
+        event_type="auth.email_verification_code_created",
+        user=user,
+        metadata={"email_sent": email_sent},
+    )
     token_response = create_token_response(
         session,
         user,
@@ -164,7 +196,13 @@ def resend_email_verification(
             user,
             settings,
         )
-        create_audit_log(session, event_type="auth.email_verification_code_created", user=user)
+        email_sent = deliver_email_verification_code(settings, user, verification_code)
+        create_audit_log(
+            session,
+            event_type="auth.email_verification_code_created",
+            user=user,
+            metadata={"email_sent": email_sent},
+        )
 
     session.commit()
     exposed_verification_code = (
