@@ -96,6 +96,13 @@ export function register(
   });
 }
 
+export function refreshAuth(refreshToken: string): Promise<AuthResponse> {
+  return request<AuthResponse>("/auth/refresh", {
+    method: "POST",
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+}
+
 export function getCurrentUser(accessToken: string): Promise<User> {
   return request<User>("/auth/me", {
     headers: authHeaders(accessToken),

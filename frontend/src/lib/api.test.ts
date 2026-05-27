@@ -16,6 +16,7 @@ import {
   getChatSession,
   listChatSessions,
   listWorkspaceAuditLogs,
+  refreshAuth,
   listWorkspaces,
   testDatabaseConnection,
   testLlmProviderConnection,
@@ -54,6 +55,28 @@ describe("authHeaders", () => {
   it("builds bearer authorization headers", () => {
     expect(authHeaders("token-123")).toEqual({
       Authorization: "Bearer token-123",
+    });
+  });
+});
+
+describe("auth requests", () => {
+  it("refreshes auth sessions with a refresh token", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ access_token: "new-token" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await refreshAuth("refresh-token");
+
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/auth/refresh", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ refresh_token: "refresh-token" }),
     });
   });
 });

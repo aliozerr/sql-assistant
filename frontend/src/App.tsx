@@ -13,7 +13,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import {
   ApiError,
@@ -35,6 +35,7 @@ import {
   listWorkspaces,
   login,
   register,
+  refreshAuth,
   testDatabaseConnection,
   testLlmProviderConnection,
 } from "./lib/api";
@@ -81,9 +82,11 @@ function getInitialDashboardSection(): DashboardSectionId {
 
 function App() {
   const [authState, setAuthState] = useState<AuthSession | null>(() => loadRememberedAuth());
+  const [shouldPersistAuth, setShouldPersistAuth] = useState(() => authState !== null);
 
   function handleAuthenticated(authSession: AuthSession, shouldRemember: boolean): void {
     setAuthState(authSession);
+    setShouldPersistAuth(shouldRemember);
     if (shouldRemember) {
       saveRememberedAuth(authSession);
       return;
@@ -93,11 +96,25 @@ function App() {
 
   function handleLogout(): void {
     clearRememberedAuth();
+    setShouldPersistAuth(false);
     setAuthState(null);
   }
 
+  function handleAuthSessionRefreshed(authSession: AuthSession): void {
+    setAuthState(authSession);
+    if (shouldPersistAuth) {
+      saveRememberedAuth(authSession);
+    }
+  }
+
   if (authState) {
-    return <Dashboard authState={authState} onLogout={handleLogout} />;
+    return (
+      <Dashboard
+        authState={authState}
+        onAuthSessionRefreshed={handleAuthSessionRefreshed}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   return <AuthScreen onAuthenticated={handleAuthenticated} />;
@@ -310,11 +327,14 @@ function SignalRow({
 
 function Dashboard({
   authState,
+  onAuthSessionRefreshed,
   onLogout,
 }: {
   authState: AuthSession;
+  onAuthSessionRefreshed: (authSession: AuthSession) => void;
   onLogout: () => void;
 }) {
+  const refreshPromiseRef = useRef<Promise<AuthSession> | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | null>(null);
   const [workspaceName, setWorkspaceName] = useState("");
@@ -398,6 +418,46 @@ function Dashboard({
   const isSqliteDatabase = databaseForm.providerType === "sqlite";
   const canManageSelectedWorkspace = canManageWorkspace(selectedWorkspace);
 
+  async function refreshDashboardAuth(): Promise<AuthSession> {
+    if (refreshPromiseRef.current === null) {
+      refreshPromiseRef.current = refreshAuth(authState.refreshToken)
+        .then((response) => ({
+          accessToken: response.access_token,
+          refreshToken: response.refresh_token,
+          user: response.user,
+        }))
+        .then((nextAuthSession) => {
+          onAuthSessionRefreshed(nextAuthSession);
+          return nextAuthSession;
+        })
+        .finally(() => {
+          refreshPromiseRef.current = null;
+        });
+    }
+
+    return refreshPromiseRef.current;
+  }
+
+  async function withAuthenticatedSession<TResponse>(
+    operation: (accessToken: string) => Promise<TResponse>,
+  ): Promise<TResponse> {
+    try {
+      return await operation(authState.accessToken);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 401) {
+        throw error;
+      }
+
+      try {
+        const refreshedAuthSession = await refreshDashboardAuth();
+        return await operation(refreshedAuthSession.accessToken);
+      } catch (refreshError) {
+        onLogout();
+        throw refreshError;
+      }
+    }
+  }
+
   useEffect(() => {
     let isMounted = true;
 
@@ -406,7 +466,9 @@ function Dashboard({
       setIsLoadingWorkspaces(true);
 
       try {
-        const workspaceList = await listWorkspaces(authState.accessToken);
+        const workspaceList = await withAuthenticatedSession((accessToken) =>
+          listWorkspaces(accessToken),
+        );
         if (!isMounted) {
           return;
         }
@@ -485,8 +547,12 @@ function Dashboard({
 
       try {
         const [llmConnectionList, databaseConnectionList] = await Promise.all([
-          listLlmProviderConnections(authState.accessToken, workspace.id),
-          listDatabaseConnections(authState.accessToken, workspace.id),
+          withAuthenticatedSession((accessToken) =>
+            listLlmProviderConnections(accessToken, workspace.id),
+          ),
+          withAuthenticatedSession((accessToken) =>
+            listDatabaseConnections(accessToken, workspace.id),
+          ),
         ]);
         if (!isMounted) {
           return;
@@ -540,7 +606,9 @@ function Dashboard({
       setIsLoadingChatSessions(true);
 
       try {
-        const sessions = await listChatSessions(authState.accessToken, workspace.id);
+        const sessions = await withAuthenticatedSession((accessToken) =>
+          listChatSessions(accessToken, workspace.id),
+        );
         if (!isMounted) {
           return;
         }
@@ -588,7 +656,9 @@ function Dashboard({
     }
 
     try {
-      const logs = await listWorkspaceAuditLogs(authState.accessToken, workspace.id);
+      const logs = await withAuthenticatedSession((accessToken) =>
+        listWorkspaceAuditLogs(accessToken, workspace.id),
+      );
       setAuditLogs(logs);
       setAuditLogError(null);
     } catch (error) {
@@ -606,7 +676,9 @@ function Dashboard({
       setIsLoadingAuditLogs(true);
 
       try {
-        const logs = await listWorkspaceAuditLogs(authState.accessToken, workspace.id);
+        const logs = await withAuthenticatedSession((accessToken) =>
+          listWorkspaceAuditLogs(accessToken, workspace.id),
+        );
         if (!isMounted) {
           return;
         }
@@ -652,7 +724,9 @@ function Dashboard({
     setIsCreatingWorkspace(true);
 
     try {
-      const workspace = await createWorkspace(authState.accessToken, trimmedName);
+      const workspace = await withAuthenticatedSession((accessToken) =>
+        createWorkspace(accessToken, trimmedName),
+      );
       setWorkspaces((currentWorkspaces) => [...currentWorkspaces, workspace]);
       setSelectedWorkspace(workspace);
       setWorkspaceName("");
@@ -675,7 +749,7 @@ function Dashboard({
     setDeletingWorkspaceIds((currentIds) => [...currentIds, workspace.id]);
 
     try {
-      await deleteWorkspace(authState.accessToken, workspace.id);
+      await withAuthenticatedSession((accessToken) => deleteWorkspace(accessToken, workspace.id));
       setWorkspaces((currentWorkspaces) => {
         const nextWorkspaces = currentWorkspaces.filter(
           (currentWorkspace) => currentWorkspace.id !== workspace.id,
@@ -709,10 +783,8 @@ function Dashboard({
     setIsSavingLlmConnection(true);
 
     try {
-      const connection = await createLlmProviderConnection(
-        authState.accessToken,
-        selectedWorkspace.id,
-        {
+      const connection = await withAuthenticatedSession((accessToken) =>
+        createLlmProviderConnection(accessToken, selectedWorkspace.id, {
           name: llmForm.name.trim(),
           provider_type: llmForm.providerType,
           api_key: llmForm.apiKey,
@@ -720,7 +792,7 @@ function Dashboard({
             ? llmForm.baseUrl.trim() || null
             : null,
           default_model: llmForm.defaultModel.trim() || null,
-        },
+        }),
       );
       setLlmConnections((currentConnections) => [...currentConnections, connection]);
       await refreshAuditLogs();
@@ -751,10 +823,8 @@ function Dashboard({
     setIsSavingDatabaseConnection(true);
 
     try {
-      const connection = await createDatabaseConnection(
-        authState.accessToken,
-        selectedWorkspace.id,
-        {
+      const connection = await withAuthenticatedSession((accessToken) =>
+        createDatabaseConnection(accessToken, selectedWorkspace.id, {
           name: databaseForm.name.trim(),
           provider_type: databaseForm.providerType,
           database_name: databaseForm.databaseName.trim(),
@@ -763,7 +833,7 @@ function Dashboard({
           username: isSqliteDatabase ? null : databaseForm.username.trim() || null,
           password: isSqliteDatabase ? null : databaseForm.password || null,
           ssl_mode: isSqliteDatabase ? null : databaseForm.sslMode.trim() || null,
-        },
+        }),
       );
       setDatabaseConnections((currentConnections) => [...currentConnections, connection]);
       setMetadataConnectionId((currentConnectionId) => currentConnectionId || connection.id);
@@ -806,15 +876,11 @@ function Dashboard({
     try {
       const result =
         connectionType === "llm"
-          ? await testLlmProviderConnection(
-              authState.accessToken,
-              selectedWorkspace.id,
-              connectionId,
+          ? await withAuthenticatedSession((accessToken) =>
+              testLlmProviderConnection(accessToken, selectedWorkspace.id, connectionId),
             )
-          : await testDatabaseConnection(
-              authState.accessToken,
-              selectedWorkspace.id,
-              connectionId,
+          : await withAuthenticatedSession((accessToken) =>
+              testDatabaseConnection(accessToken, selectedWorkspace.id, connectionId),
             );
       setConnectionTestResults((currentResults) => ({
         ...currentResults,
@@ -855,12 +921,16 @@ function Dashboard({
 
     try {
       if (connectionType === "llm") {
-        await deleteLlmProviderConnection(authState.accessToken, selectedWorkspace.id, connectionId);
+        await withAuthenticatedSession((accessToken) =>
+          deleteLlmProviderConnection(accessToken, selectedWorkspace.id, connectionId),
+        );
         setLlmConnections((currentConnections) =>
           currentConnections.filter((connection) => connection.id !== connectionId),
         );
       } else {
-        await deleteDatabaseConnection(authState.accessToken, selectedWorkspace.id, connectionId);
+        await withAuthenticatedSession((accessToken) =>
+          deleteDatabaseConnection(accessToken, selectedWorkspace.id, connectionId),
+        );
         setDatabaseConnections((currentConnections) =>
           currentConnections.filter((connection) => connection.id !== connectionId),
         );
@@ -897,8 +967,12 @@ function Dashboard({
 
     try {
       const [schema, routines] = await Promise.all([
-        discoverDatabaseSchema(authState.accessToken, selectedWorkspace.id, metadataConnectionId),
-        discoverDatabaseRoutines(authState.accessToken, selectedWorkspace.id, metadataConnectionId),
+        withAuthenticatedSession((accessToken) =>
+          discoverDatabaseSchema(accessToken, selectedWorkspace.id, metadataConnectionId),
+        ),
+        withAuthenticatedSession((accessToken) =>
+          discoverDatabaseRoutines(accessToken, selectedWorkspace.id, metadataConnectionId),
+        ),
       ]);
       setDatabaseSchema(schema);
       setDatabaseRoutines(routines);
@@ -922,10 +996,12 @@ function Dashboard({
     setIsCreatingChatSession(true);
 
     try {
-      const session = await createChatSession(
-        authState.accessToken,
-        selectedWorkspace.id,
-        chatSessionTitle.trim() || null,
+      const session = await withAuthenticatedSession((accessToken) =>
+        createChatSession(
+          accessToken,
+          selectedWorkspace.id,
+          chatSessionTitle.trim() || null,
+        ),
       );
       setChatSessions((currentSessions) => [session, ...currentSessions]);
       setSelectedChatSession(session);
@@ -954,7 +1030,9 @@ function Dashboard({
     setDeletingChatSessionIds((currentIds) => [...currentIds, chatSession.id]);
 
     try {
-      await deleteChatSession(authState.accessToken, selectedWorkspace.id, chatSession.id);
+      await withAuthenticatedSession((accessToken) =>
+        deleteChatSession(accessToken, selectedWorkspace.id, chatSession.id),
+      );
       setChatSessions((currentSessions) => {
         const nextSessions = currentSessions.filter((session) => session.id !== chatSession.id);
         setSelectedChatSession((currentSession) =>
