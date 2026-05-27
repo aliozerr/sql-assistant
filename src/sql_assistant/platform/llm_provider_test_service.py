@@ -12,6 +12,7 @@ from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
 ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models"
 GOOGLE_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,12 @@ def build_llm_provider_test_request(
         return LLMProviderTestRequest(
             url=f"{base_url}{separator}{urlencode({'key': api_key})}",
             headers={},
+        )
+
+    if connection.provider_type == LLMProviderType.GROQ:
+        return LLMProviderTestRequest(
+            url=_join_models_url(connection.base_url or GROQ_MODELS_URL),
+            headers={"Authorization": f"Bearer {api_key}"},
         )
 
     raise ValueError(f"Unsupported LLM provider: {connection.provider_type.value}")

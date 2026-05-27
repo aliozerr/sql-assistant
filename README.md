@@ -11,20 +11,24 @@ so successful question-SQL examples can be reused safely.
 ## What Exists Today
 
 - Password authentication with JWT access tokens and hashed refresh tokens.
-- User registration, login, token refresh, logout, and current-user lookup.
-- Workspace creation and listing.
+- User registration, email verification, login, token refresh, logout, and
+  current-user lookup.
+- SMTP delivery for email verification codes.
+- Workspace creation, listing, and deletion.
 - Workspace role foundation with owner/admin/member role hierarchy.
-- Workspace-scoped chat session creation, listing, and lookup.
+- Workspace-scoped chat session creation, listing, lookup, and deletion.
 - Workspace-scoped encrypted LLM provider connections.
 - Workspace-scoped encrypted database connections.
 - Provider capability endpoint for frontend connection forms.
 - Database connection testing plus schema and stored routine discovery.
 - Workspace audit log endpoint for owner/admin users.
+- React/Vite frontend for auth, workspace setup, connections, metadata, audit
+  logs, and chat session shell.
 - PostgreSQL-based internal platform database with Alembic migrations.
 - Local Docker Compose setup for PostgreSQL with pgvector support.
 
-Google OAuth, query memory, SQL execution/generation workflow, and frontend
-screens are intentionally not implemented yet.
+Google OAuth, query memory, and the real SQL execution/generation workflow are
+intentionally not implemented yet.
 
 ## Architecture
 
@@ -48,6 +52,9 @@ sessions, query memory, and audit events should be scoped to a workspace.
 - SQLAlchemy
 - Alembic
 - PostgreSQL with pgvector
+- React
+- TypeScript
+- Vite
 - `uv` for package and environment management
 - `pytest`, `ruff`, and `mypy` for validation
 
@@ -63,6 +70,12 @@ Create local environment file:
 
 ```bash
 cp .env.example .env
+```
+
+Generate a strong local JWT secret and put it in `.env`:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
 Start PostgreSQL:
@@ -89,6 +102,35 @@ uv run sql-assistant
 
 The API starts on `http://127.0.0.1:8000`.
 
+Start the frontend:
+
+```bash
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5174
+```
+
+The frontend starts on `http://127.0.0.1:5174`.
+
+## Email Verification
+
+Registration creates a six-digit email verification code. In local/test
+environments the code may also be returned to the frontend for easier testing.
+When SMTP is configured, the backend sends the code by email.
+
+Example Gmail SMTP configuration:
+
+```env
+EMAIL_VERIFICATION_CODE_EXPIRE_MINUTES=15
+EMAIL_FROM_ADDRESS=your-address@gmail.com
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USERNAME=your-address@gmail.com
+SMTP_PASSWORD=your-google-app-password
+SMTP_USE_TLS=true
+```
+
+For Gmail, `SMTP_PASSWORD` must be a Google App Password, not the normal Google
+account password.
+
 ## API Overview
 
 Health:
@@ -101,6 +143,8 @@ Authentication:
 
 ```text
 POST /auth/register
+POST /auth/verify-email
+POST /auth/verify-email/resend
 POST /auth/login
 POST /auth/refresh
 POST /auth/logout
@@ -112,6 +156,7 @@ Workspaces:
 ```text
 POST /workspaces
 GET  /workspaces
+DELETE /workspaces/{workspace_id}
 ```
 
 Chat sessions:
@@ -120,6 +165,7 @@ Chat sessions:
 POST /workspaces/{workspace_id}/sessions
 GET  /workspaces/{workspace_id}/sessions
 GET  /workspaces/{workspace_id}/sessions/{chat_session_id}
+DELETE /workspaces/{workspace_id}/sessions/{chat_session_id}
 ```
 
 Capabilities:
@@ -134,6 +180,7 @@ LLM provider connections:
 POST /workspaces/{workspace_id}/llm-providers
 GET  /workspaces/{workspace_id}/llm-providers
 POST /workspaces/{workspace_id}/llm-providers/{llm_provider_connection_id}/test
+DELETE /workspaces/{workspace_id}/llm-providers/{llm_provider_connection_id}
 ```
 
 Database connections:
@@ -144,6 +191,7 @@ GET  /workspaces/{workspace_id}/database-connections
 POST /workspaces/{workspace_id}/database-connections/{database_connection_id}/test
 GET  /workspaces/{workspace_id}/database-connections/{database_connection_id}/schema
 GET  /workspaces/{workspace_id}/database-connections/{database_connection_id}/routines
+DELETE /workspaces/{workspace_id}/database-connections/{database_connection_id}
 ```
 
 Audit logs:
@@ -168,7 +216,15 @@ Register:
 ```bash
 curl -s -X POST http://127.0.0.1:8000/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"email":"test@example.com","password":"correct-password","full_name":"Test User"}'
+  -d '{"email":"test@example.com","password":"Correct-password1!","full_name":"Test User"}'
+```
+
+Verify email with the code from the email or local response:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/auth/verify-email \
+  -H "Content-Type: application/json" \
+  -d '{"email":"test@example.com","code":"123456"}'
 ```
 
 Capture an access token:
@@ -176,7 +232,7 @@ Capture an access token:
 ```bash
 ACCESS_TOKEN=$(curl -s -X POST http://127.0.0.1:8000/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"test@example.com","password":"correct-password"}' \
+  -d '{"email":"test@example.com","password":"Correct-password1!"}' \
   | python -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 ```
 
@@ -227,6 +283,16 @@ LLM_PROVIDER_ID=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -d '{"name":"OpenAI","provider_type":"openai","api_key":"replace-with-api-key"}' \
+  | python -c "import sys,json; print(json.load(sys.stdin)['id'])")
+```
+
+Create a Groq provider connection:
+
+```bash
+GROQ_PROVIDER_ID=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/llm-providers \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"name":"Groq","provider_type":"groq","api_key":"replace-with-api-key","default_model":"openai/gpt-oss-120b"}' \
   | python -c "import sys,json; print(json.load(sys.stdin)['id'])")
 ```
 
@@ -290,7 +356,37 @@ uv run alembic upgrade head --sql
 uv run pytest
 uv run ruff check .
 uv run mypy src tests
+npm --prefix frontend run build
+npm --prefix frontend test
 ```
+
+Manual frontend smoke coverage is documented in
+`docs/frontend_smoke_test.md`.
+
+## Local Troubleshooting
+
+If Docker hangs or the Postgres container stops responding, restart Docker
+Desktop first. If local data can be discarded, reset the local database:
+
+```bash
+docker rm -f sql-assistant-postgres
+docker volume rm sql-assistant_postgres_data
+docker compose up -d postgres
+uv run alembic upgrade head
+```
+
+If port `5432` is already used locally, keep the compose mapping on host port
+`5433` and make sure `DATABASE_URL` uses `localhost:5433`.
+
+If JWT logs show `InsecureKeyLengthWarning`, replace `JWT_SECRET_KEY` in `.env`
+with a longer generated value:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+If `npm --prefix frontend test` fails with a Vite `.vite-temp` permission error
+inside Codex, rerun it from a normal terminal or outside the sandbox.
 
 ## Dependency Policy
 

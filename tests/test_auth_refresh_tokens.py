@@ -59,7 +59,7 @@ def test_create_refresh_token_stores_hash_and_expiration(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     now = datetime(2026, 5, 24, 12, 0, tzinfo=UTC)
 
     raw_token, refresh_token = create_refresh_token(session, user, settings, now=now)
@@ -75,7 +75,7 @@ def test_get_valid_refresh_token_returns_active_record(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     raw_token, refresh_token = create_refresh_token(session, user, settings)
 
     found_refresh_token = get_valid_refresh_token(session, raw_token)
@@ -87,7 +87,7 @@ def test_get_valid_refresh_token_rejects_unknown_token(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     create_refresh_token(session, user, settings)
 
     assert get_valid_refresh_token(session, "unknown-token") is None
@@ -97,7 +97,7 @@ def test_get_valid_refresh_token_rejects_expired_token(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     now = datetime(2026, 5, 24, 12, 0, tzinfo=UTC)
     raw_token, _refresh_token = create_refresh_token(session, user, settings, now=now)
 
@@ -110,7 +110,7 @@ def test_get_valid_refresh_token_rejects_revoked_token(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     raw_token, _refresh_token = create_refresh_token(session, user, settings)
     revoke_refresh_token(session, raw_token)
 
@@ -123,7 +123,7 @@ def test_get_valid_refresh_token_rejects_inactive_user(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     raw_token, _refresh_token = create_refresh_token(session, user, settings)
     user.is_active = False
     session.flush()
@@ -137,7 +137,7 @@ def test_revoke_refresh_token_updates_record_once(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     raw_token, refresh_token = create_refresh_token(session, user, settings)
 
     first_result = revoke_refresh_token(session, raw_token)

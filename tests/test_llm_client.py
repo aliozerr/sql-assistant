@@ -46,7 +46,7 @@ def test_send_chat_request_posts_openai_payload_and_extracts_content(
             json={"choices": [{"message": {"content": "SELECT 1"}}]},
         )
 
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -87,7 +87,7 @@ def test_send_chat_request_uses_connection_default_model(
             json={"choices": [{"message": {"content": "SELECT 1"}}]},
         )
 
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -118,7 +118,7 @@ def test_send_chat_request_extracts_anthropic_content(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -151,7 +151,7 @@ def test_send_chat_request_extracts_google_content(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -187,11 +187,52 @@ def test_send_chat_request_extracts_google_content(
     assert result.content == "SELECT 3"
 
 
+def test_send_chat_request_posts_groq_payload_to_groq_base_url(
+    session: Session,
+    settings: Settings,
+) -> None:
+    seen_request: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_request["url"] = str(request.url)
+        seen_request["authorization"] = request.headers["authorization"]
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "SELECT 4"}}]},
+        )
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Groq",
+        provider_type=LLMProviderType.GROQ,
+        api_key="gsk-test-secret",
+    )
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="openai/gpt-oss-120b",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+        ),
+        client,
+    )
+
+    assert result.content == "SELECT 4"
+    assert seen_request["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert seen_request["authorization"] == "Bearer gsk-test-secret"
+
+
 def test_send_chat_request_raises_for_http_error(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,

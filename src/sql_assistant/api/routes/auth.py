@@ -6,22 +6,40 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.auth.email_delivery import (
+    EmailDeliveryConfigurationError,
+    EmailDeliveryError,
+    send_email_verification_code,
+)
+from sql_assistant.auth.email_verification import (
+    create_email_verification_code,
+    verify_user_email_code,
+)
 from sql_assistant.auth.refresh_tokens import (
     create_refresh_token,
     get_valid_refresh_token,
     revoke_refresh_token,
 )
 from sql_assistant.auth.schemas import (
+    EmailVerificationRequest,
+    EmailVerificationResponse,
     LoginRequest,
     LogoutRequest,
     LogoutResponse,
     RefreshTokenRequest,
     RegisterRequest,
+    ResendEmailVerificationRequest,
     TokenResponse,
     UserResponse,
 )
 from sql_assistant.auth.security import create_access_token
-from sql_assistant.auth.service import DuplicateUserEmailError, authenticate_user, create_user
+from sql_assistant.auth.service import (
+    DuplicateUserEmailError,
+    WeakPasswordError,
+    authenticate_user,
+    create_user,
+    get_user_by_email,
+)
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
@@ -39,18 +57,56 @@ def to_user_response(user: User) -> UserResponse:
         full_name=user.full_name,
         platform_role=user.platform_role,
         is_active=user.is_active,
+        email_verified_at=user.email_verified_at,
     )
 
 
-def create_token_response(session: Session, user: User, settings: Settings) -> TokenResponse:
+def should_expose_email_verification_code(settings: Settings) -> bool:
+    """Return whether local responses may include a verification code."""
+
+    return settings.app_env.lower() in {"local", "development", "test"}
+
+
+def deliver_email_verification_code(
+    settings: Settings,
+    user: User,
+    verification_code: str,
+) -> bool:
+    """Send a verification code or raise an HTTP error when delivery is required."""
+
+    try:
+        return send_email_verification_code(settings, user.email, verification_code)
+    except EmailDeliveryConfigurationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured.",
+        ) from error
+    except EmailDeliveryError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not send verification email.",
+        ) from error
+
+
+def create_token_response(
+    session: Session,
+    user: User,
+    settings: Settings,
+    email_verification_code: str | None = None,
+) -> TokenResponse:
     """Create an access and refresh token response for an authenticated user."""
 
     access_token = create_access_token(str(user.id), settings)
     refresh_token, _refresh_token_record = create_refresh_token(session, user, settings)
+    exposed_verification_code = (
+        email_verification_code if should_expose_email_verification_code(settings) else None
+    )
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         user=to_user_response(user),
+        email_verification_required=user.email_verified_at is None,
+        email_verification_code=exposed_verification_code,
     )
 
 
@@ -74,11 +130,88 @@ def register(
             status_code=status.HTTP_409_CONFLICT,
             detail="A user with this email already exists.",
         ) from error
+    except WeakPasswordError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
 
+    email_verification_code, _verification_record = create_email_verification_code(
+        session,
+        user,
+        settings,
+    )
+    email_sent = deliver_email_verification_code(settings, user, email_verification_code)
     create_audit_log(session, event_type="auth.registered", user=user)
+    create_audit_log(
+        session,
+        event_type="auth.email_verification_code_created",
+        user=user,
+        metadata={"email_sent": email_sent},
+    )
+    token_response = create_token_response(
+        session,
+        user,
+        settings,
+        email_verification_code=email_verification_code,
+    )
+    session.commit()
+    return token_response
+
+
+@router.post("/verify-email", response_model=TokenResponse)
+def verify_email(
+    payload: EmailVerificationRequest,
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> TokenResponse:
+    """Verify a user's email with a one-time code and return a token pair."""
+
+    user = get_user_by_email(session, payload.email)
+    if user is None or not verify_user_email_code(session, user, payload.code):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired verification code.",
+        )
+
+    create_audit_log(session, event_type="auth.email_verified", user=user)
     token_response = create_token_response(session, user, settings)
     session.commit()
     return token_response
+
+
+@router.post("/verify-email/resend", response_model=EmailVerificationResponse)
+def resend_email_verification(
+    payload: ResendEmailVerificationRequest,
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> EmailVerificationResponse:
+    """Create a fresh verification code without revealing whether an email exists."""
+
+    user = get_user_by_email(session, payload.email)
+    verification_code = None
+    if user is not None and user.email_verified_at is None:
+        verification_code, _verification_record = create_email_verification_code(
+            session,
+            user,
+            settings,
+        )
+        email_sent = deliver_email_verification_code(settings, user, verification_code)
+        create_audit_log(
+            session,
+            event_type="auth.email_verification_code_created",
+            user=user,
+            metadata={"email_sent": email_sent},
+        )
+
+    session.commit()
+    exposed_verification_code = (
+        verification_code if should_expose_email_verification_code(settings) else None
+    )
+    return EmailVerificationResponse(
+        sent=True,
+        email_verification_code=exposed_verification_code,
+    )
 
 
 @router.post("/login", response_model=TokenResponse)

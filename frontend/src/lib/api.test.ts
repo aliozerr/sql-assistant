@@ -1,0 +1,486 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  authHeaders,
+  buildApiUrl,
+  createChatSession,
+  createDatabaseConnection,
+  createLlmProviderConnection,
+  deleteChatSession,
+  deleteDatabaseConnection,
+  deleteLlmProviderConnection,
+  deleteWorkspace,
+  discoverDatabaseRoutines,
+  discoverDatabaseSchema,
+  extractApiErrorMessage,
+  getChatSession,
+  listChatSessions,
+  listWorkspaceAuditLogs,
+  refreshAuth,
+  resendEmailVerification,
+  listWorkspaces,
+  testDatabaseConnection,
+  testLlmProviderConnection,
+  verifyEmail,
+} from "./api";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("buildApiUrl", () => {
+  it("joins base urls and paths with one slash", () => {
+    expect(buildApiUrl("/auth/login", "http://localhost:8000/")).toBe(
+      "http://localhost:8000/auth/login",
+    );
+    expect(buildApiUrl("auth/login", "http://localhost:8000")).toBe(
+      "http://localhost:8000/auth/login",
+    );
+  });
+});
+
+describe("extractApiErrorMessage", () => {
+  it("returns FastAPI detail messages when available", () => {
+    expect(extractApiErrorMessage({ detail: "Invalid credentials." })).toBe(
+      "Invalid credentials.",
+    );
+  });
+
+  it("falls back to a generic message for unknown bodies", () => {
+    expect(extractApiErrorMessage({ message: "ignored" })).toBe(
+      "Request failed. Please try again.",
+    );
+  });
+});
+
+describe("authHeaders", () => {
+  it("builds bearer authorization headers", () => {
+    expect(authHeaders("token-123")).toEqual({
+      Authorization: "Bearer token-123",
+    });
+  });
+});
+
+describe("auth requests", () => {
+  it("refreshes auth sessions with a refresh token", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ access_token: "new-token" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await refreshAuth("refresh-token");
+
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/auth/refresh", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ refresh_token: "refresh-token" }),
+    });
+  });
+
+  it("verifies email codes", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ access_token: "new-token" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await verifyEmail("ada@example.com", "123456");
+
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/auth/verify-email", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email: "ada@example.com", code: "123456" }),
+    });
+  });
+
+  it("requests a fresh email verification code", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ sent: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await resendEmailVerification("ada@example.com");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/auth/verify-email/resend",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email: "ada@example.com" }),
+      },
+    );
+  });
+});
+
+describe("workspace and connection requests", () => {
+  it("lists workspaces with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listWorkspaces("token-123");
+
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/workspaces", {
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token-123",
+      },
+    });
+  });
+
+  it("lists workspace audit logs with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listWorkspaceAuditLogs("token-123", "workspace-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/audit-logs",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("lists chat sessions with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listChatSessions("token-123", "workspace-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("creates chat sessions with nullable titles", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "session-1" }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createChatSession("token-123", "workspace-1", null);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({ title: null }),
+      },
+    );
+  });
+
+  it("gets one chat session with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "session-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getChatSession("token-123", "workspace-1", "session-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("deletes chat sessions with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 204,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await deleteChatSession("token-123", "workspace-1", "session-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1",
+      {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("deletes workspaces with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 204,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await deleteWorkspace("token-123", "workspace-1");
+
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/workspaces/workspace-1", {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token-123",
+      },
+    });
+  });
+
+  it("creates LLM provider connections with secret payload fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "llm-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createLlmProviderConnection("token-123", "workspace-1", {
+      name: "OpenAI",
+      provider_type: "openai",
+      api_key: "secret",
+      base_url: null,
+      default_model: null,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/llm-providers",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          name: "OpenAI",
+          provider_type: "openai",
+          api_key: "secret",
+          base_url: null,
+          default_model: null,
+        }),
+      },
+    );
+  });
+
+  it("creates database connections with empty connection options", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "db-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createDatabaseConnection("token-123", "workspace-1", {
+      name: "Postgres",
+      provider_type: "postgresql",
+      database_name: "analytics",
+      host: "localhost",
+      port: 5432,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          name: "Postgres",
+          provider_type: "postgresql",
+          database_name: "analytics",
+          host: "localhost",
+          port: 5432,
+          connection_options: {},
+        }),
+      },
+    );
+  });
+
+  it("tests LLM provider connections with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ is_successful: true, message: "ok" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await testLlmProviderConnection("token-123", "workspace-1", "llm-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/llm-providers/llm-1/test",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("deletes LLM provider connections with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 204,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await deleteLlmProviderConnection("token-123", "workspace-1", "llm-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/llm-providers/llm-1",
+      {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("tests database connections with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ is_successful: false, message: "failed" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await testDatabaseConnection("token-123", "workspace-1", "db-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/test",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("deletes database connections with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 204,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await deleteDatabaseConnection("token-123", "workspace-1", "db-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1",
+      {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("discovers database schema with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ tables: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await discoverDatabaseSchema("token-123", "workspace-1", "db-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/schema",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("discovers database routines with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ routines: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await discoverDatabaseRoutines("token-123", "workspace-1", "db-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/routines",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+});

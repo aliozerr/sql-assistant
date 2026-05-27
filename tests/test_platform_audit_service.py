@@ -26,7 +26,7 @@ def session() -> Generator[Session]:
 
 
 def test_create_audit_log_stores_event_metadata(session: Session) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
 
     audit_log = create_audit_log(
@@ -52,8 +52,8 @@ def test_create_audit_log_defaults_to_empty_metadata(session: Session) -> None:
 
 
 def test_list_audit_logs_for_user_returns_user_events(session: Session) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
-    other_user = create_user(session, email="grace@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    other_user = create_user(session, email="grace@example.com", password="Correct-password1!")
     first_log = create_audit_log(session, event_type="auth.login", user=user)
     second_log = create_audit_log(session, event_type="auth.logout", user=user)
     create_audit_log(session, event_type="auth.login", user=other_user)
@@ -64,7 +64,7 @@ def test_list_audit_logs_for_user_returns_user_events(session: Session) -> None:
 
 
 def test_list_audit_logs_for_workspace_returns_workspace_events(session: Session) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     other_workspace = create_workspace(session, owner=user, name="Grace Analytics")
     first_log = create_audit_log(session, event_type="workspace.created", workspace=workspace)

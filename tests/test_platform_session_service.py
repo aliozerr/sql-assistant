@@ -41,7 +41,7 @@ def test_normalize_chat_session_title_uses_default_for_blank_title() -> None:
 
 
 def test_create_chat_session_scopes_to_user_and_workspace(session: Session) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
 
     chat_session = create_chat_session(
@@ -57,8 +57,8 @@ def test_create_chat_session_scopes_to_user_and_workspace(session: Session) -> N
 
 
 def test_create_chat_session_rejects_non_member(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
-    outsider = create_user(session, email="grace@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
+    outsider = create_user(session, email="grace@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics")
 
     with pytest.raises(WorkspaceAccessError):
@@ -66,8 +66,8 @@ def test_create_chat_session_rejects_non_member(session: Session) -> None:
 
 
 def test_user_has_workspace_access_reflects_membership(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
-    outsider = create_user(session, email="grace@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
+    outsider = create_user(session, email="grace@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics")
 
     assert user_has_workspace_access(session, owner, workspace) is True
@@ -75,7 +75,7 @@ def test_user_has_workspace_access_reflects_membership(session: Session) -> None
 
 
 def test_get_workspace_membership_returns_membership_for_member(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics")
 
     membership = get_workspace_membership(session, owner, workspace)
@@ -86,7 +86,7 @@ def test_get_workspace_membership_returns_membership_for_member(session: Session
 
 
 def test_require_workspace_access_returns_membership_for_member(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics")
 
     membership = require_workspace_access(session, owner, workspace)
@@ -95,8 +95,8 @@ def test_require_workspace_access_returns_membership_for_member(session: Session
 
 
 def test_require_workspace_access_rejects_non_member(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
-    outsider = create_user(session, email="grace@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
+    outsider = create_user(session, email="grace@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics")
 
     with pytest.raises(WorkspaceAccessError):
@@ -104,7 +104,7 @@ def test_require_workspace_access_rejects_non_member(session: Session) -> None:
 
 
 def test_user_has_workspace_role_uses_role_hierarchy(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics")
 
     assert user_has_workspace_role(session, owner, workspace, WorkspaceRole.MEMBER) is True
@@ -113,8 +113,8 @@ def test_user_has_workspace_role_uses_role_hierarchy(session: Session) -> None:
 
 
 def test_require_workspace_role_rejects_insufficient_role(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
-    member = create_user(session, email="grace@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
+    member = create_user(session, email="grace@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics")
     session.add(WorkspaceMember(user=member, workspace=workspace, role=WorkspaceRole.MEMBER))
     session.flush()
@@ -124,7 +124,7 @@ def test_require_workspace_role_rejects_insufficient_role(session: Session) -> N
 
 
 def test_require_workspace_role_returns_membership_for_sufficient_role(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics")
 
     membership = require_workspace_role(session, owner, workspace, WorkspaceRole.ADMIN)
@@ -133,8 +133,8 @@ def test_require_workspace_role_returns_membership_for_sufficient_role(session: 
 
 
 def test_list_chat_sessions_returns_only_user_workspace_sessions(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
-    other_user = create_user(session, email="grace@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
+    other_user = create_user(session, email="grace@example.com", password="Correct-password1!")
     first_workspace = create_workspace(session, owner=owner, name="First Team")
     second_workspace = create_workspace(session, owner=owner, name="Second Team")
     other_workspace = create_workspace(session, owner=other_user, name="Other Team")
@@ -154,8 +154,8 @@ def test_list_chat_sessions_returns_only_user_workspace_sessions(session: Sessio
 
 
 def test_get_chat_session_returns_only_owned_workspace_session(session: Session) -> None:
-    owner = create_user(session, email="ada@example.com", password="correct-password")
-    other_user = create_user(session, email="grace@example.com", password="correct-password")
+    owner = create_user(session, email="ada@example.com", password="Correct-password1!")
+    other_user = create_user(session, email="grace@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=owner, name="Ada Analytics")
     other_workspace = create_workspace(session, owner=other_user, name="Grace Analytics")
     chat_session = create_chat_session(session, user=owner, workspace=workspace)

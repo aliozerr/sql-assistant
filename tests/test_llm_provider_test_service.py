@@ -37,7 +37,7 @@ def test_build_llm_provider_test_request_creates_openai_request(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -58,7 +58,7 @@ def test_build_llm_provider_test_request_requires_openai_compatible_base_url(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -73,11 +73,32 @@ def test_build_llm_provider_test_request_requires_openai_compatible_base_url(
         build_llm_provider_test_request(connection, settings)
 
 
+def test_build_llm_provider_test_request_creates_groq_request(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Groq",
+        provider_type=LLMProviderType.GROQ,
+        api_key="gsk-test-secret",
+    )
+
+    request = build_llm_provider_test_request(connection, settings)
+
+    assert request.url == "https://api.groq.com/openai/v1/models"
+    assert request.headers == {"Authorization": "Bearer gsk-test-secret"}
+
+
 def test_check_llm_provider_connection_returns_success_for_successful_response(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,
@@ -99,7 +120,7 @@ def test_check_llm_provider_connection_returns_failure_for_http_error(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_llm_provider_connection(
         session,

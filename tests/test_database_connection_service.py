@@ -43,7 +43,7 @@ def test_create_database_connection_encrypts_password(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
 
     connection = create_database_connection(
@@ -77,7 +77,7 @@ def test_create_database_connection_allows_missing_password(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
 
     connection = create_database_connection(
@@ -97,7 +97,7 @@ def test_create_database_connection_rejects_duplicate_name(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     create_database_connection(
         session,
@@ -123,7 +123,7 @@ def test_get_database_connection_by_name_uses_normalized_lookup(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     connection = create_database_connection(
         session,
@@ -147,8 +147,8 @@ def test_list_database_connections_returns_active_workspace_connections(
     session: Session,
     settings: Settings,
 ) -> None:
-    user = create_user(session, email="ada@example.com", password="correct-password")
-    other_user = create_user(session, email="grace@example.com", password="correct-password")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    other_user = create_user(session, email="grace@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     other_workspace = create_workspace(session, owner=other_user, name="Grace Analytics")
     first_connection = create_database_connection(

@@ -18,6 +18,7 @@ from sql_assistant.platform.schemas import ChatSessionCreateRequest, ChatSession
 from sql_assistant.platform.session_service import (
     WorkspaceAccessError,
     create_chat_session,
+    delete_chat_session,
     get_chat_session,
     list_chat_sessions,
 )
@@ -112,3 +113,35 @@ def get_chat_session_endpoint(
         )
 
     return to_chat_session_response(chat_session)
+
+
+@router.delete("/{workspace_id}/sessions/{chat_session_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_chat_session_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> None:
+    """Delete one chat session owned by the current user inside a workspace."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        chat_session = get_chat_session(session, current_user, workspace, chat_session_id)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+
+    if chat_session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Chat session was not found.",
+        )
+
+    create_audit_log(
+        session,
+        event_type="chat_session.deleted",
+        user=current_user,
+        workspace=workspace,
+        metadata={"chat_session_id": str(chat_session.id)},
+    )
+    delete_chat_session(session, chat_session)
+    session.commit()

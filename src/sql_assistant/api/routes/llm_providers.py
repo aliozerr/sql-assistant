@@ -17,6 +17,7 @@ from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
     create_llm_provider_connection,
+    delete_llm_provider_connection,
     get_llm_provider_connection,
     list_llm_provider_connections,
 )
@@ -127,6 +128,47 @@ def list_llm_provider_connections_endpoint(
 
     connections = list_llm_provider_connections(session, workspace)
     return [to_llm_provider_connection_response(connection) for connection in connections]
+
+
+@router.delete(
+    "/{workspace_id}/llm-providers/{llm_provider_connection_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_llm_provider_connection_endpoint(
+    workspace_id: UUID,
+    llm_provider_connection_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> None:
+    """Delete a stored LLM provider connection inside a workspace."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    connection = get_llm_provider_connection(session, workspace, llm_provider_connection_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="LLM provider connection was not found.",
+        )
+
+    create_audit_log(
+        session,
+        event_type="llm_provider_connection.deleted",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "llm_provider_connection_id": str(connection.id),
+            "provider_type": connection.provider_type.value,
+        },
+    )
+    delete_llm_provider_connection(session, connection)
+    session.commit()
 
 
 @router.post(

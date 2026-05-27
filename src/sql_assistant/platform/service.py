@@ -34,6 +34,20 @@ def get_workspace_by_slug(session: Session, slug: str) -> Workspace | None:
     return session.scalars(statement).one_or_none()
 
 
+def get_user_workspace_by_slug(session: Session, user: User, slug: str) -> Workspace | None:
+    """Return one of a user's workspaces by normalized slug when it exists."""
+
+    statement = (
+        select(Workspace)
+        .join(WorkspaceMember)
+        .where(
+            WorkspaceMember.user_id == user.id,
+            Workspace.slug == slugify_workspace_name(slug),
+        )
+    )
+    return session.scalars(statement).one_or_none()
+
+
 def get_workspace_by_id(session: Session, workspace_id: UUID) -> Workspace | None:
     """Return a workspace by primary key when it exists."""
 
@@ -50,7 +64,7 @@ def create_workspace(
 
     normalized_name = normalize_workspace_name(name)
     normalized_slug = slugify_workspace_name(slug or normalized_name)
-    if get_workspace_by_slug(session, normalized_slug) is not None:
+    if get_user_workspace_by_slug(session, owner, normalized_slug) is not None:
         raise DuplicateWorkspaceSlugError("A workspace with this slug already exists.")
 
     workspace = Workspace(name=normalized_name, slug=normalized_slug)
@@ -70,3 +84,10 @@ def list_user_workspaces(session: Session, user: User) -> list[Workspace]:
         .order_by(Workspace.created_at)
     )
     return list(session.scalars(statement).all())
+
+
+def delete_workspace(session: Session, workspace: Workspace) -> None:
+    """Delete a workspace and its owned workspace-scoped records."""
+
+    session.delete(workspace)
+    session.flush()

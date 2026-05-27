@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     api_port: int = 8000
     reload: bool = True
     enable_docs: bool = True
+    cors_allowed_origins: list[str] = [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
+    cors_allowed_origin_regex: str | None = r"^http://(127\.0\.0\.1|localhost):\d+$"
 
     database_url: str = Field(
         default="postgresql+psycopg://postgres:postgres@localhost:5432/sql_assistant"
@@ -23,6 +28,13 @@ class Settings(BaseSettings):
     fernet_key: str = "change-me-before-use"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 14
+    email_verification_code_expire_minutes: int = 15
+    email_from_address: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_use_tls: bool = True
 
 
 @lru_cache

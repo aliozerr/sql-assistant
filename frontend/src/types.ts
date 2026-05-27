@@ -1,0 +1,176 @@
+export type AuthMode = "login" | "register";
+
+export type User = {
+  id: string;
+  email: string;
+  full_name: string | null;
+  platform_role: "admin" | "user";
+  is_active: boolean;
+  email_verified_at: string | null;
+};
+
+export type AuthResponse = {
+  access_token: string;
+  refresh_token: string;
+  token_type: "bearer";
+  user: User;
+  email_verification_required: boolean;
+  email_verification_code: string | null;
+};
+
+export type EmailVerificationResponse = {
+  sent: boolean | null;
+  verified: boolean | null;
+  email_verification_required: boolean;
+  email_verification_code: string | null;
+};
+
+export type AuthSession = {
+  accessToken: string;
+  refreshToken: string;
+  user: User;
+};
+
+export type Workspace = {
+  id: string;
+  name: string;
+  slug: string;
+  role: "owner" | "admin" | "member";
+};
+
+export type AuditLog = {
+  id: string;
+  user_id: string | null;
+  workspace_id: string | null;
+  event_type: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+};
+
+export type ChatSession = {
+  id: string;
+  workspace_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type LlmProviderType = "openai" | "anthropic" | "google" | "groq" | "openai_compatible";
+
+export type DatabaseProviderType = "postgresql" | "mysql" | "sqlite" | "mssql";
+
+export type ConnectionFieldCapability = {
+  key: string;
+  label: string;
+  field_type: string;
+  required: boolean;
+  secret: boolean;
+  default_value: string | null;
+};
+
+export type LlmProviderCapability = {
+  provider_type: LlmProviderType;
+  label: string;
+  requires_api_key: boolean;
+  supports_custom_base_url: boolean;
+  default_base_url: string | null;
+  default_model: string | null;
+  fields: ConnectionFieldCapability[];
+};
+
+export type DatabaseProviderCapability = {
+  provider_type: DatabaseProviderType;
+  label: string;
+  default_port: number | null;
+  supports_schema_discovery: boolean;
+  supports_routine_discovery: boolean;
+  fields: ConnectionFieldCapability[];
+};
+
+export type ProviderCapabilities = {
+  llm_providers: LlmProviderCapability[];
+  database_providers: DatabaseProviderCapability[];
+};
+
+export type LlmProviderConnection = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  provider_type: LlmProviderType;
+  base_url: string | null;
+  default_model: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type DatabaseConnection = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  provider_type: DatabaseProviderType;
+  database_name: string;
+  host: string | null;
+  port: number | null;
+  username: string | null;
+  ssl_mode: string | null;
+  connection_options: Record<string, unknown>;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ConnectionTestResponse = {
+  is_successful: boolean;
+  message: string;
+};
+
+export type DatabaseColumnMetadata = {
+  name: string;
+  data_type: string;
+  is_nullable: boolean;
+  default: string | null;
+};
+
+export type DatabaseForeignKeyMetadata = {
+  constrained_columns: string[];
+  referred_table: string | null;
+  referred_columns: string[];
+};
+
+export type DatabaseIndexMetadata = {
+  name: string;
+  column_names: string[];
+  is_unique: boolean;
+};
+
+export type DatabaseTableMetadata = {
+  name: string;
+  columns: DatabaseColumnMetadata[];
+  primary_key_columns: string[];
+  foreign_keys: DatabaseForeignKeyMetadata[];
+  indexes: DatabaseIndexMetadata[];
+};
+
+export type DatabaseSchemaMetadata = {
+  tables: DatabaseTableMetadata[];
+};
+
+export type DatabaseRoutineParameterMetadata = {
+  name: string | null;
+  data_type: string | null;
+  mode: string | null;
+  ordinal_position: number | null;
+};
+
+export type DatabaseRoutineMetadata = {
+  schema_name: string | null;
+  name: string;
+  routine_type: string;
+  return_type: string | null;
+  parameters: DatabaseRoutineParameterMetadata[];
+};
+
+export type DatabaseRoutinesMetadata = {
+  routines: DatabaseRoutineMetadata[];
+};

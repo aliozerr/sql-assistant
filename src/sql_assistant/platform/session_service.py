@@ -142,3 +142,10 @@ def get_chat_session(
         ChatSession.workspace_id == workspace.id,
     )
     return session.scalars(statement).one_or_none()
+
+
+def delete_chat_session(session: Session, chat_session: ChatSession) -> None:
+    """Delete a user-owned chat session."""
+
+    session.delete(chat_session)
+    session.flush()

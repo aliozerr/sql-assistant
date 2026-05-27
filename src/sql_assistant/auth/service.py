@@ -13,10 +13,32 @@ class DuplicateUserEmailError(ValueError):
     """Raised when a user email already exists."""
 
 
+class WeakPasswordError(ValueError):
+    """Raised when a password does not meet the registration policy."""
+
+
+PASSWORD_POLICY_MESSAGE = (
+    "Password must be at least 8 characters and include an uppercase letter, "
+    "a number, and a special character."
+)
+
+
 def normalize_email(email: str) -> str:
     """Normalize an email address for storage and lookup."""
 
     return email.strip().lower()
+
+
+def validate_password_policy(password: str) -> None:
+    """Raise an error when a password does not satisfy the registration policy."""
+
+    has_minimum_length = len(password) >= 8
+    has_uppercase = any(character.isupper() for character in password)
+    has_number = any(character.isdigit() for character in password)
+    has_special = any(not character.isalnum() for character in password)
+
+    if not (has_minimum_length and has_uppercase and has_number and has_special):
+        raise WeakPasswordError(PASSWORD_POLICY_MESSAGE)
 
 
 def get_user_by_email(session: Session, email: str) -> User | None:
@@ -45,6 +67,7 @@ def create_user(
     normalized_email = normalize_email(email)
     if get_user_by_email(session, normalized_email) is not None:
         raise DuplicateUserEmailError("A user with this email already exists.")
+    validate_password_policy(password)
 
     user = User(
         email=normalized_email,

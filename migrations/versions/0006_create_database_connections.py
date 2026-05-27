@@ -1,7 +1,7 @@
 """create database connections
 
 Revision ID: 0006_create_database_connections
-Revises: 0005_create_llm_provider_connections
+Revises: 0005_llm_provider_connections
 Create Date: 2026-05-26
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0006_create_database_connections"
-down_revision: str | None = "0005_create_llm_provider_connections"
+down_revision: str | None = "0005_llm_provider_connections"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

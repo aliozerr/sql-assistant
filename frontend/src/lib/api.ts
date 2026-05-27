@@ -1,0 +1,334 @@
+import type {
+  AuditLog,
+  AuthResponse,
+  ChatSession,
+  ConnectionTestResponse,
+  DatabaseConnection,
+  DatabaseProviderType,
+  DatabaseRoutinesMetadata,
+  DatabaseSchemaMetadata,
+  EmailVerificationResponse,
+  LlmProviderConnection,
+  LlmProviderType,
+  ProviderCapabilities,
+  User,
+  Workspace,
+} from "../types";
+
+const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export function getApiBaseUrl(): string {
+  return import.meta.env.VITE_API_BASE_URL ?? DEFAULT_API_BASE_URL;
+}
+
+export function buildApiUrl(path: string, baseUrl = getApiBaseUrl()): string {
+  const normalizedBaseUrl = baseUrl.replace(/\/+$/, "");
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return `${normalizedBaseUrl}${normalizedPath}`;
+}
+
+export function extractApiErrorMessage(body: unknown): string {
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "detail" in body &&
+    typeof body.detail === "string"
+  ) {
+    return body.detail;
+  }
+  return "Request failed. Please try again.";
+}
+
+async function request<TResponse>(
+  path: string,
+  options: RequestInit = {},
+): Promise<TResponse> {
+  const response = await fetch(buildApiUrl(path), {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+  const body: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new ApiError(response.status, extractApiErrorMessage(body));
+  }
+
+  return body as TResponse;
+}
+
+export function authHeaders(accessToken: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${accessToken}`,
+  };
+}
+
+export function login(email: string, password: string): Promise<AuthResponse> {
+  return request<AuthResponse>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function register(
+  email: string,
+  password: string,
+  fullName: string | null,
+): Promise<AuthResponse> {
+  return request<AuthResponse>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({
+      email,
+      password,
+      full_name: fullName,
+    }),
+  });
+}
+
+export function refreshAuth(refreshToken: string): Promise<AuthResponse> {
+  return request<AuthResponse>("/auth/refresh", {
+    method: "POST",
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+}
+
+export function verifyEmail(email: string, code: string): Promise<AuthResponse> {
+  return request<AuthResponse>("/auth/verify-email", {
+    method: "POST",
+    body: JSON.stringify({ email, code }),
+  });
+}
+
+export function resendEmailVerification(email: string): Promise<EmailVerificationResponse> {
+  return request<EmailVerificationResponse>("/auth/verify-email/resend", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function getCurrentUser(accessToken: string): Promise<User> {
+  return request<User>("/auth/me", {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listWorkspaces(accessToken: string): Promise<Workspace[]> {
+  return request<Workspace[]>("/workspaces", {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listWorkspaceAuditLogs(
+  accessToken: string,
+  workspaceId: string,
+): Promise<AuditLog[]> {
+  return request<AuditLog[]>(`/workspaces/${workspaceId}/audit-logs`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listChatSessions(
+  accessToken: string,
+  workspaceId: string,
+): Promise<ChatSession[]> {
+  return request<ChatSession[]>(`/workspaces/${workspaceId}/sessions`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createChatSession(
+  accessToken: string,
+  workspaceId: string,
+  title: string | null,
+): Promise<ChatSession> {
+  return request<ChatSession>(`/workspaces/${workspaceId}/sessions`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ title }),
+  });
+}
+
+export function getChatSession(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+): Promise<ChatSession> {
+  return request<ChatSession>(`/workspaces/${workspaceId}/sessions/${chatSessionId}`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function deleteChatSession(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/sessions/${chatSessionId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createWorkspace(accessToken: string, name: string): Promise<Workspace> {
+  return request<Workspace>("/workspaces", {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function deleteWorkspace(accessToken: string, workspaceId: string): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function getProviderCapabilities(): Promise<ProviderCapabilities> {
+  return request<ProviderCapabilities>("/capabilities/providers");
+}
+
+export function listLlmProviderConnections(
+  accessToken: string,
+  workspaceId: string,
+): Promise<LlmProviderConnection[]> {
+  return request<LlmProviderConnection[]>(`/workspaces/${workspaceId}/llm-providers`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createLlmProviderConnection(
+  accessToken: string,
+  workspaceId: string,
+  payload: {
+    name: string;
+    provider_type: LlmProviderType;
+    api_key: string;
+    base_url?: string | null;
+    default_model?: string | null;
+  },
+): Promise<LlmProviderConnection> {
+  return request<LlmProviderConnection>(`/workspaces/${workspaceId}/llm-providers`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function testLlmProviderConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<ConnectionTestResponse> {
+  return request<ConnectionTestResponse>(
+    `/workspaces/${workspaceId}/llm-providers/${connectionId}/test`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function deleteLlmProviderConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/llm-providers/${connectionId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listDatabaseConnections(
+  accessToken: string,
+  workspaceId: string,
+): Promise<DatabaseConnection[]> {
+  return request<DatabaseConnection[]>(`/workspaces/${workspaceId}/database-connections`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createDatabaseConnection(
+  accessToken: string,
+  workspaceId: string,
+  payload: {
+    name: string;
+    provider_type: DatabaseProviderType;
+    database_name: string;
+    host?: string | null;
+    port?: number | null;
+    username?: string | null;
+    password?: string | null;
+    ssl_mode?: string | null;
+  },
+): Promise<DatabaseConnection> {
+  return request<DatabaseConnection>(`/workspaces/${workspaceId}/database-connections`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ ...payload, connection_options: {} }),
+  });
+}
+
+export function testDatabaseConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<ConnectionTestResponse> {
+  return request<ConnectionTestResponse>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/test`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function deleteDatabaseConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/database-connections/${connectionId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function discoverDatabaseSchema(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<DatabaseSchemaMetadata> {
+  return request<DatabaseSchemaMetadata>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/schema`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function discoverDatabaseRoutines(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<DatabaseRoutinesMetadata> {
+  return request<DatabaseRoutinesMetadata>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/routines`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
+}
