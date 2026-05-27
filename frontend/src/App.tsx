@@ -391,6 +391,13 @@ function Dashboard({
   const selectedLlmCapability = capabilities?.llm_providers.find(
     (provider) => provider.provider_type === llmForm.providerType,
   );
+  const selectedDatabaseCapability = capabilities?.database_providers.find(
+    (provider) => provider.provider_type === databaseForm.providerType,
+  );
+  const shouldShowLlmBaseUrl =
+    selectedLlmCapability?.supports_custom_base_url === true ||
+    selectedLlmCapability?.default_base_url !== null;
+  const isSqliteDatabase = databaseForm.providerType === "sqlite";
 
   useEffect(() => {
     let isMounted = true;
@@ -445,10 +452,13 @@ function Dashboard({
         setLlmForm((currentForm) => ({
           ...currentForm,
           providerType: providerCapabilities.llm_providers[0]?.provider_type ?? "openai",
+          baseUrl: providerCapabilities.llm_providers[0]?.default_base_url ?? "",
+          defaultModel: providerCapabilities.llm_providers[0]?.default_model ?? "",
         }));
         setDatabaseForm((currentForm) => ({
           ...currentForm,
           providerType: providerCapabilities.database_providers[0]?.provider_type ?? "postgresql",
+          port: providerCapabilities.database_providers[0]?.default_port?.toString() ?? "",
         }));
       } catch (error) {
         if (!isMounted) {
@@ -704,7 +714,7 @@ function Dashboard({
           name: llmForm.name.trim(),
           provider_type: llmForm.providerType,
           api_key: llmForm.apiKey,
-          base_url: llmForm.baseUrl.trim() || null,
+          base_url: shouldShowLlmBaseUrl ? llmForm.baseUrl.trim() || null : null,
           default_model: llmForm.defaultModel.trim() || null,
         },
       );
@@ -743,11 +753,11 @@ function Dashboard({
           name: databaseForm.name.trim(),
           provider_type: databaseForm.providerType,
           database_name: databaseForm.databaseName.trim(),
-          host: databaseForm.host.trim() || null,
-          port: databaseForm.port ? Number(databaseForm.port) : null,
-          username: databaseForm.username.trim() || null,
-          password: databaseForm.password || null,
-          ssl_mode: databaseForm.sslMode.trim() || null,
+          host: isSqliteDatabase ? null : databaseForm.host.trim() || null,
+          port: isSqliteDatabase ? null : databaseForm.port ? Number(databaseForm.port) : null,
+          username: isSqliteDatabase ? null : databaseForm.username.trim() || null,
+          password: isSqliteDatabase ? null : databaseForm.password || null,
+          ssl_mode: isSqliteDatabase ? null : databaseForm.sslMode.trim() || null,
         },
       );
       setDatabaseConnections((currentConnections) => [...currentConnections, connection]);
@@ -1151,41 +1161,45 @@ function Dashboard({
                   </select>
                 </label>
 
-              <label>
-                API key
-                <input
-                  onChange={(event) => setLlmForm({ ...llmForm, apiKey: event.target.value })}
-                  placeholder="Stored encrypted"
-                  required
-                  type="password"
-                  value={llmForm.apiKey}
-                />
-              </label>
+                <label>
+                  API key
+                  <input
+                    onChange={(event) => setLlmForm({ ...llmForm, apiKey: event.target.value })}
+                    placeholder="Stored encrypted"
+                    required
+                    type="password"
+                    value={llmForm.apiKey}
+                  />
+                </label>
 
-              <div className="field-row">
-                <label>
-                  Base URL
-                  <input
-                    disabled={selectedLlmCapability?.supports_custom_base_url === false}
-                    onChange={(event) => setLlmForm({ ...llmForm, baseUrl: event.target.value })}
-                    placeholder={
-                      selectedLlmCapability?.default_base_url ??
-                      (selectedLlmCapability?.supports_custom_base_url ? "Optional" : "Managed")
-                    }
-                    value={llmForm.baseUrl}
-                  />
-                </label>
-                <label>
-                  Model
-                  <input
-                    onChange={(event) =>
-                      setLlmForm({ ...llmForm, defaultModel: event.target.value })
-                    }
-                    placeholder="Optional"
-                    value={llmForm.defaultModel}
-                  />
-                </label>
-              </div>
+                <div className={shouldShowLlmBaseUrl ? "field-row" : undefined}>
+                  {shouldShowLlmBaseUrl ? (
+                    <label>
+                      Base URL
+                      <input
+                        disabled={selectedLlmCapability?.supports_custom_base_url === false}
+                        onChange={(event) =>
+                          setLlmForm({ ...llmForm, baseUrl: event.target.value })
+                        }
+                        placeholder={
+                          selectedLlmCapability?.default_base_url ??
+                          (selectedLlmCapability?.supports_custom_base_url ? "Optional" : "Managed")
+                        }
+                        value={llmForm.baseUrl}
+                      />
+                    </label>
+                  ) : null}
+                  <label>
+                    Model
+                    <input
+                      onChange={(event) =>
+                        setLlmForm({ ...llmForm, defaultModel: event.target.value })
+                      }
+                      placeholder="Optional"
+                      value={llmForm.defaultModel}
+                    />
+                  </label>
+                </div>
 
               <button
                 className="primary-button compact"
@@ -1245,12 +1259,20 @@ function Dashboard({
                 <label>
                   Provider
                   <select
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const providerType = event.target.value as DatabaseProviderType;
+                      const providerCapability = capabilities?.database_providers.find(
+                        (provider) => provider.provider_type === providerType,
+                      );
                       setDatabaseForm({
                         ...databaseForm,
-                        providerType: event.target.value as DatabaseProviderType,
-                      })
-                    }
+                        providerType,
+                        host: providerType === "sqlite" ? "" : databaseForm.host,
+                        port: providerCapability?.default_port?.toString() ?? "",
+                        username: providerType === "sqlite" ? "" : databaseForm.username,
+                        password: providerType === "sqlite" ? "" : databaseForm.password,
+                      });
+                    }}
                     value={databaseForm.providerType}
                   >
                     {(capabilities?.database_providers ?? []).map((provider) => (
@@ -1266,60 +1288,69 @@ function Dashboard({
                     onChange={(event) =>
                       setDatabaseForm({ ...databaseForm, databaseName: event.target.value })
                     }
-                    placeholder="analytics"
+                    placeholder={isSqliteDatabase ? "/tmp/analytics.db" : "analytics"}
                     required
                     value={databaseForm.databaseName}
                   />
                 </label>
               </div>
 
-              <div className="field-row">
-                <label>
-                  Host
-                  <input
-                    onChange={(event) =>
-                      setDatabaseForm({ ...databaseForm, host: event.target.value })
-                    }
-                    placeholder="localhost"
-                    value={databaseForm.host}
-                  />
-                </label>
-                <label>
-                  Port
-                  <input
-                    inputMode="numeric"
-                    onChange={(event) =>
-                      setDatabaseForm({ ...databaseForm, port: event.target.value })
-                    }
-                    placeholder="5432"
-                    value={databaseForm.port}
-                  />
-                </label>
-              </div>
+              {isSqliteDatabase ? (
+                <p className="form-hint">
+                  SQLite uses only the database file path. Network credentials are not needed.
+                </p>
+              ) : (
+                <>
+                  <div className="field-row">
+                    <label>
+                      Host
+                      <input
+                        onChange={(event) =>
+                          setDatabaseForm({ ...databaseForm, host: event.target.value })
+                        }
+                        placeholder="localhost"
+                        required
+                        value={databaseForm.host}
+                      />
+                    </label>
+                    <label>
+                      Port
+                      <input
+                        inputMode="numeric"
+                        onChange={(event) =>
+                          setDatabaseForm({ ...databaseForm, port: event.target.value })
+                        }
+                        placeholder={selectedDatabaseCapability?.default_port?.toString() ?? ""}
+                        value={databaseForm.port}
+                      />
+                    </label>
+                  </div>
 
-              <div className="field-row">
-                <label>
-                  Username
-                  <input
-                    onChange={(event) =>
-                      setDatabaseForm({ ...databaseForm, username: event.target.value })
-                    }
-                    placeholder="Optional"
-                    value={databaseForm.username}
-                  />
-                </label>
-                <label>
-                  Password
-                  <input
-                    onChange={(event) =>
-                      setDatabaseForm({ ...databaseForm, password: event.target.value })
-                    }
-                    placeholder="Stored encrypted"
-                    type="password"
-                    value={databaseForm.password}
-                  />
-                </label>
-              </div>
+                  <div className="field-row">
+                    <label>
+                      Username
+                      <input
+                        onChange={(event) =>
+                          setDatabaseForm({ ...databaseForm, username: event.target.value })
+                        }
+                        placeholder="Optional"
+                        value={databaseForm.username}
+                      />
+                    </label>
+                    <label>
+                      Password
+                      <input
+                        onChange={(event) =>
+                          setDatabaseForm({ ...databaseForm, password: event.target.value })
+                        }
+                        placeholder="Stored encrypted"
+                        type="password"
+                        value={databaseForm.password}
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
 
               <button
                 className="primary-button compact"
