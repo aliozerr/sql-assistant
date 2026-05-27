@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     fernet_key: str = "change-me-before-use"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 14
+    email_verification_code_expire_minutes: int = 15
 
 
 @lru_cache
