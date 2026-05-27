@@ -1,8 +1,6 @@
 import {
-  CheckCircle2,
   Database,
   LogOut,
-  MessageSquareText,
   Plus,
   Server,
   ShieldCheck,
@@ -18,6 +16,7 @@ import {
   type DashboardSectionId,
 } from "./dashboardConfig";
 import { AuditLogList } from "./AuditLogList";
+import { ChatSessionShell } from "./ChatSessionShell";
 import { ConnectionList } from "./ConnectionList";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
 import {
@@ -1331,108 +1330,24 @@ function Dashboard({
         ) : null}
 
         {activeSection === "chat" ? (
-          <section className="chat-section" id="chat" aria-label="Chat sessions">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Chat</p>
-              <h3>Prepare analysis sessions</h3>
-            </div>
-            {isLoadingChatSessions ? (
-              <span>Loading</span>
-            ) : (
-              <span>{chatSessions.length} sessions</span>
-            )}
-          </div>
-
-          {chatSessionError ? <p className="form-error">{chatSessionError}</p> : null}
-
-          <div className="chat-shell">
-            <aside className="chat-session-panel" aria-label="Chat session list">
-              <form className="chat-session-form" onSubmit={handleCreateChatSession}>
-                <input
-                  aria-label="Chat session title"
-                  onChange={(event) => setChatSessionTitle(event.target.value)}
-                  placeholder="Revenue analysis"
-                  value={chatSessionTitle}
-                />
-                <button
-                  className="primary-button compact"
-                  disabled={selectedWorkspace === null || isCreatingChatSession}
-                  type="submit"
-                >
-                  <Plus size={17} />
-                  {isCreatingChatSession ? "Creating" : "New"}
-                </button>
-              </form>
-
-              <div className="chat-session-list">
-                {chatSessions.length === 0 ? (
-                  <p className="empty-state">Create a session to start the chat workspace.</p>
-                ) : null}
-                {chatSessions.map((session) => (
-                  <article
-                    className={selectedChatSession?.id === session.id ? "active" : ""}
-                    key={session.id}
-                  >
-                    <button onClick={() => setSelectedChatSession(session)} type="button">
-                      <strong>{session.title}</strong>
-                      <span>{new Date(session.updated_at).toLocaleString()}</span>
-                    </button>
-                    <button
-                      aria-label={`Delete ${session.title}`}
-                      className="chat-session-delete-button"
-                      disabled={deletingChatSessionIds.includes(session.id)}
-                      onClick={() => void handleDeleteChatSession(session)}
-                      type="button"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </article>
-                ))}
-              </div>
-            </aside>
-
-            <article className="chat-preview" aria-label="Selected chat session">
-              {selectedChatSession ? (
-                <>
-                  <div>
-                    <MessageSquareText size={22} />
-                    <div>
-                      <h3>{selectedChatSession.title}</h3>
-                      <p>
-                        {isChatReady
-                          ? "This session is ready."
-                          : "Complete the workspace setup before starting analysis."}
-                      </p>
-                    </div>
-                  </div>
-                  {isChatReady ? (
-                    <div className="chat-empty-surface">
-                      <p className="empty-state">No messages yet.</p>
-                    </div>
-                  ) : (
-                    <div className="chat-requirements" aria-label="Chat setup requirements">
-                      {chatSetupRequirements.map((requirement) => (
-                        <div
-                          className={requirement.isComplete ? "complete" : ""}
-                          key={requirement.label}
-                        >
-                          <CheckCircle2 size={17} />
-                          <div>
-                            <strong>{requirement.label}</strong>
-                            <span>{requirement.detail}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className="empty-state">No chat session selected.</p>
-              )}
-            </article>
-          </div>
-          </section>
+          <>
+            {chatSessionError ? <p className="form-error">{chatSessionError}</p> : null}
+            <ChatSessionShell
+              canCreateSession={selectedWorkspace !== null}
+              chatSessionTitle={chatSessionTitle}
+              chatSessions={chatSessions}
+              chatSetupRequirements={chatSetupRequirements}
+              deletingChatSessionIds={deletingChatSessionIds}
+              isChatReady={isChatReady}
+              isCreatingChatSession={isCreatingChatSession}
+              isLoadingChatSessions={isLoadingChatSessions}
+              onChatSessionTitleChange={setChatSessionTitle}
+              onCreateChatSession={handleCreateChatSession}
+              onDeleteChatSession={(session) => void handleDeleteChatSession(session)}
+              onSelectChatSession={setSelectedChatSession}
+              selectedChatSession={selectedChatSession}
+            />
+          </>
         ) : null}
       </section>
     </main>
