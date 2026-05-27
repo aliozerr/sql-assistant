@@ -3,31 +3,34 @@
 This document tracks frontend work that is still open, when it should be done,
 and which backend or product phase it depends on.
 
+## Completed
+
+1. Email verification flow
+   - Add the registration verification screen.
+   - Add code verification and resend-code UI states.
+   - Send verification codes through SMTP when configured.
+
 ## Before Phase 3
 
 These items should be completed before starting the chat/message and query
 pipeline foundation.
 
-1. Email verification flow
-   - Add the registration verification screen.
-   - Add code verification and resend-code UI states.
-   - Depends on backend verification code storage and auth endpoints.
-
-2. Frontend route and component split
+1. Frontend route and component split
    - Split the current dashboard surface into smaller route/page components.
    - Keep Auth, Overview, Connections, Metadata, Audit, and Chat shell separate.
    - Do this before the chat UI grows further.
 
-3. Frontend smoke test
-   - Cover login/register, workspace creation, connection forms, tab navigation,
-     metadata view, audit view, and chat session creation.
+2. Frontend smoke test
+   - Cover login/register, email verification, workspace creation, connection
+     forms, tab navigation, metadata view, audit view, and chat session creation.
    - Extend later when the real chat pipeline exists.
 
-4. README update
+3. README update
    - Document frontend setup, backend setup, migrations, Docker Postgres,
-     Groq support, test commands, and common local troubleshooting.
+     SMTP email verification, Groq support, test commands, and common local
+     troubleshooting.
 
-5. PR final check
+4. PR final check
    - Run backend tests, frontend tests, frontend build, and migrations.
    - Confirm manual smoke paths before opening or updating the PR.
 
