@@ -17,9 +17,11 @@ import {
   listChatSessions,
   listWorkspaceAuditLogs,
   refreshAuth,
+  resendEmailVerification,
   listWorkspaces,
   testDatabaseConnection,
   testLlmProviderConnection,
+  verifyEmail,
 } from "./api";
 
 afterEach(() => {
@@ -78,6 +80,49 @@ describe("auth requests", () => {
       },
       body: JSON.stringify({ refresh_token: "refresh-token" }),
     });
+  });
+
+  it("verifies email codes", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ access_token: "new-token" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await verifyEmail("ada@example.com", "123456");
+
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/auth/verify-email", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email: "ada@example.com", code: "123456" }),
+    });
+  });
+
+  it("requests a fresh email verification code", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ sent: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await resendEmailVerification("ada@example.com");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/auth/verify-email/resend",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email: "ada@example.com" }),
+      },
+    );
   });
 });
 

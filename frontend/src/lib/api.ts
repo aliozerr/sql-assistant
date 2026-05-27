@@ -7,6 +7,7 @@ import type {
   DatabaseProviderType,
   DatabaseRoutinesMetadata,
   DatabaseSchemaMetadata,
+  EmailVerificationResponse,
   LlmProviderConnection,
   LlmProviderType,
   ProviderCapabilities,
@@ -100,6 +101,20 @@ export function refreshAuth(refreshToken: string): Promise<AuthResponse> {
   return request<AuthResponse>("/auth/refresh", {
     method: "POST",
     body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+}
+
+export function verifyEmail(email: string, code: string): Promise<AuthResponse> {
+  return request<AuthResponse>("/auth/verify-email", {
+    method: "POST",
+    body: JSON.stringify({ email, code }),
+  });
+}
+
+export function resendEmailVerification(email: string): Promise<EmailVerificationResponse> {
+  return request<EmailVerificationResponse>("/auth/verify-email/resend", {
+    method: "POST",
+    body: JSON.stringify({ email }),
   });
 }
 

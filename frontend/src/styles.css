@@ -460,6 +460,77 @@ h3 {
   line-height: 1.4;
 }
 
+.verification-summary {
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid #cfe4ef;
+  border-radius: 8px;
+  background: #f5fbfe;
+}
+
+.verification-summary p,
+.verification-summary strong {
+  margin: 0;
+}
+
+.verification-summary p {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.verification-summary strong {
+  color: var(--text);
+}
+
+.local-code {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 11px 12px;
+  border: 1px dashed #95b8d0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.local-code span {
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 1rem;
+  letter-spacing: 0;
+}
+
+.verification-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.verification-actions button {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 800;
+}
+
+.verification-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
 .auth-assurance svg {
   flex: 0 0 auto;
 }

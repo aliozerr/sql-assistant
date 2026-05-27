@@ -6,6 +6,7 @@ export type User = {
   full_name: string | null;
   platform_role: "admin" | "user";
   is_active: boolean;
+  email_verified_at: string | null;
 };
 
 export type AuthResponse = {
@@ -13,6 +14,15 @@ export type AuthResponse = {
   refresh_token: string;
   token_type: "bearer";
   user: User;
+  email_verification_required: boolean;
+  email_verification_code: string | null;
+};
+
+export type EmailVerificationResponse = {
+  sent: boolean | null;
+  verified: boolean | null;
+  email_verification_required: boolean;
+  email_verification_code: string | null;
 };
 
 export type AuthSession = {

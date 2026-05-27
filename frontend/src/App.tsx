@@ -6,8 +6,10 @@ import {
   KeyRound,
   LockKeyhole,
   LogOut,
+  MailCheck,
   MessageSquareText,
   Plus,
+  RefreshCw,
   Server,
   ShieldCheck,
   Sparkles,
@@ -35,9 +37,11 @@ import {
   listWorkspaces,
   login,
   register,
+  resendEmailVerification,
   refreshAuth,
   testDatabaseConnection,
   testLlmProviderConnection,
+  verifyEmail,
 } from "./lib/api";
 import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./lib/authStorage";
 import { getPasswordRequirements, isPasswordPolicySatisfied } from "./lib/passwordPolicy";
@@ -72,6 +76,11 @@ const dashboardSections = [
 ] as const;
 
 type DashboardSectionId = (typeof dashboardSections)[number]["id"];
+
+type PendingEmailVerification = {
+  email: string;
+  localCode: string | null;
+};
 
 /** Return the dashboard section from the current URL hash when it is known. */
 function getInitialDashboardSection(): DashboardSectionId {
@@ -130,8 +139,12 @@ function AuthScreen({
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
+  const [pendingVerification, setPendingVerification] =
+    useState<PendingEmailVerification | null>(null);
+  const [verificationCode, setVerificationCode] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResendingCode, setIsResendingCode] = useState(false);
   const passwordRequirements = getPasswordRequirements(password);
   const canSubmit =
     mode === "login" || (password.length > 0 && isPasswordPolicySatisfied(password));
@@ -146,6 +159,15 @@ function AuthScreen({
         mode === "login"
           ? await login(email, password)
           : await register(email, password, fullName.trim() || null);
+
+      if (response.email_verification_required) {
+        setPendingVerification({
+          email,
+          localCode: response.email_verification_code,
+        });
+        setVerificationCode("");
+        return;
+      }
 
       onAuthenticated(
         {
@@ -162,6 +184,63 @@ function AuthScreen({
     } finally {
       setIsSubmitting(false);
     }
+  }
+
+  async function handleVerifyEmail(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pendingVerification === null) {
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsSubmitting(true);
+
+    try {
+      const response = await verifyEmail(pendingVerification.email, verificationCode);
+      onAuthenticated(
+        {
+          accessToken: response.access_token,
+          refreshToken: response.refresh_token,
+          user: response.user,
+        },
+        false,
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof ApiError ? error.message : "Could not verify email. Please try again.",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleResendVerificationCode() {
+    if (pendingVerification === null) {
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsResendingCode(true);
+
+    try {
+      const response = await resendEmailVerification(pendingVerification.email);
+      setPendingVerification({
+        email: pendingVerification.email,
+        localCode: response.email_verification_code,
+      });
+    } catch (error) {
+      setErrorMessage(
+        error instanceof ApiError ? error.message : "Could not resend verification code.",
+      );
+    } finally {
+      setIsResendingCode(false);
+    }
+  }
+
+  function returnToAuthForm(): void {
+    setPendingVerification(null);
+    setVerificationCode("");
+    setErrorMessage(null);
   }
 
   return (
@@ -202,108 +281,207 @@ function AuthScreen({
       </section>
 
       <section className="auth-card" aria-label={authModeLabels[mode]}>
-        <div className="auth-card-header">
-          <div>
-            <p className="eyebrow">Account access</p>
-            <h2>{authModeLabels[mode]}</h2>
-          </div>
-          <LockKeyhole size={22} />
-        </div>
+        {pendingVerification ? (
+          <EmailVerificationForm
+            email={pendingVerification.email}
+            errorMessage={errorMessage}
+            isResendingCode={isResendingCode}
+            isSubmitting={isSubmitting}
+            localCode={pendingVerification.localCode}
+            onBack={returnToAuthForm}
+            onResend={handleResendVerificationCode}
+            onSubmit={handleVerifyEmail}
+            onVerificationCodeChange={setVerificationCode}
+            verificationCode={verificationCode}
+          />
+        ) : (
+          <>
+            <div className="auth-card-header">
+              <div>
+                <p className="eyebrow">Account access</p>
+                <h2>{authModeLabels[mode]}</h2>
+              </div>
+              <LockKeyhole size={22} />
+            </div>
 
-        <div className="segmented-control" aria-label="Authentication mode">
-          {(["login", "register"] as const).map((authMode) => (
-            <button
-              className={mode === authMode ? "active" : ""}
-              key={authMode}
-              onClick={() => {
-                setMode(authMode);
-                setErrorMessage(null);
-              }}
-              type="button"
-            >
-              {authModeLabels[authMode]}
-            </button>
-          ))}
-        </div>
-
-        <form className="auth-form" onSubmit={handleSubmit}>
-          {mode === "register" ? (
-            <label>
-              Full name
-              <input
-                autoComplete="name"
-                onChange={(event) => setFullName(event.target.value)}
-                placeholder="Ada Lovelace"
-                type="text"
-                value={fullName}
-              />
-            </label>
-          ) : null}
-
-          <label>
-            Email
-            <input
-              autoComplete="email"
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="you@company.com"
-              required
-              type="email"
-              value={email}
-            />
-          </label>
-
-          <label>
-            Password
-            <input
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              minLength={8}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="At least 8 characters"
-              required
-              type="password"
-              value={password}
-            />
-          </label>
-
-          {mode === "register" ? (
-            <div className="password-checklist" aria-label="Password requirements">
-              {passwordRequirements.map((requirement) => (
-                <div
-                  className={requirement.isMet ? "met" : ""}
-                  key={requirement.key}
+            <div className="segmented-control" aria-label="Authentication mode">
+              {(["login", "register"] as const).map((authMode) => (
+                <button
+                  className={mode === authMode ? "active" : ""}
+                  key={authMode}
+                  onClick={() => {
+                    setMode(authMode);
+                    setErrorMessage(null);
+                  }}
+                  type="button"
                 >
-                  <CheckCircle2 size={15} />
-                  {requirement.label}
-                </div>
+                  {authModeLabels[authMode]}
+                </button>
               ))}
             </div>
-          ) : null}
 
-          {mode === "login" ? (
-            <label className="remember-row">
-              <input
-                checked={rememberMe}
-                onChange={(event) => setRememberMe(event.target.checked)}
-                type="checkbox"
-              />
-              Keep me signed in
-            </label>
-          ) : null}
+            <form className="auth-form" onSubmit={handleSubmit}>
+              {mode === "register" ? (
+                <label>
+                  Full name
+                  <input
+                    autoComplete="name"
+                    onChange={(event) => setFullName(event.target.value)}
+                    placeholder="Ada Lovelace"
+                    type="text"
+                    value={fullName}
+                  />
+                </label>
+              ) : null}
 
-          {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
+              <label>
+                Email
+                <input
+                  autoComplete="email"
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@company.com"
+                  required
+                  type="email"
+                  value={email}
+                />
+              </label>
 
-          <button className="primary-button" disabled={isSubmitting || !canSubmit} type="submit">
-            {isSubmitting ? "Working..." : authModeLabels[mode]}
-            <ArrowRight size={18} />
-          </button>
-        </form>
+              <label>
+                Password
+                <input
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  minLength={8}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="At least 8 characters"
+                  required
+                  type="password"
+                  value={password}
+                />
+              </label>
 
-        <div className="auth-assurance" aria-label="Security notes">
-          <BadgeCheck size={17} />
-          <span>Credentials stay encrypted and scoped to your workspace.</span>
-        </div>
+              {mode === "register" ? (
+                <div className="password-checklist" aria-label="Password requirements">
+                  {passwordRequirements.map((requirement) => (
+                    <div className={requirement.isMet ? "met" : ""} key={requirement.key}>
+                      <CheckCircle2 size={15} />
+                      {requirement.label}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {mode === "login" ? (
+                <label className="remember-row">
+                  <input
+                    checked={rememberMe}
+                    onChange={(event) => setRememberMe(event.target.checked)}
+                    type="checkbox"
+                  />
+                  Keep me signed in
+                </label>
+              ) : null}
+
+              {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
+
+              <button className="primary-button" disabled={isSubmitting || !canSubmit} type="submit">
+                {isSubmitting ? "Working..." : authModeLabels[mode]}
+                <ArrowRight size={18} />
+              </button>
+            </form>
+
+            <div className="auth-assurance" aria-label="Security notes">
+              <BadgeCheck size={17} />
+              <span>Credentials stay encrypted and scoped to your workspace.</span>
+            </div>
+          </>
+        )}
       </section>
     </main>
+  );
+}
+
+function EmailVerificationForm({
+  email,
+  errorMessage,
+  isResendingCode,
+  isSubmitting,
+  localCode,
+  onBack,
+  onResend,
+  onSubmit,
+  onVerificationCodeChange,
+  verificationCode,
+}: {
+  email: string;
+  errorMessage: string | null;
+  isResendingCode: boolean;
+  isSubmitting: boolean;
+  localCode: string | null;
+  onBack: () => void;
+  onResend: () => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onVerificationCodeChange: (code: string) => void;
+  verificationCode: string;
+}) {
+  return (
+    <>
+      <div className="auth-card-header">
+        <div>
+          <p className="eyebrow">Email verification</p>
+          <h2>Enter your code</h2>
+        </div>
+        <MailCheck size={22} />
+      </div>
+
+      <div className="verification-summary">
+        <p>We sent a 6-digit code to</p>
+        <strong>{email}</strong>
+        {localCode ? (
+          <div className="local-code">
+            Local verification code
+            <span>{localCode}</span>
+          </div>
+        ) : null}
+      </div>
+
+      <form className="auth-form" onSubmit={onSubmit}>
+        <label>
+          Verification code
+          <input
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            maxLength={6}
+            minLength={6}
+            onChange={(event) => onVerificationCodeChange(event.target.value)}
+            placeholder="123456"
+            required
+            type="text"
+            value={verificationCode}
+          />
+        </label>
+
+        {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
+
+        <button
+          className="primary-button"
+          disabled={isSubmitting || verificationCode.length !== 6}
+          type="submit"
+        >
+          {isSubmitting ? "Verifying..." : "Verify email"}
+          <ArrowRight size={18} />
+        </button>
+      </form>
+
+      <div className="verification-actions">
+        <button disabled={isResendingCode} onClick={onResend} type="button">
+          <RefreshCw size={16} />
+          {isResendingCode ? "Sending..." : "Resend code"}
+        </button>
+        <button onClick={onBack} type="button">
+          Use another email
+        </button>
+      </div>
+    </>
   );
 }
 

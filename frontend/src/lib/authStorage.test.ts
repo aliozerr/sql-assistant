@@ -11,6 +11,7 @@ const authSession = {
     full_name: "Ada Lovelace",
     platform_role: "user" as const,
     is_active: true,
+    email_verified_at: null,
   },
 };
 
