@@ -394,9 +394,7 @@ function Dashboard({
   const selectedDatabaseCapability = capabilities?.database_providers.find(
     (provider) => provider.provider_type === databaseForm.providerType,
   );
-  const shouldShowLlmBaseUrl =
-    selectedLlmCapability?.supports_custom_base_url === true ||
-    selectedLlmCapability?.default_base_url !== null;
+  const shouldShowLlmBaseUrl = selectedLlmCapability?.supports_custom_base_url === true;
   const isSqliteDatabase = databaseForm.providerType === "sqlite";
 
   useEffect(() => {
@@ -714,7 +712,9 @@ function Dashboard({
           name: llmForm.name.trim(),
           provider_type: llmForm.providerType,
           api_key: llmForm.apiKey,
-          base_url: shouldShowLlmBaseUrl ? llmForm.baseUrl.trim() || null : null,
+          base_url: selectedLlmCapability?.supports_custom_base_url
+            ? llmForm.baseUrl.trim() || null
+            : null,
           default_model: llmForm.defaultModel.trim() || null,
         },
       );
