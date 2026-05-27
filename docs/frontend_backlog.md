@@ -10,27 +10,26 @@ and which backend or product phase it depends on.
    - Add code verification and resend-code UI states.
    - Send verification codes through SMTP when configured.
 
+2. Frontend component split foundation
+   - Extracted auth screen, dashboard section config, audit log list,
+     connection list, metadata panels, and chat session shell.
+   - `App.tsx` still owns dashboard state and handlers; extract a
+     `Dashboard.tsx` container later when dashboard behavior changes again.
+
+3. Frontend smoke checklist
+   - Added `docs/frontend_smoke_test.md` for manual PR smoke coverage.
+
 ## Before Phase 3
 
 These items should be completed before starting the chat/message and query
 pipeline foundation.
 
-1. Frontend route and component split
-   - Split the current dashboard surface into smaller route/page components.
-   - Keep Auth, Overview, Connections, Metadata, Audit, and Chat shell separate.
-   - Do this before the chat UI grows further.
-
-2. Frontend smoke test
-   - Cover login/register, email verification, workspace creation, connection
-     forms, tab navigation, metadata view, audit view, and chat session creation.
-   - Extend later when the real chat pipeline exists.
-
-3. README update
+1. README update
    - Document frontend setup, backend setup, migrations, Docker Postgres,
      SMTP email verification, Groq support, test commands, and common local
      troubleshooting.
 
-4. PR final check
+2. PR final check
    - Run backend tests, frontend tests, frontend build, and migrations.
    - Confirm manual smoke paths before opening or updating the PR.
 

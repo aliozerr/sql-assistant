@@ -1,0 +1,132 @@
+# Frontend Smoke Test
+
+Use this checklist before opening the frontend foundation PR and after changes
+that touch auth, workspace, connections, metadata, audit logs, or chat session
+UI.
+
+## Setup
+
+Start the backend:
+
+```bash
+uv run sql-assistant
+```
+
+Start the frontend:
+
+```bash
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5174
+```
+
+Open:
+
+```text
+http://127.0.0.1:5174
+```
+
+## Authentication
+
+1. Open the create-account tab.
+2. Enter a weak password and confirm the create button stays disabled or the
+   password checklist shows unmet requirements.
+3. Register with a valid password.
+4. Confirm the email verification screen appears.
+5. Confirm the verification code arrives by email when SMTP is configured.
+6. Submit the verification code.
+7. Confirm the dashboard loads.
+8. Log out.
+9. Sign in with the same account.
+10. Test "Keep me signed in" by refreshing the browser after login.
+
+Expected:
+
+- Register returns the user to email verification before dashboard access.
+- Verify-email success opens the dashboard.
+- Logout clears the current browser session.
+- Remember-me persists only when checked.
+
+## Workspace
+
+1. Create a workspace.
+2. Confirm it appears in the workspace list.
+3. Create enough workspaces to trigger the list scroll area.
+4. Confirm the selected workspace panel does not grow vertically with the list.
+5. Delete a workspace.
+6. Confirm it disappears from the list.
+7. With a second account, create a workspace with the same name as the first
+   account used.
+
+Expected:
+
+- Same user cannot create duplicate workspace slugs.
+- Different users can create the same workspace name/slug.
+- Workspace delete updates the UI without a full page reload.
+
+## Connections
+
+1. Open the Connections section.
+2. Create an LLM provider connection.
+3. Confirm managed providers hide base URL when custom base URL is not
+   supported.
+4. Confirm Groq and OpenAI-compatible provider options are present.
+5. Create a database connection.
+6. Confirm saved connections show Test and Delete actions.
+7. Run Test on each saved connection.
+8. Delete a saved connection.
+
+Expected:
+
+- Connection lists update after create/delete.
+- Test result messages render under the relevant connection.
+- Secret fields never display saved secrets back to the user.
+
+## Metadata
+
+1. Open the Metadata section.
+2. Select a database connection.
+3. Click Discover metadata.
+
+Expected:
+
+- The Discover metadata button is compact and does not stretch the toolbar.
+- Schema and routine panels show empty states before discovery.
+- Successful discovery fills table/routine panels.
+- Failed discovery shows a visible error message.
+
+## Audit Logs
+
+1. Open the Audit logs section.
+2. Create or delete a workspace resource to generate activity.
+3. Refresh or revisit the Audit logs section.
+
+Expected:
+
+- Audit entries show event names and timestamps.
+- Metadata renders as field/value rows, not raw JSON blobs.
+- Empty audit logs show a clear empty state.
+
+## Chat Shell
+
+1. Open the Chat section.
+2. Create a chat session.
+3. Select the session from the left list.
+4. Delete the session.
+
+Expected:
+
+- New sessions appear in the list.
+- Selected session details render on the right.
+- If LLM/database setup is incomplete, setup requirements are shown.
+- Delete removes the session from the list.
+
+## Automated Checks
+
+Run:
+
+```bash
+npm --prefix frontend run build
+npm --prefix frontend test
+```
+
+If Vitest fails with a Vite `.vite-temp` permission error inside Codex, rerun
+the command from a normal terminal or outside the sandbox.
