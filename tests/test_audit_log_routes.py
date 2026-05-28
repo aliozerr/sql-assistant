@@ -29,7 +29,12 @@ def session() -> Generator[Session]:
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(jwt_secret_key="test-secret-with-at-least-32-bytes")
+    return Settings(
+        app_env="test",
+        jwt_secret_key="test-secret-with-at-least-32-bytes",
+        email_from_address=None,
+        smtp_host=None,
+    )
 
 
 @pytest.fixture
@@ -107,15 +112,15 @@ def test_list_workspace_audit_logs_returns_secretless_workspace_events(
     assert response.status_code == 200
     events = response.json()
     assert [event["event_type"] for event in events] == [
-        "workspace.created",
         "database_connection.created",
+        "workspace.created",
     ]
-    assert events[1]["metadata"] == {
+    assert events[0]["metadata"] == {
         "database_connection_id": connection_response.json()["id"],
         "provider_type": "postgresql",
     }
-    assert "password" not in events[1]["metadata"]
-    assert "encrypted_password" not in events[1]["metadata"]
+    assert "password" not in events[0]["metadata"]
+    assert "encrypted_password" not in events[0]["metadata"]
 
 
 def test_list_workspace_audit_logs_rejects_workspace_non_member(client: TestClient) -> None:

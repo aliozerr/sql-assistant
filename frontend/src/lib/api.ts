@@ -278,6 +278,28 @@ export function createLlmProviderConnection(
   });
 }
 
+export function updateLlmProviderConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+  payload: {
+    name: string;
+    provider_type: LlmProviderType;
+    api_key?: string | null;
+    base_url?: string | null;
+    default_model?: string | null;
+  },
+): Promise<LlmProviderConnection> {
+  return request<LlmProviderConnection>(
+    `/workspaces/${workspaceId}/llm-providers/${connectionId}`,
+    {
+      method: "PATCH",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
 export function testLlmProviderConnection(
   accessToken: string,
   workspaceId: string,
@@ -331,6 +353,31 @@ export function createDatabaseConnection(
     headers: authHeaders(accessToken),
     body: JSON.stringify({ ...payload, connection_options: {} }),
   });
+}
+
+export function updateDatabaseConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+  payload: {
+    name: string;
+    provider_type: DatabaseProviderType;
+    database_name: string;
+    host?: string | null;
+    port?: number | null;
+    username?: string | null;
+    password?: string | null;
+    ssl_mode?: string | null;
+  },
+): Promise<DatabaseConnection> {
+  return request<DatabaseConnection>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}`,
+    {
+      method: "PATCH",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify({ ...payload, connection_options: {} }),
+    },
+  );
 }
 
 export function testDatabaseConnection(

@@ -120,6 +120,16 @@ class LLMProviderConnectionCreateRequest(BaseModel):
     default_model: str | None = Field(default=None, max_length=200)
 
 
+class LLMProviderConnectionUpdateRequest(BaseModel):
+    """Payload for updating a workspace-scoped LLM provider connection."""
+
+    name: str = Field(min_length=1, max_length=120)
+    provider_type: LLMProviderType
+    api_key: str | None = Field(default=None, min_length=1, max_length=4096)
+    base_url: str | None = Field(default=None, max_length=500)
+    default_model: str | None = Field(default=None, max_length=200)
+
+
 class LLMProviderConnectionResponse(BaseModel):
     """LLM provider connection fields returned without secret data."""
 
@@ -151,6 +161,20 @@ class DatabaseConnectionCreateRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=4096)
+    ssl_mode: str | None = Field(default=None, max_length=80)
+    connection_options: dict[str, object] = Field(default_factory=dict)
+
+
+class DatabaseConnectionUpdateRequest(BaseModel):
+    """Payload for updating a workspace-scoped database connection."""
+
+    name: str = Field(min_length=1, max_length=120)
+    provider_type: DatabaseProviderType
+    database_name: str = Field(min_length=1, max_length=255)
+    host: str | None = Field(default=None, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, min_length=1, max_length=4096)
     ssl_mode: str | None = Field(default=None, max_length=80)
     connection_options: dict[str, object] = Field(default_factory=dict)
 

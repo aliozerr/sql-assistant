@@ -80,6 +80,37 @@ def create_llm_provider_connection(
     return connection
 
 
+def update_llm_provider_connection(
+    session: Session,
+    connection: LLMProviderConnection,
+    workspace: Workspace,
+    settings: Settings,
+    name: str,
+    provider_type: LLMProviderType,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    default_model: str | None = None,
+) -> LLMProviderConnection:
+    """Update an encrypted LLM provider connection in a workspace."""
+
+    normalized_name = normalize_connection_name(name)
+    existing_connection = get_llm_provider_connection_by_name(session, workspace, normalized_name)
+    if existing_connection is not None and existing_connection.id != connection.id:
+        raise DuplicateLLMProviderConnectionNameError(
+            "An LLM provider connection with this name already exists."
+        )
+
+    connection.name = normalized_name
+    connection.provider_type = provider_type
+    connection.base_url = base_url
+    connection.default_model = default_model
+    if api_key is not None:
+        connection.encrypted_api_key = encrypt_secret(api_key, settings)
+
+    session.flush()
+    return connection
+
+
 def list_llm_provider_connections(
     session: Session,
     workspace: Workspace,

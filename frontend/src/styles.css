@@ -438,6 +438,11 @@ h3 {
   white-space: nowrap;
 }
 
+.ghost-button.compact {
+  min-height: 44px;
+  padding: 0 14px;
+}
+
 .ghost-button {
   padding: 0 14px;
   border: 1px solid var(--border);
@@ -1038,6 +1043,16 @@ h3 {
   flex: 0 0 auto;
 }
 
+.connection-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.connection-form-actions .primary-button {
+  flex: 1;
+}
+
 .connection-test-button {
   min-height: 32px;
   padding: 0 12px;
@@ -1060,7 +1075,7 @@ h3 {
   cursor: not-allowed;
 }
 
-.connection-delete-button {
+.connection-icon-button {
   display: inline-flex;
   width: 32px;
   height: 32px;
@@ -1072,13 +1087,19 @@ h3 {
   color: var(--muted);
 }
 
-.connection-delete-button:hover:not(:disabled) {
+.connection-icon-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: #f5f7ff;
+  color: var(--accent);
+}
+
+.connection-icon-button.danger:hover:not(:disabled) {
   border-color: #fecaca;
   background: #fff5f5;
   color: #b42318;
 }
 
-.connection-delete-button:disabled {
+.connection-icon-button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }

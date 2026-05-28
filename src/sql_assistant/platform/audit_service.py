@@ -29,7 +29,11 @@ def create_audit_log(
 def list_audit_logs_for_user(session: Session, user: User) -> list[AuditLog]:
     """Return audit logs associated with a user."""
 
-    statement = select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.created_at)
+    statement = (
+        select(AuditLog)
+        .where(AuditLog.user_id == user.id)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    )
     return list(session.scalars(statement).all())
 
 
@@ -39,6 +43,6 @@ def list_audit_logs_for_workspace(session: Session, workspace: Workspace) -> lis
     statement = (
         select(AuditLog)
         .where(AuditLog.workspace_id == workspace.id)
-        .order_by(AuditLog.created_at)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
     )
     return list(session.scalars(statement).all())

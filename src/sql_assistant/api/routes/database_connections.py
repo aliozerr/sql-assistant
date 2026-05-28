@@ -20,6 +20,7 @@ from sql_assistant.platform.database_connection_service import (
     delete_database_connection,
     get_database_connection,
     list_database_connections,
+    update_database_connection,
 )
 from sql_assistant.platform.database_connection_test_service import check_database_connection
 from sql_assistant.platform.database_metadata_service import (
@@ -33,6 +34,7 @@ from sql_assistant.platform.schemas import (
     DatabaseConnectionCreateRequest,
     DatabaseConnectionResponse,
     DatabaseConnectionTestResponse,
+    DatabaseConnectionUpdateRequest,
     DatabaseRoutinesMetadataResponse,
     DatabaseSchemaMetadataResponse,
 )
@@ -158,6 +160,73 @@ def list_database_connections_endpoint(
 
     connections = list_database_connections(session, workspace)
     return [to_database_connection_response(connection) for connection in connections]
+
+
+@router.patch(
+    "/{workspace_id}/database-connections/{database_connection_id}",
+    response_model=DatabaseConnectionResponse,
+)
+def update_database_connection_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    payload: DatabaseConnectionUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DatabaseConnectionResponse:
+    """Update a stored database connection inside a workspace."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    connection = get_database_connection(session, workspace, database_connection_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection was not found.",
+        )
+
+    try:
+        update_database_connection(
+            session,
+            connection=connection,
+            workspace=workspace,
+            settings=settings,
+            name=payload.name,
+            provider_type=payload.provider_type,
+            database_name=payload.database_name,
+            host=payload.host,
+            port=payload.port,
+            username=payload.username,
+            password=payload.password,
+            ssl_mode=payload.ssl_mode,
+            connection_options=payload.connection_options,
+        )
+    except DuplicateDatabaseConnectionNameError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A database connection with this name already exists.",
+        ) from error
+
+    create_audit_log(
+        session,
+        event_type="database_connection.updated",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "database_connection_id": str(connection.id),
+            "provider_type": connection.provider_type.value,
+            "password_updated": payload.password is not None,
+        },
+    )
+    session.commit()
+    session.refresh(connection)
+    return to_database_connection_response(connection)
 
 
 @router.delete(

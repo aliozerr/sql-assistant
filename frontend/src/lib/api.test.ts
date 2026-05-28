@@ -24,6 +24,8 @@ import {
   listWorkspaces,
   testDatabaseConnection,
   testLlmProviderConnection,
+  updateDatabaseConnection,
+  updateLlmProviderConnection,
   verifyEmail,
 } from "./api";
 
@@ -394,6 +396,42 @@ describe("workspace and connection requests", () => {
     );
   });
 
+  it("updates LLM provider connections with optional secret fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "llm-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateLlmProviderConnection("token-123", "workspace-1", "llm-1", {
+      name: "Groq",
+      provider_type: "groq",
+      api_key: null,
+      base_url: null,
+      default_model: "llama-3.1",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/llm-providers/llm-1",
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          name: "Groq",
+          provider_type: "groq",
+          api_key: null,
+          base_url: null,
+          default_model: "llama-3.1",
+        }),
+      },
+    );
+  });
+
   it("creates database connections with empty connection options", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ id: "db-1" }), {
@@ -425,6 +463,41 @@ describe("workspace and connection requests", () => {
           database_name: "analytics",
           host: "localhost",
           port: 5432,
+          connection_options: {},
+        }),
+      },
+    );
+  });
+
+  it("updates database connections with empty connection options", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "db-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateDatabaseConnection("token-123", "workspace-1", "db-1", {
+      name: "Northwind",
+      provider_type: "sqlite",
+      database_name: "docs/northwind.sqlite",
+      password: null,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1",
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          name: "Northwind",
+          provider_type: "sqlite",
+          database_name: "docs/northwind.sqlite",
+          password: null,
           connection_options: {},
         }),
       },

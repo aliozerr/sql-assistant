@@ -1,4 +1,5 @@
 import {
+  Check,
   Database,
   LogOut,
   Plus,
@@ -42,6 +43,8 @@ import {
   refreshAuth,
   testDatabaseConnection,
   testLlmProviderConnection,
+  updateDatabaseConnection,
+  updateLlmProviderConnection,
 } from "./lib/api";
 import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./lib/authStorage";
 import { canManageWorkspace, getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
@@ -66,6 +69,7 @@ function App() {
   const [shouldPersistAuth, setShouldPersistAuth] = useState(() => authState !== null);
 
   function handleAuthenticated(authSession: AuthSession, shouldRemember: boolean): void {
+    window.history.replaceState(null, "", `${window.location.pathname}#overview`);
     setAuthState(authSession);
     setShouldPersistAuth(shouldRemember);
     if (shouldRemember) {
@@ -130,6 +134,10 @@ function Dashboard({
   const [isLoadingConnections, setIsLoadingConnections] = useState(false);
   const [isSavingLlmConnection, setIsSavingLlmConnection] = useState(false);
   const [isSavingDatabaseConnection, setIsSavingDatabaseConnection] = useState(false);
+  const [editingLlmConnectionId, setEditingLlmConnectionId] = useState<string | null>(null);
+  const [editingDatabaseConnectionId, setEditingDatabaseConnectionId] = useState<string | null>(
+    null,
+  );
   const [metadataConnectionId, setMetadataConnectionId] = useState("");
   const [metadataError, setMetadataError] = useState<string | null>(null);
   const [isDiscoveringMetadata, setIsDiscoveringMetadata] = useState(false);
@@ -208,6 +216,74 @@ function Dashboard({
   const shouldShowLlmBaseUrl = selectedLlmCapability?.supports_custom_base_url === true;
   const isSqliteDatabase = databaseForm.providerType === "sqlite";
   const canManageSelectedWorkspace = canManageWorkspace(selectedWorkspace);
+
+  function resetLlmConnectionForm(): void {
+    const firstProvider = capabilities?.llm_providers[0];
+    setEditingLlmConnectionId(null);
+    setLlmForm({
+      name: "",
+      providerType: firstProvider?.provider_type ?? "openai",
+      apiKey: "",
+      baseUrl: firstProvider?.default_base_url ?? "",
+      defaultModel: firstProvider?.default_model ?? "",
+    });
+  }
+
+  function resetDatabaseConnectionForm(): void {
+    const firstProvider = capabilities?.database_providers[0];
+    setEditingDatabaseConnectionId(null);
+    setDatabaseForm({
+      name: "",
+      providerType: firstProvider?.provider_type ?? "postgresql",
+      databaseName: "",
+      host: "",
+      port: firstProvider?.default_port?.toString() ?? "",
+      username: "",
+      password: "",
+      sslMode: "",
+    });
+  }
+
+  function startEditingLlmConnection(connectionId: string): void {
+    const connection = llmConnections.find(
+      (currentConnection) => currentConnection.id === connectionId,
+    );
+    if (!connection) {
+      return;
+    }
+
+    setConnectionError(null);
+    setEditingLlmConnectionId(connection.id);
+    setLlmForm({
+      name: connection.name,
+      providerType: connection.provider_type,
+      apiKey: "",
+      baseUrl: connection.base_url ?? "",
+      defaultModel: connection.default_model ?? "",
+    });
+  }
+
+  function startEditingDatabaseConnection(connectionId: string): void {
+    const connection = databaseConnections.find(
+      (currentConnection) => currentConnection.id === connectionId,
+    );
+    if (!connection) {
+      return;
+    }
+
+    setConnectionError(null);
+    setEditingDatabaseConnectionId(connection.id);
+    setDatabaseForm({
+      name: connection.name,
+      providerType: connection.provider_type,
+      databaseName: connection.database_name,
+      host: connection.host ?? "",
+      port: connection.port?.toString() ?? "",
+      username: connection.username ?? "",
+      password: "",
+      sslMode: connection.ssl_mode ?? "",
+    });
+  }
 
   async function refreshDashboardAuth(): Promise<AuthSession> {
     if (refreshPromiseRef.current === null) {
@@ -632,7 +708,7 @@ function Dashboard({
     }
   }
 
-  async function handleCreateLlmConnection(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveLlmConnection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (selectedWorkspace === null || !canManageSelectedWorkspace) {
       return;
@@ -642,27 +718,38 @@ function Dashboard({
     setIsSavingLlmConnection(true);
 
     try {
+      const payload = {
+        name: llmForm.name.trim(),
+        provider_type: llmForm.providerType,
+        api_key: llmForm.apiKey || null,
+        base_url: selectedLlmCapability?.supports_custom_base_url
+          ? llmForm.baseUrl.trim() || null
+          : null,
+        default_model: llmForm.defaultModel.trim() || null,
+      };
       const connection = await withAuthenticatedSession((accessToken) =>
-        createLlmProviderConnection(accessToken, selectedWorkspace.id, {
-          name: llmForm.name.trim(),
-          provider_type: llmForm.providerType,
-          api_key: llmForm.apiKey,
-          base_url: selectedLlmCapability?.supports_custom_base_url
-            ? llmForm.baseUrl.trim() || null
-            : null,
-          default_model: llmForm.defaultModel.trim() || null,
-        }),
+        editingLlmConnectionId
+          ? updateLlmProviderConnection(
+              accessToken,
+              selectedWorkspace.id,
+              editingLlmConnectionId,
+              payload,
+            )
+          : createLlmProviderConnection(accessToken, selectedWorkspace.id, {
+              ...payload,
+              api_key: llmForm.apiKey,
+            }),
       );
-      setLlmConnections((currentConnections) => [...currentConnections, connection]);
+      setLlmConnections((currentConnections) =>
+        editingLlmConnectionId
+          ? currentConnections.map((currentConnection) =>
+              currentConnection.id === connection.id ? connection : currentConnection,
+            )
+          : [...currentConnections, connection],
+      );
       await refreshAuditLogs();
       await handleTestConnection("llm", connection.id);
-      setLlmForm((currentForm) => ({
-        ...currentForm,
-        name: "",
-        apiKey: "",
-        baseUrl: "",
-        defaultModel: "",
-      }));
+      resetLlmConnectionForm();
     } catch (error) {
       setConnectionError(
         error instanceof ApiError ? error.message : "Could not save LLM provider.",
@@ -672,7 +759,7 @@ function Dashboard({
     }
   }
 
-  async function handleCreateDatabaseConnection(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveDatabaseConnection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (selectedWorkspace === null || !canManageSelectedWorkspace) {
       return;
@@ -682,32 +769,37 @@ function Dashboard({
     setIsSavingDatabaseConnection(true);
 
     try {
+      const payload = {
+        name: databaseForm.name.trim(),
+        provider_type: databaseForm.providerType,
+        database_name: databaseForm.databaseName.trim(),
+        host: isSqliteDatabase ? null : databaseForm.host.trim() || null,
+        port: isSqliteDatabase ? null : databaseForm.port ? Number(databaseForm.port) : null,
+        username: isSqliteDatabase ? null : databaseForm.username.trim() || null,
+        password: isSqliteDatabase ? null : databaseForm.password || null,
+        ssl_mode: isSqliteDatabase ? null : databaseForm.sslMode.trim() || null,
+      };
       const connection = await withAuthenticatedSession((accessToken) =>
-        createDatabaseConnection(accessToken, selectedWorkspace.id, {
-          name: databaseForm.name.trim(),
-          provider_type: databaseForm.providerType,
-          database_name: databaseForm.databaseName.trim(),
-          host: isSqliteDatabase ? null : databaseForm.host.trim() || null,
-          port: isSqliteDatabase ? null : databaseForm.port ? Number(databaseForm.port) : null,
-          username: isSqliteDatabase ? null : databaseForm.username.trim() || null,
-          password: isSqliteDatabase ? null : databaseForm.password || null,
-          ssl_mode: isSqliteDatabase ? null : databaseForm.sslMode.trim() || null,
-        }),
+        editingDatabaseConnectionId
+          ? updateDatabaseConnection(
+              accessToken,
+              selectedWorkspace.id,
+              editingDatabaseConnectionId,
+              payload,
+            )
+          : createDatabaseConnection(accessToken, selectedWorkspace.id, payload),
       );
-      setDatabaseConnections((currentConnections) => [...currentConnections, connection]);
+      setDatabaseConnections((currentConnections) =>
+        editingDatabaseConnectionId
+          ? currentConnections.map((currentConnection) =>
+              currentConnection.id === connection.id ? connection : currentConnection,
+            )
+          : [...currentConnections, connection],
+      );
       setMetadataConnectionId((currentConnectionId) => currentConnectionId || connection.id);
       await refreshAuditLogs();
       await handleTestConnection("database", connection.id);
-      setDatabaseForm((currentForm) => ({
-        ...currentForm,
-        name: "",
-        databaseName: "",
-        host: "",
-        port: "",
-        username: "",
-        password: "",
-        sslMode: "",
-      }));
+      resetDatabaseConnectionForm();
     } catch (error) {
       setConnectionError(
         error instanceof ApiError ? error.message : "Could not save database connection.",
@@ -1106,277 +1198,342 @@ function Dashboard({
               <AccessNotice message="Workspace admin access is required to manage provider and database connections." />
             ) : (
               <div className="connection-grid">
-              <form className="connection-card" onSubmit={handleCreateLlmConnection}>
-                <div className="connection-card-header">
-                  <span>
-                    <Sparkles size={18} />
-                  </span>
-                  <div>
-                    <h3>LLM provider</h3>
-                    <p>{llmConnections.length} connected</p>
+                <form className="connection-card" onSubmit={handleSaveLlmConnection}>
+                  <div className="connection-card-header">
+                    <span>
+                      <Sparkles size={18} />
+                    </span>
+                    <div>
+                      <h3>LLM provider</h3>
+                      <p>
+                        {editingLlmConnectionId
+                          ? "Editing connection"
+                          : `${llmConnections.length} connected`}
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                <label>
-                  Name
-                  <input
-                    onChange={(event) => setLlmForm({ ...llmForm, name: event.target.value })}
-                    placeholder="OpenAI production"
-                    required
-                    value={llmForm.name}
-                  />
-                </label>
-
-                <label>
-                  Provider
-                  <select
-                    onChange={(event) => {
-                      const providerType = event.target.value as LlmProviderType;
-                      const providerCapability = capabilities?.llm_providers.find(
-                        (provider) => provider.provider_type === providerType,
-                      );
-                      setLlmForm({
-                        ...llmForm,
-                        providerType,
-                        baseUrl: providerCapability?.default_base_url ?? "",
-                        defaultModel: providerCapability?.default_model ?? "",
-                      });
-                    }}
-                    value={llmForm.providerType}
-                  >
-                    {(capabilities?.llm_providers ?? []).map((provider) => (
-                      <option key={provider.provider_type} value={provider.provider_type}>
-                        {provider.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label>
-                  API key
-                  <input
-                    onChange={(event) => setLlmForm({ ...llmForm, apiKey: event.target.value })}
-                    placeholder="Stored encrypted"
-                    required
-                    type="password"
-                    value={llmForm.apiKey}
-                  />
-                </label>
-
-                <div className={shouldShowLlmBaseUrl ? "field-row" : undefined}>
-                  {shouldShowLlmBaseUrl ? (
-                    <label>
-                      Base URL
-                      <input
-                        disabled={selectedLlmCapability?.supports_custom_base_url === false}
-                        onChange={(event) =>
-                          setLlmForm({ ...llmForm, baseUrl: event.target.value })
-                        }
-                        placeholder={
-                          selectedLlmCapability?.default_base_url ??
-                          (selectedLlmCapability?.supports_custom_base_url ? "Optional" : "Managed")
-                        }
-                        value={llmForm.baseUrl}
-                      />
-                    </label>
-                  ) : null}
                   <label>
-                    Model
+                    Name
                     <input
-                      onChange={(event) =>
-                        setLlmForm({ ...llmForm, defaultModel: event.target.value })
-                      }
-                      placeholder="Optional"
-                      value={llmForm.defaultModel}
+                      onChange={(event) => setLlmForm({ ...llmForm, name: event.target.value })}
+                      placeholder="OpenAI production"
+                      required
+                      value={llmForm.name}
                     />
                   </label>
-                </div>
 
-              <button
-                className="primary-button compact"
-                disabled={
-                  selectedWorkspace === null ||
-                  isSavingLlmConnection ||
-                  !llmForm.name.trim() ||
-                  !llmForm.apiKey
-                }
-                type="submit"
-              >
-                <Plus size={17} />
-                {isSavingLlmConnection ? "Saving" : "Save and test"}
-              </button>
+                  <label>
+                    Provider
+                    <select
+                      onChange={(event) => {
+                        const providerType = event.target.value as LlmProviderType;
+                        const providerCapability = capabilities?.llm_providers.find(
+                          (provider) => provider.provider_type === providerType,
+                        );
+                        setLlmForm({
+                          ...llmForm,
+                          providerType,
+                          baseUrl: providerCapability?.default_base_url ?? "",
+                          defaultModel: providerCapability?.default_model ?? "",
+                        });
+                      }}
+                      value={llmForm.providerType}
+                    >
+                      {(capabilities?.llm_providers ?? []).map((provider) => (
+                        <option key={provider.provider_type} value={provider.provider_type}>
+                          {provider.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
-              <ConnectionList
-                emptyText="No LLM providers yet."
-                items={llmConnections.map((connection) => ({
-                  id: connection.id,
-                  label: connection.name,
-                  meta: connection.provider_type,
-                  result: connectionTestResults[connection.id],
-                  isTesting: testingConnectionIds.includes(connection.id),
-                  isDeleting: deletingConnectionIds.includes(connection.id),
-                }))}
-                onTest={(connectionId) => void handleTestConnection("llm", connectionId)}
-                onDelete={(connectionId, connectionName) =>
-                  void handleDeleteConnection("llm", connectionId, connectionName)
-                }
-              />
-            </form>
+                  <label>
+                    API key
+                    <input
+                      onChange={(event) =>
+                        setLlmForm({ ...llmForm, apiKey: event.target.value })
+                      }
+                      placeholder={
+                        editingLlmConnectionId
+                          ? "Leave blank to keep current key"
+                          : "Stored encrypted"
+                      }
+                      required={editingLlmConnectionId === null}
+                      type="password"
+                      value={llmForm.apiKey}
+                    />
+                  </label>
 
-            <form className="connection-card" onSubmit={handleCreateDatabaseConnection}>
-              <div className="connection-card-header">
-                <span>
-                  <Server size={18} />
-                </span>
-                <div>
-                  <h3>Database</h3>
-                  <p>{databaseConnections.length} connected</p>
-                </div>
-              </div>
-
-              <label>
-                Name
-                <input
-                  onChange={(event) =>
-                    setDatabaseForm({ ...databaseForm, name: event.target.value })
-                  }
-                  placeholder="Production analytics"
-                  required
-                  value={databaseForm.name}
-                />
-              </label>
-
-              <div className="field-row">
-                <label>
-                  Provider
-                  <select
-                    onChange={(event) => {
-                      const providerType = event.target.value as DatabaseProviderType;
-                      const providerCapability = capabilities?.database_providers.find(
-                        (provider) => provider.provider_type === providerType,
-                      );
-                      setDatabaseForm({
-                        ...databaseForm,
-                        providerType,
-                        host: providerType === "sqlite" ? "" : databaseForm.host,
-                        port: providerCapability?.default_port?.toString() ?? "",
-                        username: providerType === "sqlite" ? "" : databaseForm.username,
-                        password: providerType === "sqlite" ? "" : databaseForm.password,
-                      });
-                    }}
-                    value={databaseForm.providerType}
-                  >
-                    {(capabilities?.database_providers ?? []).map((provider) => (
-                      <option key={provider.provider_type} value={provider.provider_type}>
-                        {provider.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Database
-                  <input
-                    onChange={(event) =>
-                      setDatabaseForm({ ...databaseForm, databaseName: event.target.value })
-                    }
-                    placeholder={isSqliteDatabase ? "/tmp/analytics.db" : "analytics"}
-                    required
-                    value={databaseForm.databaseName}
-                  />
-                </label>
-              </div>
-
-              {isSqliteDatabase ? (
-                <p className="form-hint">
-                  SQLite uses only the database file path. Network credentials are not needed.
-                </p>
-              ) : (
-                <>
-                  <div className="field-row">
+                  <div className={shouldShowLlmBaseUrl ? "field-row" : undefined}>
+                    {shouldShowLlmBaseUrl ? (
+                      <label>
+                        Base URL
+                        <input
+                          disabled={selectedLlmCapability?.supports_custom_base_url === false}
+                          onChange={(event) =>
+                            setLlmForm({ ...llmForm, baseUrl: event.target.value })
+                          }
+                          placeholder={
+                            selectedLlmCapability?.default_base_url ??
+                            (selectedLlmCapability?.supports_custom_base_url
+                              ? "Optional"
+                              : "Managed")
+                          }
+                          value={llmForm.baseUrl}
+                        />
+                      </label>
+                    ) : null}
                     <label>
-                      Host
+                      Model
                       <input
                         onChange={(event) =>
-                          setDatabaseForm({ ...databaseForm, host: event.target.value })
-                        }
-                        placeholder="localhost"
-                        required
-                        value={databaseForm.host}
-                      />
-                    </label>
-                    <label>
-                      Port
-                      <input
-                        inputMode="numeric"
-                        onChange={(event) =>
-                          setDatabaseForm({ ...databaseForm, port: event.target.value })
-                        }
-                        placeholder={selectedDatabaseCapability?.default_port?.toString() ?? ""}
-                        value={databaseForm.port}
-                      />
-                    </label>
-                  </div>
-
-                  <div className="field-row">
-                    <label>
-                      Username
-                      <input
-                        onChange={(event) =>
-                          setDatabaseForm({ ...databaseForm, username: event.target.value })
+                          setLlmForm({ ...llmForm, defaultModel: event.target.value })
                         }
                         placeholder="Optional"
-                        value={databaseForm.username}
-                      />
-                    </label>
-                    <label>
-                      Password
-                      <input
-                        onChange={(event) =>
-                          setDatabaseForm({ ...databaseForm, password: event.target.value })
-                        }
-                        placeholder="Stored encrypted"
-                        type="password"
-                        value={databaseForm.password}
+                        value={llmForm.defaultModel}
                       />
                     </label>
                   </div>
-                </>
-              )}
 
-              <button
-                className="primary-button compact"
-                disabled={
-                  selectedWorkspace === null ||
-                  isSavingDatabaseConnection ||
-                  !databaseForm.name.trim() ||
-                  !databaseForm.databaseName.trim()
-                }
-                type="submit"
-              >
-                <Plus size={17} />
-                {isSavingDatabaseConnection ? "Saving" : "Save and test"}
-              </button>
+                  <div className="connection-form-actions">
+                    <button
+                      className="primary-button compact"
+                      disabled={
+                        selectedWorkspace === null ||
+                        isSavingLlmConnection ||
+                        !llmForm.name.trim() ||
+                        (editingLlmConnectionId === null && !llmForm.apiKey)
+                      }
+                      type="submit"
+                    >
+                      {editingLlmConnectionId ? <Check size={17} /> : <Plus size={17} />}
+                      {isSavingLlmConnection
+                        ? "Saving"
+                        : editingLlmConnectionId
+                          ? "Update and test"
+                          : "Save and test"}
+                    </button>
+                    {editingLlmConnectionId ? (
+                      <button
+                        className="ghost-button compact"
+                        onClick={resetLlmConnectionForm}
+                        type="button"
+                      >
+                        Cancel
+                      </button>
+                    ) : null}
+                  </div>
 
-              <ConnectionList
-                emptyText="No databases yet."
-                items={databaseConnections.map((connection) => ({
-                  id: connection.id,
-                  label: connection.name,
-                  meta: connection.provider_type,
-                  result: connectionTestResults[connection.id],
-                  isTesting: testingConnectionIds.includes(connection.id),
-                  isDeleting: deletingConnectionIds.includes(connection.id),
-                }))}
-                onTest={(connectionId) => void handleTestConnection("database", connectionId)}
-                onDelete={(connectionId, connectionName) =>
-                  void handleDeleteConnection("database", connectionId, connectionName)
-                }
-              />
-            </form>
+                  <ConnectionList
+                    emptyText="No LLM providers yet."
+                    items={llmConnections.map((connection) => ({
+                      id: connection.id,
+                      label: connection.name,
+                      meta: connection.provider_type,
+                      result: connectionTestResults[connection.id],
+                      isTesting: testingConnectionIds.includes(connection.id),
+                      isDeleting: deletingConnectionIds.includes(connection.id),
+                    }))}
+                    onTest={(connectionId) => void handleTestConnection("llm", connectionId)}
+                    onEdit={startEditingLlmConnection}
+                    onDelete={(connectionId, connectionName) =>
+                      void handleDeleteConnection("llm", connectionId, connectionName)
+                    }
+                  />
+                </form>
+
+                <form className="connection-card" onSubmit={handleSaveDatabaseConnection}>
+                  <div className="connection-card-header">
+                    <span>
+                      <Server size={18} />
+                    </span>
+                    <div>
+                      <h3>Database</h3>
+                      <p>
+                        {editingDatabaseConnectionId
+                          ? "Editing connection"
+                          : `${databaseConnections.length} connected`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <label>
+                    Name
+                    <input
+                      onChange={(event) =>
+                        setDatabaseForm({ ...databaseForm, name: event.target.value })
+                      }
+                      placeholder="Production analytics"
+                      required
+                      value={databaseForm.name}
+                    />
+                  </label>
+
+                  <div className="field-row">
+                    <label>
+                      Provider
+                      <select
+                        onChange={(event) => {
+                          const providerType = event.target.value as DatabaseProviderType;
+                          const providerCapability = capabilities?.database_providers.find(
+                            (provider) => provider.provider_type === providerType,
+                          );
+                          setDatabaseForm({
+                            ...databaseForm,
+                            providerType,
+                            host: providerType === "sqlite" ? "" : databaseForm.host,
+                            port: providerCapability?.default_port?.toString() ?? "",
+                            username:
+                              providerType === "sqlite" ? "" : databaseForm.username,
+                            password:
+                              providerType === "sqlite" ? "" : databaseForm.password,
+                          });
+                        }}
+                        value={databaseForm.providerType}
+                      >
+                        {(capabilities?.database_providers ?? []).map((provider) => (
+                          <option key={provider.provider_type} value={provider.provider_type}>
+                            {provider.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Database
+                      <input
+                        onChange={(event) =>
+                          setDatabaseForm({
+                            ...databaseForm,
+                            databaseName: event.target.value,
+                          })
+                        }
+                        placeholder={isSqliteDatabase ? "/tmp/analytics.db" : "analytics"}
+                        required
+                        value={databaseForm.databaseName}
+                      />
+                    </label>
+                  </div>
+
+                  {isSqliteDatabase ? (
+                    <p className="form-hint">
+                      SQLite uses only the database file path. Network credentials are not
+                      needed.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="field-row">
+                        <label>
+                          Host
+                          <input
+                            onChange={(event) =>
+                              setDatabaseForm({ ...databaseForm, host: event.target.value })
+                            }
+                            placeholder="localhost"
+                            required
+                            value={databaseForm.host}
+                          />
+                        </label>
+                        <label>
+                          Port
+                          <input
+                            inputMode="numeric"
+                            onChange={(event) =>
+                              setDatabaseForm({ ...databaseForm, port: event.target.value })
+                            }
+                            placeholder={
+                              selectedDatabaseCapability?.default_port?.toString() ?? ""
+                            }
+                            value={databaseForm.port}
+                          />
+                        </label>
+                      </div>
+
+                      <div className="field-row">
+                        <label>
+                          Username
+                          <input
+                            onChange={(event) =>
+                              setDatabaseForm({
+                                ...databaseForm,
+                                username: event.target.value,
+                              })
+                            }
+                            placeholder="Optional"
+                            value={databaseForm.username}
+                          />
+                        </label>
+                        <label>
+                          Password
+                          <input
+                            onChange={(event) =>
+                              setDatabaseForm({
+                                ...databaseForm,
+                                password: event.target.value,
+                              })
+                            }
+                            placeholder={
+                              editingDatabaseConnectionId
+                                ? "Leave blank to keep current password"
+                                : "Stored encrypted"
+                            }
+                            type="password"
+                            value={databaseForm.password}
+                          />
+                        </label>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="connection-form-actions">
+                    <button
+                      className="primary-button compact"
+                      disabled={
+                        selectedWorkspace === null ||
+                        isSavingDatabaseConnection ||
+                        !databaseForm.name.trim() ||
+                        !databaseForm.databaseName.trim()
+                      }
+                      type="submit"
+                    >
+                      {editingDatabaseConnectionId ? <Check size={17} /> : <Plus size={17} />}
+                      {isSavingDatabaseConnection
+                        ? "Saving"
+                        : editingDatabaseConnectionId
+                          ? "Update and test"
+                          : "Save and test"}
+                    </button>
+                    {editingDatabaseConnectionId ? (
+                      <button
+                        className="ghost-button compact"
+                        onClick={resetDatabaseConnectionForm}
+                        type="button"
+                      >
+                        Cancel
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <ConnectionList
+                    emptyText="No databases yet."
+                    items={databaseConnections.map((connection) => ({
+                      id: connection.id,
+                      label: connection.name,
+                      meta: connection.provider_type,
+                      result: connectionTestResults[connection.id],
+                      isTesting: testingConnectionIds.includes(connection.id),
+                      isDeleting: deletingConnectionIds.includes(connection.id),
+                    }))}
+                    onTest={(connectionId) => void handleTestConnection("database", connectionId)}
+                    onEdit={startEditingDatabaseConnection}
+                    onDelete={(connectionId, connectionName) =>
+                      void handleDeleteConnection("database", connectionId, connectionName)
+                    }
+                  />
+                </form>
               </div>
             )}
-        </section>
-
+          </section>
         ) : null}
 
         {activeSection === "metadata" ? (

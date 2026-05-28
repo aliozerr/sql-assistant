@@ -88,6 +88,47 @@ def create_database_connection(
     return connection
 
 
+def update_database_connection(
+    session: Session,
+    connection: DatabaseConnection,
+    workspace: Workspace,
+    settings: Settings,
+    name: str,
+    provider_type: DatabaseProviderType,
+    database_name: str,
+    host: str | None = None,
+    port: int | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    ssl_mode: str | None = None,
+    connection_options: dict[str, object] | None = None,
+) -> DatabaseConnection:
+    """Update an encrypted database connection in a workspace."""
+
+    normalized_name = normalize_database_connection_name(name)
+    existing_connection = get_database_connection_by_name(session, workspace, normalized_name)
+    if existing_connection is not None and existing_connection.id != connection.id:
+        raise DuplicateDatabaseConnectionNameError(
+            "A database connection with this name already exists."
+        )
+
+    connection.name = normalized_name
+    connection.provider_type = provider_type
+    connection.database_name = database_name
+    connection.host = host
+    connection.port = port
+    connection.username = username
+    connection.ssl_mode = ssl_mode
+    connection.connection_options_json = connection_options or {}
+    if provider_type == DatabaseProviderType.SQLITE:
+        connection.encrypted_password = None
+    elif password is not None:
+        connection.encrypted_password = encrypt_secret(password, settings)
+
+    session.flush()
+    return connection
+
+
 def list_database_connections(
     session: Session,
     workspace: Workspace,

@@ -60,7 +60,7 @@ def test_list_audit_logs_for_user_returns_user_events(session: Session) -> None:
 
     logs = list_audit_logs_for_user(session, user)
 
-    assert logs == [first_log, second_log]
+    assert logs == [second_log, first_log]
 
 
 def test_list_audit_logs_for_workspace_returns_workspace_events(session: Session) -> None:
@@ -73,4 +73,4 @@ def test_list_audit_logs_for_workspace_returns_workspace_events(session: Session
 
     logs = list_audit_logs_for_workspace(session, workspace)
 
-    assert logs == [first_log, second_log]
+    assert logs == [second_log, first_log]
