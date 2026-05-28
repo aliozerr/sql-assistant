@@ -3,9 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from sql_assistant.platform.models import DatabaseProviderType, LLMProviderType, WorkspaceRole
+from sql_assistant.platform.models import (
+    ChatMessageRole,
+    DatabaseProviderType,
+    LLMProviderType,
+    WorkspaceRole,
+)
 
 
 class WorkspaceCreateRequest(BaseModel):
@@ -36,6 +41,35 @@ class ChatSessionResponse(BaseModel):
     id: UUID
     workspace_id: UUID
     title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChatMessageCreateRequest(BaseModel):
+    """Payload for creating a user message inside a chat session."""
+
+    content: str = Field(min_length=1, max_length=12000)
+
+    @field_validator("content")
+    @classmethod
+    def normalize_content(cls, value: str) -> str:
+        """Normalize message content and reject blank messages."""
+
+        normalized_value = value.strip()
+        if not normalized_value:
+            raise ValueError("Message content cannot be blank.")
+        return normalized_value
+
+
+class ChatMessageResponse(BaseModel):
+    """Chat message fields returned by message endpoints."""
+
+    id: UUID
+    workspace_id: UUID
+    chat_session_id: UUID
+    role: ChatMessageRole
+    content: str
+    metadata: dict[str, object]
     created_at: datetime
     updated_at: datetime
 

@@ -25,6 +25,14 @@ class WorkspaceRole(StrEnum):
     MEMBER = "member"
 
 
+class ChatMessageRole(StrEnum):
+    """Role assigned to a persisted chat message."""
+
+    USER = "user"
+    ASSISTANT = "assistant"
+    SYSTEM = "system"
+
+
 class LLMProviderType(StrEnum):
     """Supported LLM provider families."""
 
@@ -77,6 +85,10 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    chat_messages: Mapped[list[ChatMessage]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
     refresh_tokens: Mapped[list[RefreshToken]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
@@ -104,6 +116,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     chat_sessions: Mapped[list[ChatSession]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    chat_messages: Mapped[list[ChatMessage]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -170,6 +186,42 @@ class ChatSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     workspace: Mapped[Workspace] = relationship(back_populates="chat_sessions")
     user: Mapped[User] = relationship(back_populates="chat_sessions")
+    messages: Mapped[list[ChatMessage]] = relationship(
+        back_populates="chat_session",
+        cascade="all, delete-orphan",
+    )
+
+
+class ChatMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Persisted message inside a user-owned workspace chat session."""
+
+    __tablename__ = "chat_messages"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    chat_session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    role: Mapped[ChatMessageRole] = mapped_column(
+        Enum(ChatMessageRole, name="chat_message_role", values_callable=enum_values),
+        nullable=False,
+    )
+    content: Mapped[str] = mapped_column(String(12000), nullable=False)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="chat_messages")
+    chat_session: Mapped[ChatSession] = relationship(back_populates="messages")
+    user: Mapped[User] = relationship(back_populates="chat_messages")
 
 
 class RefreshToken(UUIDPrimaryKeyMixin, TimestampMixin, Base):

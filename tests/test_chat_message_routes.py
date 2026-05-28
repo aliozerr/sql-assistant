@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from sql_assistant.api.app import create_app
+from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.db.base import Base
+from sql_assistant.db.session import get_db_session
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(jwt_secret_key="test-secret-with-at-least-32-bytes")
+
+
+@pytest.fixture
+def client(session: Session, settings: Settings) -> Generator[TestClient]:
+    app = create_app()
+
+    def override_db_session() -> Generator[Session]:
+        yield session
+
+    def override_settings() -> Settings:
+        return settings
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_settings] = override_settings
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def register_and_get_token(client: TestClient, email: str) -> str:
+    """Register a user and return its access token."""
+
+    response = client.post(
+        "/auth/register",
+        json={"email": email, "password": "Correct-password1!"},
+    )
+    return str(response.json()["access_token"])
+
+
+def auth_headers(token: str) -> dict[str, str]:
+    """Return authorization headers for a bearer token."""
+
+    return {"Authorization": f"Bearer {token}"}
+
+
+def create_workspace(client: TestClient, token: str, name: str) -> dict[str, str]:
+    """Create a workspace and return the response body."""
+
+    response = client.post(
+        "/workspaces",
+        json={"name": name},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def create_chat_session(
+    client: TestClient,
+    token: str,
+    workspace_id: str,
+    title: str,
+) -> dict[str, str]:
+    """Create a chat session and return the response body."""
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/sessions",
+        json={"title": title},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def create_chat_message(
+    client: TestClient,
+    token: str,
+    workspace_id: str,
+    chat_session_id: str,
+    content: str,
+) -> dict[str, str]:
+    """Create a chat message and return the response body."""
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/sessions/{chat_session_id}/messages",
+        json={"content": content},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def test_create_chat_message_requires_authentication(client: TestClient) -> None:
+    response = client.post(
+        "/workspaces/00000000-0000-0000-0000-000000000000"
+        "/sessions/00000000-0000-0000-0000-000000000000/messages",
+        json={"content": "Show revenue"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_create_chat_message_returns_user_message(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        json={"content": "  Show revenue by country  "},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["workspace_id"] == workspace["id"]
+    assert body["chat_session_id"] == chat_session["id"]
+    assert body["role"] == "user"
+    assert body["content"] == "Show revenue by country"
+    assert body["metadata"] == {}
+    assert body["created_at"]
+    assert body["updated_at"]
+
+
+def test_create_chat_message_rejects_blank_content(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        json={"content": ""},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_chat_message_rejects_whitespace_content(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        json={"content": "   "},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_chat_message_returns_404_for_other_users_session(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    other_chat_session = create_chat_session(
+        client,
+        second_token,
+        second_workspace["id"],
+        "Other",
+    )
+
+    response = client.post(
+        f"/workspaces/{first_workspace['id']}/sessions/{other_chat_session['id']}/messages",
+        json={"content": "Show revenue"},
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 404
+
+
+def test_list_chat_messages_returns_current_user_session_messages(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    first_chat_session = create_chat_session(
+        client,
+        first_token,
+        first_workspace["id"],
+        "Revenue",
+    )
+    second_chat_session = create_chat_session(
+        client,
+        second_token,
+        second_workspace["id"],
+        "Other",
+    )
+    create_chat_message(
+        client,
+        first_token,
+        first_workspace["id"],
+        first_chat_session["id"],
+        "First",
+    )
+    create_chat_message(
+        client,
+        first_token,
+        first_workspace["id"],
+        first_chat_session["id"],
+        "Second",
+    )
+    create_chat_message(
+        client,
+        second_token,
+        second_workspace["id"],
+        second_chat_session["id"],
+        "Other",
+    )
+
+    response = client.get(
+        f"/workspaces/{first_workspace['id']}/sessions/{first_chat_session['id']}/messages",
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 200
+    assert [message["content"] for message in response.json()] == ["First", "Second"]
+
+
+def test_list_chat_messages_rejects_workspace_non_member(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, first_token, "Ada Analytics")
+    chat_session = create_chat_session(client, first_token, workspace["id"], "Revenue")
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(second_token),
+    )
+
+    assert response.status_code == 403

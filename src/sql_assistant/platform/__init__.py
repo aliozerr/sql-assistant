@@ -3,6 +3,11 @@ from sql_assistant.platform.audit_service import (
     list_audit_logs_for_user,
     list_audit_logs_for_workspace,
 )
+from sql_assistant.platform.chat_message_service import (
+    create_chat_message,
+    list_chat_messages,
+    normalize_chat_message_content,
+)
 from sql_assistant.platform.database_connection_service import (
     DuplicateDatabaseConnectionNameError,
     create_database_connection,
@@ -48,6 +53,8 @@ from sql_assistant.platform.llm_provider_test_service import (
 )
 from sql_assistant.platform.models import (
     AuditLog,
+    ChatMessage,
+    ChatMessageRole,
     ChatSession,
     DatabaseConnection,
     DatabaseProviderType,
@@ -63,9 +70,9 @@ from sql_assistant.platform.models import (
 from sql_assistant.platform.service import (
     DuplicateWorkspaceSlugError,
     create_workspace,
+    get_user_workspace_by_slug,
     get_workspace_by_id,
     get_workspace_by_slug,
-    get_user_workspace_by_slug,
     list_user_workspaces,
     normalize_workspace_name,
     slugify_workspace_name,
@@ -87,6 +94,8 @@ from sql_assistant.platform.session_service import (
 
 __all__ = [
     "AuditLog",
+    "ChatMessage",
+    "ChatMessageRole",
     "DatabaseConnection",
     "DatabaseConnectionTestResult",
     "DatabaseColumnMetadata",
@@ -124,6 +133,7 @@ __all__ = [
     "create_llm_provider_connection",
     "create_workspace",
     "create_chat_session",
+    "create_chat_message",
     "decrypt_database_password",
     "decrypt_llm_provider_api_key",
     "discover_database_routines",
@@ -138,12 +148,14 @@ __all__ = [
     "get_chat_session",
     "get_workspace_membership",
     "list_chat_sessions",
+    "list_chat_messages",
     "list_database_connections",
     "list_llm_provider_connections",
     "list_audit_logs_for_user",
     "list_audit_logs_for_workspace",
     "list_user_workspaces",
     "normalize_chat_session_title",
+    "normalize_chat_message_content",
     "normalize_database_connection_name",
     "normalize_connection_name",
     "normalize_workspace_name",

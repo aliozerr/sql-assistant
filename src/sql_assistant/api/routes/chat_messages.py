@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from sql_assistant.api.routes.workspace_common import (
+    get_workspace_or_404,
+    raise_workspace_forbidden_error,
+)
+from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.chat_message_service import (
+    create_chat_message,
+    list_chat_messages,
+)
+from sql_assistant.platform.models import ChatMessage, ChatSession, User, Workspace
+from sql_assistant.platform.schemas import ChatMessageCreateRequest, ChatMessageResponse
+from sql_assistant.platform.session_service import (
+    WorkspaceAccessError,
+    get_chat_session,
+)
+
+router = APIRouter(prefix="/workspaces", tags=["chat messages"])
+
+
+def to_chat_message_response(message: ChatMessage) -> ChatMessageResponse:
+    """Convert a chat message ORM model into a public response model."""
+
+    return ChatMessageResponse(
+        id=message.id,
+        workspace_id=message.workspace_id,
+        chat_session_id=message.chat_session_id,
+        role=message.role,
+        content=message.content,
+        metadata=message.metadata_json,
+        created_at=message.created_at,
+        updated_at=message.updated_at,
+    )
+
+
+def get_user_chat_session_or_404(
+    session: Session,
+    user: User,
+    workspace_id: UUID,
+    chat_session_id: UUID,
+) -> tuple[Workspace, ChatSession]:
+    """Return a workspace and user-owned chat session or raise an HTTP error."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        chat_session = get_chat_session(session, user, workspace, chat_session_id)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+
+    if chat_session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Chat session was not found.",
+        )
+    return workspace, chat_session
+
+
+@router.get(
+    "/{workspace_id}/sessions/{chat_session_id}/messages",
+    response_model=list[ChatMessageResponse],
+)
+def list_chat_messages_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> list[ChatMessageResponse]:
+    """List messages inside a user-owned workspace chat session."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    messages = list_chat_messages(session, current_user, workspace, chat_session)
+    return [to_chat_message_response(message) for message in messages]
+
+
+@router.post(
+    "/{workspace_id}/sessions/{chat_session_id}/messages",
+    response_model=ChatMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_chat_message_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    payload: ChatMessageCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> ChatMessageResponse:
+    """Create a user message inside a user-owned workspace chat session."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    message = create_chat_message(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        payload.content,
+    )
+    session.commit()
+    session.refresh(message)
+    return to_chat_message_response(message)
