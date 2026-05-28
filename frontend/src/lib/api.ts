@@ -2,6 +2,7 @@ import type {
   AuditLog,
   AuthResponse,
   ChatMessage,
+  ChatQuestionResponse,
   ChatSession,
   ConnectionTestResponse,
   DatabaseConnection,
@@ -207,6 +208,26 @@ export function createChatMessage(
       method: "POST",
       headers: authHeaders(accessToken),
       body: JSON.stringify({ content }),
+    },
+  );
+}
+
+export function askChatQuestion(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+  payload: {
+    question: string;
+    llm_provider_connection_id: string;
+    database_connection_id: string;
+  },
+): Promise<ChatQuestionResponse> {
+  return request<ChatQuestionResponse>(
+    `/workspaces/${workspaceId}/sessions/${chatSessionId}/ask`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(payload),
     },
   );
 }

@@ -109,6 +109,42 @@ def create_chat_message(
     return dict(response.json())
 
 
+def create_llm_provider_connection(
+    client: TestClient,
+    token: str,
+    workspace_id: str,
+    name: str,
+) -> dict[str, str]:
+    """Create an LLM provider connection and return the response body."""
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/llm-providers",
+        json={"name": name, "provider_type": "openai", "api_key": "secret"},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def create_database_connection(
+    client: TestClient,
+    token: str,
+    workspace_id: str,
+    name: str,
+) -> dict[str, str]:
+    """Create a database connection and return the response body."""
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/database-connections",
+        json={
+            "name": name,
+            "provider_type": "sqlite",
+            "database_name": "/tmp/sql-assistant-test.db",
+        },
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
 def test_create_chat_message_requires_authentication(client: TestClient) -> None:
     response = client.post(
         "/workspaces/00000000-0000-0000-0000-000000000000"
@@ -250,3 +286,130 @@ def test_list_chat_messages_rejects_workspace_non_member(client: TestClient) -> 
     )
 
     assert response.status_code == 403
+
+
+def test_ask_chat_question_persists_user_and_placeholder_assistant_messages(
+    client: TestClient,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(client, token, workspace["id"], "OpenAI")
+    database_connection = create_database_connection(client, token, workspace["id"], "SQLite")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "  Show revenue by country  ",
+            "llm_provider_connection_id": llm_connection["id"],
+            "database_connection_id": database_connection["id"],
+        },
+        headers=auth_headers(token),
+    )
+    list_response = client.get(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["user_message"]["role"] == "user"
+    assert body["user_message"]["content"] == "Show revenue by country"
+    assert body["user_message"]["metadata"] == {
+        "llm_provider_connection_id": llm_connection["id"],
+        "database_connection_id": database_connection["id"],
+        "query_pipeline_status": "pending",
+    }
+    assert body["assistant_message"]["role"] == "assistant"
+    assert body["assistant_message"]["metadata"] == {
+        "llm_provider_connection_id": llm_connection["id"],
+        "database_connection_id": database_connection["id"],
+        "query_pipeline_status": "not_implemented",
+    }
+    assert [message["role"] for message in list_response.json()] == ["user", "assistant"]
+
+
+def test_ask_chat_question_rejects_blank_question(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(client, token, workspace["id"], "OpenAI")
+    database_connection = create_database_connection(client, token, workspace["id"], "SQLite")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "   ",
+            "llm_provider_connection_id": llm_connection["id"],
+            "database_connection_id": database_connection["id"],
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_ask_chat_question_rejects_provider_from_another_workspace(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    chat_session = create_chat_session(client, first_token, first_workspace["id"], "Revenue")
+    other_llm_connection = create_llm_provider_connection(
+        client,
+        second_token,
+        second_workspace["id"],
+        "OpenAI",
+    )
+    database_connection = create_database_connection(
+        client,
+        first_token,
+        first_workspace["id"],
+        "SQLite",
+    )
+
+    response = client.post(
+        f"/workspaces/{first_workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "Show revenue",
+            "llm_provider_connection_id": other_llm_connection["id"],
+            "database_connection_id": database_connection["id"],
+        },
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "LLM provider connection was not found."
+
+
+def test_ask_chat_question_rejects_database_from_another_workspace(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    chat_session = create_chat_session(client, first_token, first_workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(
+        client,
+        first_token,
+        first_workspace["id"],
+        "OpenAI",
+    )
+    other_database_connection = create_database_connection(
+        client,
+        second_token,
+        second_workspace["id"],
+        "SQLite",
+    )
+
+    response = client.post(
+        f"/workspaces/{first_workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "Show revenue",
+            "llm_provider_connection_id": llm_connection["id"],
+            "database_connection_id": other_database_connection["id"],
+        },
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Database connection was not found."

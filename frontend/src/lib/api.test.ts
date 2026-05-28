@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  askChatQuestion,
   authHeaders,
   buildApiUrl,
   createChatMessage,
@@ -302,6 +303,38 @@ describe("workspace and connection requests", () => {
           Authorization: "Bearer token-123",
         },
         body: JSON.stringify({ content: "Show revenue" }),
+      },
+    );
+  });
+
+  it("asks chat questions with selected provider and database connections", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ user_message: {}, assistant_message: {} }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await askChatQuestion("token-123", "workspace-1", "session-1", {
+      question: "Show revenue",
+      llm_provider_connection_id: "llm-1",
+      database_connection_id: "db-1",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/ask",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          question: "Show revenue",
+          llm_provider_connection_id: "llm-1",
+          database_connection_id: "db-1",
+        }),
       },
     );
   });

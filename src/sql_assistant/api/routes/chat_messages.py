@@ -16,14 +16,25 @@ from sql_assistant.platform.chat_message_service import (
     create_chat_message,
     list_chat_messages,
 )
-from sql_assistant.platform.models import ChatMessage, ChatSession, User, Workspace
-from sql_assistant.platform.schemas import ChatMessageCreateRequest, ChatMessageResponse
+from sql_assistant.platform.database_connection_service import get_database_connection
+from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
+from sql_assistant.platform.models import ChatMessage, ChatMessageRole, ChatSession, User, Workspace
+from sql_assistant.platform.schemas import (
+    ChatMessageCreateRequest,
+    ChatMessageResponse,
+    ChatQuestionRequest,
+    ChatQuestionResponse,
+)
 from sql_assistant.platform.session_service import (
     WorkspaceAccessError,
     get_chat_session,
 )
 
 router = APIRouter(prefix="/workspaces", tags=["chat messages"])
+
+PLACEHOLDER_ASSISTANT_RESPONSE = (
+    "Your question has been saved. SQL generation and execution are not wired yet."
+)
 
 
 def to_chat_message_response(message: ChatMessage) -> ChatMessageResponse:
@@ -115,3 +126,79 @@ def create_chat_message_endpoint(
     session.commit()
     session.refresh(message)
     return to_chat_message_response(message)
+
+
+@router.post(
+    "/{workspace_id}/sessions/{chat_session_id}/ask",
+    response_model=ChatQuestionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def ask_chat_question_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    payload: ChatQuestionRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> ChatQuestionResponse:
+    """Persist a user question and placeholder assistant response for the query pipeline."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    llm_connection = get_llm_provider_connection(
+        session,
+        workspace,
+        payload.llm_provider_connection_id,
+    )
+    if llm_connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="LLM provider connection was not found.",
+        )
+
+    database_connection = get_database_connection(
+        session,
+        workspace,
+        payload.database_connection_id,
+    )
+    if database_connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection was not found.",
+        )
+
+    request_metadata: dict[str, object] = {
+        "llm_provider_connection_id": str(llm_connection.id),
+        "database_connection_id": str(database_connection.id),
+        "query_pipeline_status": "pending",
+    }
+    user_message = create_chat_message(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        payload.question,
+        metadata=request_metadata,
+    )
+    assistant_message = create_chat_message(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        PLACEHOLDER_ASSISTANT_RESPONSE,
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            **request_metadata,
+            "query_pipeline_status": "not_implemented",
+        },
+    )
+    session.commit()
+    session.refresh(user_message)
+    session.refresh(assistant_message)
+    return ChatQuestionResponse(
+        user_message=to_chat_message_response(user_message),
+        assistant_message=to_chat_message_response(assistant_message),
+    )

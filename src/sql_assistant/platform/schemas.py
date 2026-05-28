@@ -74,6 +74,31 @@ class ChatMessageResponse(BaseModel):
     updated_at: datetime
 
 
+class ChatQuestionRequest(BaseModel):
+    """Payload for asking a question inside a chat session."""
+
+    question: str = Field(min_length=1, max_length=12000)
+    llm_provider_connection_id: UUID
+    database_connection_id: UUID
+
+    @field_validator("question")
+    @classmethod
+    def normalize_question(cls, value: str) -> str:
+        """Normalize question content and reject blank questions."""
+
+        normalized_value = value.strip()
+        if not normalized_value:
+            raise ValueError("Question cannot be blank.")
+        return normalized_value
+
+
+class ChatQuestionResponse(BaseModel):
+    """Placeholder query contract response before the SQL pipeline is wired."""
+
+    user_message: ChatMessageResponse
+    assistant_message: ChatMessageResponse
+
+
 class AuditLogResponse(BaseModel):
     """Audit log fields returned by workspace audit endpoints."""
 
