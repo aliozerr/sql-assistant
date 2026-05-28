@@ -21,7 +21,7 @@ import { ConnectionList } from "./ConnectionList";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
 import {
   ApiError,
-  createChatMessage,
+  askChatQuestion,
   createChatSession,
   createDatabaseConnection,
   createLlmProviderConnection,
@@ -150,6 +150,8 @@ function Dashboard({
   const [chatMessageError, setChatMessageError] = useState<string | null>(null);
   const [isLoadingChatMessages, setIsLoadingChatMessages] = useState(false);
   const [isCreatingChatMessage, setIsCreatingChatMessage] = useState(false);
+  const [selectedChatLlmConnectionId, setSelectedChatLlmConnectionId] = useState("");
+  const [selectedChatDatabaseConnectionId, setSelectedChatDatabaseConnectionId] = useState("");
   const [activeSection, setActiveSection] = useState<DashboardSectionId>(
     getInitialDashboardSection,
   );
@@ -172,6 +174,14 @@ function Dashboard({
     },
   ];
   const isChatReady = chatSetupRequirements.every((requirement) => requirement.isComplete);
+  const selectedChatLlmConnection =
+    llmConnections.find((connection) => connection.id === selectedChatLlmConnectionId) ??
+    llmConnections[0] ??
+    null;
+  const selectedChatDatabaseConnection =
+    databaseConnections.find((connection) => connection.id === selectedChatDatabaseConnectionId) ??
+    databaseConnections[0] ??
+    null;
   const [llmForm, setLlmForm] = useState({
     name: "",
     providerType: "openai" as LlmProviderType,
@@ -431,6 +441,24 @@ function Dashboard({
       isMounted = false;
     };
   }, [authState.accessToken, selectedWorkspace]);
+
+  useEffect(() => {
+    setSelectedChatLlmConnectionId((currentId) => {
+      if (llmConnections.some((connection) => connection.id === currentId)) {
+        return currentId;
+      }
+      return llmConnections[0]?.id ?? "";
+    });
+  }, [llmConnections]);
+
+  useEffect(() => {
+    setSelectedChatDatabaseConnectionId((currentId) => {
+      if (databaseConnections.some((connection) => connection.id === currentId)) {
+        return currentId;
+      }
+      return databaseConnections[0]?.id ?? "";
+    });
+  }, [databaseConnections]);
 
   useEffect(() => {
     let isMounted = true;
@@ -887,7 +915,13 @@ function Dashboard({
 
   async function handleCreateChatMessage(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (selectedWorkspace === null || selectedChatSession === null || !isChatReady) {
+    if (
+      selectedWorkspace === null ||
+      selectedChatSession === null ||
+      selectedChatLlmConnection === null ||
+      selectedChatDatabaseConnection === null ||
+      !isChatReady
+    ) {
       return;
     }
 
@@ -900,14 +934,22 @@ function Dashboard({
     setIsCreatingChatMessage(true);
 
     try {
-      const message = await withAuthenticatedSession((accessToken) =>
-        createChatMessage(accessToken, selectedWorkspace.id, selectedChatSession.id, content),
+      const response = await withAuthenticatedSession((accessToken) =>
+        askChatQuestion(accessToken, selectedWorkspace.id, selectedChatSession.id, {
+          question: content,
+          llm_provider_connection_id: selectedChatLlmConnection.id,
+          database_connection_id: selectedChatDatabaseConnection.id,
+        }),
       );
-      setChatMessages((currentMessages) => [...currentMessages, message]);
+      setChatMessages((currentMessages) => [
+        ...currentMessages,
+        response.user_message,
+        response.assistant_message,
+      ]);
       setChatMessageDraft("");
     } catch (error) {
       setChatMessageError(
-        error instanceof ApiError ? error.message : "Could not send chat message.",
+        error instanceof ApiError ? error.message : "Could not ask the assistant.",
       );
     } finally {
       setIsCreatingChatMessage(false);
@@ -1428,19 +1470,25 @@ function Dashboard({
               chatSessionTitle={chatSessionTitle}
               chatSessions={chatSessions}
               chatSetupRequirements={chatSetupRequirements}
+              databaseConnections={databaseConnections}
               deletingChatSessionIds={deletingChatSessionIds}
               isChatReady={isChatReady}
               isCreatingChatMessage={isCreatingChatMessage}
               isCreatingChatSession={isCreatingChatSession}
               isLoadingChatMessages={isLoadingChatMessages}
               isLoadingChatSessions={isLoadingChatSessions}
+              llmConnections={llmConnections}
               messageError={chatMessageError}
               onChatMessageDraftChange={setChatMessageDraft}
               onCreateChatMessage={handleCreateChatMessage}
               onChatSessionTitleChange={setChatSessionTitle}
               onCreateChatSession={handleCreateChatSession}
               onDeleteChatSession={(session) => void handleDeleteChatSession(session)}
+              onSelectChatDatabaseConnection={setSelectedChatDatabaseConnectionId}
+              onSelectChatLlmConnection={setSelectedChatLlmConnectionId}
               onSelectChatSession={setSelectedChatSession}
+              selectedChatDatabaseConnectionId={selectedChatDatabaseConnection?.id ?? ""}
+              selectedChatLlmConnectionId={selectedChatLlmConnection?.id ?? ""}
               selectedChatSession={selectedChatSession}
             />
           </>

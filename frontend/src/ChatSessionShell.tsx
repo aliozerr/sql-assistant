@@ -1,7 +1,8 @@
 import { CheckCircle2, MessageSquareText, Plus, Send, Trash2 } from "lucide-react";
-import type { FormEvent } from "react";
+import { useEffect, useRef } from "react";
+import type { FormEvent, ReactNode } from "react";
 
-import type { ChatMessage, ChatSession } from "./types";
+import type { ChatMessage, ChatSession, DatabaseConnection, LlmProviderConnection } from "./types";
 
 type ChatSetupRequirement = {
   isComplete: boolean;
@@ -16,19 +17,25 @@ type ChatSessionShellProps = {
   chatMessageDraft: string;
   chatMessages: ChatMessage[];
   chatSetupRequirements: ChatSetupRequirement[];
+  databaseConnections: DatabaseConnection[];
   deletingChatSessionIds: string[];
   isChatReady: boolean;
   isCreatingChatSession: boolean;
   isCreatingChatMessage: boolean;
   isLoadingChatMessages: boolean;
   isLoadingChatSessions: boolean;
+  llmConnections: LlmProviderConnection[];
   messageError: string | null;
   onChatMessageDraftChange: (message: string) => void;
   onChatSessionTitleChange: (title: string) => void;
   onCreateChatMessage: (event: FormEvent<HTMLFormElement>) => void;
   onCreateChatSession: (event: FormEvent<HTMLFormElement>) => void;
   onDeleteChatSession: (session: ChatSession) => void;
+  onSelectChatDatabaseConnection: (connectionId: string) => void;
+  onSelectChatLlmConnection: (connectionId: string) => void;
   onSelectChatSession: (session: ChatSession) => void;
+  selectedChatDatabaseConnectionId: string;
+  selectedChatLlmConnectionId: string;
   selectedChatSession: ChatSession | null;
 };
 
@@ -39,21 +46,37 @@ export function ChatSessionShell({
   chatSessionTitle,
   chatSessions,
   chatSetupRequirements,
+  databaseConnections,
   deletingChatSessionIds,
   isChatReady,
   isCreatingChatMessage,
   isCreatingChatSession,
   isLoadingChatMessages,
   isLoadingChatSessions,
+  llmConnections,
   messageError,
   onChatMessageDraftChange,
   onCreateChatMessage,
   onChatSessionTitleChange,
   onCreateChatSession,
   onDeleteChatSession,
+  onSelectChatDatabaseConnection,
+  onSelectChatLlmConnection,
   onSelectChatSession,
+  selectedChatDatabaseConnectionId,
+  selectedChatLlmConnectionId,
   selectedChatSession,
 }: ChatSessionShellProps) {
+  const messageListRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const messageList = messageListRef.current;
+    if (messageList === null) {
+      return;
+    }
+    messageList.scrollTop = messageList.scrollHeight;
+  }, [chatMessages, isCreatingChatMessage]);
+
   return (
     <section className="chat-section" id="chat" aria-label="Chat sessions">
       <div className="section-heading">
@@ -127,7 +150,35 @@ export function ChatSessionShell({
               {isChatReady ? (
                 <>
                   {messageError ? <p className="form-error">{messageError}</p> : null}
-                  <div className="chat-message-list" aria-live="polite">
+                  <div className="chat-routing-bar" aria-label="Chat routing">
+                    <label>
+                      LLM
+                      <select
+                        onChange={(event) => onSelectChatLlmConnection(event.target.value)}
+                        value={selectedChatLlmConnectionId}
+                      >
+                        {llmConnections.map((connection) => (
+                          <option key={connection.id} value={connection.id}>
+                            {connection.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Database
+                      <select
+                        onChange={(event) => onSelectChatDatabaseConnection(event.target.value)}
+                        value={selectedChatDatabaseConnectionId}
+                      >
+                        {databaseConnections.map((connection) => (
+                          <option key={connection.id} value={connection.id}>
+                            {connection.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="chat-message-list" aria-live="polite" ref={messageListRef}>
                     {isLoadingChatMessages ? (
                       <p className="empty-state">Loading messages...</p>
                     ) : null}
@@ -137,7 +188,9 @@ export function ChatSessionShell({
                     {chatMessages.map((message) => (
                       <article className={`chat-message ${message.role}`} key={message.id}>
                         <span>{message.role}</span>
-                        <p>{message.content}</p>
+                        <div className="chat-message-content">
+                          {renderChatMessageContent(message.content)}
+                        </div>
                         <small>{new Date(message.created_at).toLocaleString()}</small>
                       </article>
                     ))}
@@ -147,12 +200,17 @@ export function ChatSessionShell({
                       aria-label="Chat message"
                       onChange={(event) => onChatMessageDraftChange(event.target.value)}
                       placeholder="Ask a question about your connected database"
-                      rows={3}
+                      rows={1}
                       value={chatMessageDraft}
                     />
                     <button
                       className="primary-button compact"
-                      disabled={!chatMessageDraft.trim() || isCreatingChatMessage}
+                      disabled={
+                        !chatMessageDraft.trim() ||
+                        !selectedChatLlmConnectionId ||
+                        !selectedChatDatabaseConnectionId ||
+                        isCreatingChatMessage
+                      }
                       type="submit"
                     >
                       <Send size={17} />
@@ -183,5 +241,89 @@ export function ChatSessionShell({
         </article>
       </div>
     </section>
+  );
+}
+
+function renderChatMessageContent(content: string): ReactNode[] {
+  const lines = content.split(/\r?\n/);
+  const nodes: ReactNode[] = [];
+  let paragraphLines: string[] = [];
+  let index = 0;
+
+  function flushParagraph(): void {
+    const text = paragraphLines.join("\n").trim();
+    if (text) {
+      nodes.push(<p key={`p-${nodes.length}`}>{text}</p>);
+    }
+    paragraphLines = [];
+  }
+
+  while (index < lines.length) {
+    if (isMarkdownTableStart(lines, index)) {
+      flushParagraph();
+      const tableLines = [lines[index], lines[index + 1]];
+      index += 2;
+      while (index < lines.length && isMarkdownTableRow(lines[index])) {
+        tableLines.push(lines[index]);
+        index += 1;
+      }
+      nodes.push(renderMarkdownTable(tableLines, `table-${nodes.length}`));
+      continue;
+    }
+
+    paragraphLines.push(lines[index]);
+    index += 1;
+  }
+
+  flushParagraph();
+  return nodes.length > 0 ? nodes : [<p key="empty">{content}</p>];
+}
+
+function isMarkdownTableStart(lines: string[], index: number): boolean {
+  return (
+    index + 1 < lines.length &&
+    isMarkdownTableRow(lines[index]) &&
+    /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[index + 1])
+  );
+}
+
+function isMarkdownTableRow(line: string): boolean {
+  return line.trim().startsWith("|") && line.trim().endsWith("|");
+}
+
+function parseMarkdownTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((cell) => cell.trim());
+}
+
+function renderMarkdownTable(lines: string[], key: string): ReactNode {
+  const headers = parseMarkdownTableRow(lines[0]);
+  const rows = lines.slice(2).map(parseMarkdownTableRow);
+
+  return (
+    <div className="chat-table-scroll" key={key}>
+      <table className="chat-result-table">
+        <thead>
+          <tr>
+            {headers.map((header, index) => (
+              <th key={`${header}-${index}`}>{header}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, rowIndex) => (
+            <tr key={`row-${rowIndex}`}>
+              {headers.map((_, columnIndex) => (
+                <td key={`cell-${rowIndex}-${columnIndex}`}>{row[columnIndex] ?? ""}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
