@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   authHeaders,
   buildApiUrl,
+  createChatMessage,
   createChatSession,
   createDatabaseConnection,
   createLlmProviderConnection,
@@ -14,6 +15,7 @@ import {
   discoverDatabaseSchema,
   extractApiErrorMessage,
   getChatSession,
+  listChatMessages,
   listChatSessions,
   listWorkspaceAuditLogs,
   refreshAuth,
@@ -254,6 +256,52 @@ describe("workspace and connection requests", () => {
           "Content-Type": "application/json",
           Authorization: "Bearer token-123",
         },
+      },
+    );
+  });
+
+  it("lists chat messages with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listChatMessages("token-123", "workspace-1", "session-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/messages",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("creates chat messages with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "message-1" }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createChatMessage("token-123", "workspace-1", "session-1", "Show revenue");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/messages",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({ content: "Show revenue" }),
       },
     );
   });

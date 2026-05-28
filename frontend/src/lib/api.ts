@@ -1,6 +1,7 @@
 import type {
   AuditLog,
   AuthResponse,
+  ChatMessage,
   ChatSession,
   ConnectionTestResponse,
   DatabaseConnection,
@@ -179,6 +180,35 @@ export function deleteChatSession(
     method: "DELETE",
     headers: authHeaders(accessToken),
   });
+}
+
+export function listChatMessages(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+): Promise<ChatMessage[]> {
+  return request<ChatMessage[]>(
+    `/workspaces/${workspaceId}/sessions/${chatSessionId}/messages`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function createChatMessage(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+  content: string,
+): Promise<ChatMessage> {
+  return request<ChatMessage>(
+    `/workspaces/${workspaceId}/sessions/${chatSessionId}/messages`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify({ content }),
+    },
+  );
 }
 
 export function createWorkspace(accessToken: string, name: string): Promise<Workspace> {

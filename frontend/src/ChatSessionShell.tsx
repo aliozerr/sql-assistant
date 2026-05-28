@@ -1,7 +1,7 @@
-import { CheckCircle2, MessageSquareText, Plus, Trash2 } from "lucide-react";
+import { CheckCircle2, MessageSquareText, Plus, Send, Trash2 } from "lucide-react";
 import type { FormEvent } from "react";
 
-import type { ChatSession } from "./types";
+import type { ChatMessage, ChatSession } from "./types";
 
 type ChatSetupRequirement = {
   isComplete: boolean;
@@ -13,12 +13,19 @@ type ChatSessionShellProps = {
   canCreateSession: boolean;
   chatSessionTitle: string;
   chatSessions: ChatSession[];
+  chatMessageDraft: string;
+  chatMessages: ChatMessage[];
   chatSetupRequirements: ChatSetupRequirement[];
   deletingChatSessionIds: string[];
   isChatReady: boolean;
   isCreatingChatSession: boolean;
+  isCreatingChatMessage: boolean;
+  isLoadingChatMessages: boolean;
   isLoadingChatSessions: boolean;
+  messageError: string | null;
+  onChatMessageDraftChange: (message: string) => void;
   onChatSessionTitleChange: (title: string) => void;
+  onCreateChatMessage: (event: FormEvent<HTMLFormElement>) => void;
   onCreateChatSession: (event: FormEvent<HTMLFormElement>) => void;
   onDeleteChatSession: (session: ChatSession) => void;
   onSelectChatSession: (session: ChatSession) => void;
@@ -27,13 +34,20 @@ type ChatSessionShellProps = {
 
 export function ChatSessionShell({
   canCreateSession,
+  chatMessageDraft,
+  chatMessages,
   chatSessionTitle,
   chatSessions,
   chatSetupRequirements,
   deletingChatSessionIds,
   isChatReady,
+  isCreatingChatMessage,
   isCreatingChatSession,
+  isLoadingChatMessages,
   isLoadingChatSessions,
+  messageError,
+  onChatMessageDraftChange,
+  onCreateChatMessage,
   onChatSessionTitleChange,
   onCreateChatSession,
   onDeleteChatSession,
@@ -111,9 +125,41 @@ export function ChatSessionShell({
                 </div>
               </div>
               {isChatReady ? (
-                <div className="chat-empty-surface">
-                  <p className="empty-state">No messages yet.</p>
-                </div>
+                <>
+                  {messageError ? <p className="form-error">{messageError}</p> : null}
+                  <div className="chat-message-list" aria-live="polite">
+                    {isLoadingChatMessages ? (
+                      <p className="empty-state">Loading messages...</p>
+                    ) : null}
+                    {!isLoadingChatMessages && chatMessages.length === 0 ? (
+                      <p className="empty-state">No messages yet.</p>
+                    ) : null}
+                    {chatMessages.map((message) => (
+                      <article className={`chat-message ${message.role}`} key={message.id}>
+                        <span>{message.role}</span>
+                        <p>{message.content}</p>
+                        <small>{new Date(message.created_at).toLocaleString()}</small>
+                      </article>
+                    ))}
+                  </div>
+                  <form className="chat-message-form" onSubmit={onCreateChatMessage}>
+                    <textarea
+                      aria-label="Chat message"
+                      onChange={(event) => onChatMessageDraftChange(event.target.value)}
+                      placeholder="Ask a question about your connected database"
+                      rows={3}
+                      value={chatMessageDraft}
+                    />
+                    <button
+                      className="primary-button compact"
+                      disabled={!chatMessageDraft.trim() || isCreatingChatMessage}
+                      type="submit"
+                    >
+                      <Send size={17} />
+                      {isCreatingChatMessage ? "Sending" : "Send"}
+                    </button>
+                  </form>
+                </>
               ) : (
                 <div className="chat-requirements" aria-label="Chat setup requirements">
                   {chatSetupRequirements.map((requirement) => (

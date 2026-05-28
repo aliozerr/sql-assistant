@@ -21,6 +21,7 @@ import { ConnectionList } from "./ConnectionList";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
 import {
   ApiError,
+  createChatMessage,
   createChatSession,
   createDatabaseConnection,
   createLlmProviderConnection,
@@ -32,6 +33,7 @@ import {
   discoverDatabaseRoutines,
   discoverDatabaseSchema,
   getProviderCapabilities,
+  listChatMessages,
   listChatSessions,
   listDatabaseConnections,
   listLlmProviderConnections,
@@ -46,6 +48,7 @@ import { canManageWorkspace, getInitialWorkspace, getWorkspaceInitials } from ".
 import type {
   AuthSession,
   AuditLog,
+  ChatMessage,
   ChatSession,
   ConnectionTestResponse,
   DatabaseConnection,
@@ -142,6 +145,11 @@ function Dashboard({
   const [isLoadingChatSessions, setIsLoadingChatSessions] = useState(false);
   const [isCreatingChatSession, setIsCreatingChatSession] = useState(false);
   const [deletingChatSessionIds, setDeletingChatSessionIds] = useState<string[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatMessageDraft, setChatMessageDraft] = useState("");
+  const [chatMessageError, setChatMessageError] = useState<string | null>(null);
+  const [isLoadingChatMessages, setIsLoadingChatMessages] = useState(false);
+  const [isCreatingChatMessage, setIsCreatingChatMessage] = useState(false);
   const [activeSection, setActiveSection] = useState<DashboardSectionId>(
     getInitialDashboardSection,
   );
@@ -409,6 +417,9 @@ function Dashboard({
     if (selectedWorkspace === null) {
       setChatSessions([]);
       setSelectedChatSession(null);
+      setChatMessages([]);
+      setChatMessageDraft("");
+      setChatMessageError(null);
       return () => {
         isMounted = false;
       };
@@ -420,6 +431,53 @@ function Dashboard({
       isMounted = false;
     };
   }, [authState.accessToken, selectedWorkspace]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadChatMessages(workspace: Workspace, chatSession: ChatSession) {
+      setChatMessageError(null);
+      setChatMessages([]);
+      setChatMessageDraft("");
+      setIsLoadingChatMessages(true);
+
+      try {
+        const messages = await withAuthenticatedSession((accessToken) =>
+          listChatMessages(accessToken, workspace.id, chatSession.id),
+        );
+        if (!isMounted) {
+          return;
+        }
+        setChatMessages(messages);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setChatMessageError(
+          error instanceof ApiError ? error.message : "Could not load chat messages.",
+        );
+      } finally {
+        if (isMounted) {
+          setIsLoadingChatMessages(false);
+        }
+      }
+    }
+
+    if (selectedWorkspace === null || selectedChatSession === null) {
+      setChatMessages([]);
+      setChatMessageDraft("");
+      setChatMessageError(null);
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadChatMessages(selectedWorkspace, selectedChatSession);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [authState.accessToken, selectedChatSession, selectedWorkspace]);
 
   async function refreshAuditLogs(workspace: Workspace | null = selectedWorkspace): Promise<void> {
     if (workspace === null || !canManageWorkspace(workspace)) {
@@ -778,6 +836,7 @@ function Dashboard({
       );
       setChatSessions((currentSessions) => [session, ...currentSessions]);
       setSelectedChatSession(session);
+      setChatMessages([]);
       setChatSessionTitle("");
       await refreshAuditLogs(selectedWorkspace);
     } catch (error) {
@@ -813,6 +872,7 @@ function Dashboard({
         );
         return nextSessions;
       });
+      setChatMessages([]);
       await refreshAuditLogs(selectedWorkspace);
     } catch (error) {
       setChatSessionError(
@@ -822,6 +882,35 @@ function Dashboard({
       setDeletingChatSessionIds((currentIds) =>
         currentIds.filter((currentId) => currentId !== chatSession.id),
       );
+    }
+  }
+
+  async function handleCreateChatMessage(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (selectedWorkspace === null || selectedChatSession === null || !isChatReady) {
+      return;
+    }
+
+    const content = chatMessageDraft.trim();
+    if (!content) {
+      return;
+    }
+
+    setChatMessageError(null);
+    setIsCreatingChatMessage(true);
+
+    try {
+      const message = await withAuthenticatedSession((accessToken) =>
+        createChatMessage(accessToken, selectedWorkspace.id, selectedChatSession.id, content),
+      );
+      setChatMessages((currentMessages) => [...currentMessages, message]);
+      setChatMessageDraft("");
+    } catch (error) {
+      setChatMessageError(
+        error instanceof ApiError ? error.message : "Could not send chat message.",
+      );
+    } finally {
+      setIsCreatingChatMessage(false);
     }
   }
 
@@ -1334,13 +1423,20 @@ function Dashboard({
             {chatSessionError ? <p className="form-error">{chatSessionError}</p> : null}
             <ChatSessionShell
               canCreateSession={selectedWorkspace !== null}
+              chatMessageDraft={chatMessageDraft}
+              chatMessages={chatMessages}
               chatSessionTitle={chatSessionTitle}
               chatSessions={chatSessions}
               chatSetupRequirements={chatSetupRequirements}
               deletingChatSessionIds={deletingChatSessionIds}
               isChatReady={isChatReady}
+              isCreatingChatMessage={isCreatingChatMessage}
               isCreatingChatSession={isCreatingChatSession}
+              isLoadingChatMessages={isLoadingChatMessages}
               isLoadingChatSessions={isLoadingChatSessions}
+              messageError={chatMessageError}
+              onChatMessageDraftChange={setChatMessageDraft}
+              onCreateChatMessage={handleCreateChatMessage}
               onChatSessionTitleChange={setChatSessionTitle}
               onCreateChatSession={handleCreateChatSession}
               onDeleteChatSession={(session) => void handleDeleteChatSession(session)}

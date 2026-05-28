@@ -55,6 +55,17 @@ export type ChatSession = {
   updated_at: string;
 };
 
+export type ChatMessage = {
+  id: string;
+  workspace_id: string;
+  chat_session_id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
 export type LlmProviderType = "openai" | "anthropic" | "google" | "groq" | "openai_compatible";
 
 export type DatabaseProviderType = "postgresql" | "mysql" | "sqlite" | "mssql";
