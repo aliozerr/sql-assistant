@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import cast
+
+from sql_assistant.core.config import Settings
+from sql_assistant.llm.client import LLMClientError, send_chat_request
+from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMMessage
+from sql_assistant.platform.database_metadata_service import (
+    DatabaseRoutinesMetadata,
+    DatabaseSchemaMetadata,
+    try_discover_database_routines,
+    try_discover_database_schema,
+)
+from sql_assistant.platform.models import (
+    DatabaseConnection,
+    DatabaseProviderType,
+    LLMProviderConnection,
+)
+from sql_assistant.prompts import PromptName, render_prompt
+from sql_assistant.sql.validator import validate_readonly_sql
+
+SQL_GENERATION_SYSTEM_PROMPT = (
+    "Return only a JSON object with sql, confidence, and explanation fields."
+)
+
+
+@dataclass(frozen=True)
+class SQLGenerationDraft:
+    """Structured SQL generation fields returned by an LLM."""
+
+    sql: str | None
+    confidence: float | None
+    explanation: str
+
+
+@dataclass(frozen=True)
+class QueryPipelineSkeletonResult:
+    """Non-executing SQL pipeline result for a chat question."""
+
+    assistant_content: str
+    metadata: dict[str, object]
+
+
+LLMChatSender = Callable[[LLMProviderConnection, Settings, LLMChatRequest], LLMChatResult]
+
+
+def run_sql_pipeline_skeleton(
+    *,
+    question: str,
+    llm_connection: LLMProviderConnection,
+    database_connection: DatabaseConnection,
+    settings: Settings,
+    send_llm_chat: LLMChatSender = send_chat_request,
+) -> QueryPipelineSkeletonResult:
+    """Generate and validate SQL without executing it against the target database."""
+
+    schema, schema_error = try_discover_database_schema(database_connection, settings)
+    routines, routine_error = try_discover_database_routines(database_connection, settings)
+    base_metadata = _base_metadata(database_connection, schema_error, routine_error)
+
+    if schema is None:
+        return QueryPipelineSkeletonResult(
+            assistant_content="I could not inspect the selected database schema yet.",
+            metadata={
+                **base_metadata,
+                "query_pipeline_status": "metadata_failed",
+            },
+        )
+
+    prompt = render_sql_generation_prompt(
+        question=question,
+        database_connection=database_connection,
+        schema=schema,
+        routines=routines,
+    )
+
+    try:
+        llm_result = send_llm_chat(
+            llm_connection,
+            settings,
+            LLMChatRequest(
+                model="",
+                messages=[
+                    LLMMessage(role="system", content=SQL_GENERATION_SYSTEM_PROMPT),
+                    LLMMessage(role="user", content=prompt),
+                ],
+                temperature=0,
+                response_format="json",
+            ),
+        )
+    except LLMClientError as error:
+        return QueryPipelineSkeletonResult(
+            assistant_content="I could not generate SQL for this question yet.",
+            metadata={
+                **base_metadata,
+                "query_pipeline_status": "llm_failed",
+                "llm_error": error.__class__.__name__,
+            },
+        )
+
+    try:
+        draft = parse_sql_generation_response(llm_result.content)
+    except ValueError as error:
+        return QueryPipelineSkeletonResult(
+            assistant_content="I could not parse the SQL generation response.",
+            metadata={
+                **base_metadata,
+                "query_pipeline_status": "parse_failed",
+                "parse_error": str(error),
+            },
+        )
+
+    if draft.sql is None:
+        return QueryPipelineSkeletonResult(
+            assistant_content=draft.explanation,
+            metadata={
+                **base_metadata,
+                "query_pipeline_status": "no_sql",
+                "sql_generation": {
+                    "sql": None,
+                    "confidence": draft.confidence,
+                    "explanation": draft.explanation,
+                },
+            },
+        )
+
+    dialect = get_sqlglot_dialect(database_connection.provider_type)
+    validation = validate_readonly_sql(draft.sql, dialect=dialect)
+    status = "validated" if validation.is_valid else "validation_failed"
+    return QueryPipelineSkeletonResult(
+        assistant_content=draft.explanation,
+        metadata={
+            **base_metadata,
+            "query_pipeline_status": status,
+            "sql_generation": {
+                "sql": draft.sql,
+                "confidence": draft.confidence,
+                "explanation": draft.explanation,
+            },
+            "sql_validation": {
+                "is_valid": validation.is_valid,
+                "errors": validation.errors,
+            },
+        },
+    )
+
+
+def render_sql_generation_prompt(
+    *,
+    question: str,
+    database_connection: DatabaseConnection,
+    schema: DatabaseSchemaMetadata,
+    routines: DatabaseRoutinesMetadata | None,
+) -> str:
+    """Render the SQL generation prompt with compact metadata context."""
+
+    return render_prompt(
+        PromptName.SQL_GENERATION,
+        {
+            "question": question,
+            "dialect": database_connection.provider_type.value,
+            "schema_context": serialize_schema_context(schema),
+            "routine_context": serialize_routine_context(routines),
+            "memory_context": "none",
+        },
+    )
+
+
+def parse_sql_generation_response(content: str) -> SQLGenerationDraft:
+    """Parse the LLM SQL-generation JSON response."""
+
+    try:
+        payload = json.loads(_strip_json_fence(content))
+    except json.JSONDecodeError as error:
+        raise ValueError("Response was not valid JSON.") from error
+
+    if not isinstance(payload, dict):
+        raise ValueError("Response JSON must be an object.")
+
+    sql_value = payload.get("sql")
+    if sql_value is not None and not isinstance(sql_value, str):
+        raise ValueError("Field 'sql' must be a string or null.")
+
+    confidence = _optional_float(payload.get("confidence"))
+    explanation_value = payload.get("explanation")
+    explanation = explanation_value if isinstance(explanation_value, str) else ""
+    if not explanation:
+        explanation = "SQL generation completed without an explanation."
+
+    return SQLGenerationDraft(
+        sql=sql_value.strip() if isinstance(sql_value, str) and sql_value.strip() else None,
+        confidence=confidence,
+        explanation=explanation.strip(),
+    )
+
+
+def serialize_schema_context(schema: DatabaseSchemaMetadata) -> str:
+    """Serialize discovered table metadata for prompt context."""
+
+    tables = [
+        {
+            "name": table.name,
+            "columns": [
+                {
+                    "name": column.name,
+                    "type": column.data_type,
+                    "nullable": column.is_nullable,
+                }
+                for column in table.columns
+            ],
+            "primary_key_columns": table.primary_key_columns,
+            "foreign_keys": [
+                {
+                    "columns": foreign_key.constrained_columns,
+                    "referred_table": foreign_key.referred_table,
+                    "referred_columns": foreign_key.referred_columns,
+                }
+                for foreign_key in table.foreign_keys
+            ],
+        }
+        for table in schema.tables
+    ]
+    return json.dumps({"tables": tables}, sort_keys=True)
+
+
+def serialize_routine_context(routines: DatabaseRoutinesMetadata | None) -> str:
+    """Serialize discovered routine metadata for prompt context."""
+
+    if routines is None:
+        return "none"
+    routine_payload = [
+        {
+            "schema": routine.schema_name,
+            "name": routine.name,
+            "type": routine.routine_type,
+            "return_type": routine.return_type,
+            "parameters": [
+                {
+                    "name": parameter.name,
+                    "type": parameter.data_type,
+                    "mode": parameter.mode,
+                }
+                for parameter in routine.parameters
+            ],
+        }
+        for routine in routines.routines
+    ]
+    return json.dumps({"routines": routine_payload}, sort_keys=True)
+
+
+def get_sqlglot_dialect(provider_type: DatabaseProviderType) -> str:
+    """Map stored database provider types to sqlglot dialect names."""
+
+    if provider_type == DatabaseProviderType.POSTGRESQL:
+        return "postgres"
+    if provider_type == DatabaseProviderType.MYSQL:
+        return "mysql"
+    if provider_type == DatabaseProviderType.MSSQL:
+        return "tsql"
+    if provider_type == DatabaseProviderType.SQLITE:
+        return "sqlite"
+
+
+def _base_metadata(
+    database_connection: DatabaseConnection,
+    schema_error: str | None,
+    routine_error: str | None,
+) -> dict[str, object]:
+    return {
+        "database_provider_type": database_connection.provider_type.value,
+        "schema_discovery_status": "failed" if schema_error else "loaded",
+        "routine_discovery_status": "failed" if routine_error else "loaded",
+        "schema_error": schema_error,
+        "routine_error": routine_error,
+        "sql_execution_status": "not_started",
+    }
+
+
+def _strip_json_fence(content: str) -> str:
+    stripped = content.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    lines = stripped.splitlines()
+    if len(lines) >= 3 and lines[-1].strip() == "```":
+        return "\n".join(lines[1:-1]).strip()
+    return stripped
+
+
+def _optional_float(value: object) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    return cast(float | None, None)

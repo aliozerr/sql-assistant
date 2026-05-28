@@ -11,6 +11,7 @@ from sql_assistant.api.routes.workspace_common import (
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.chat_message_service import (
     create_chat_message,
@@ -19,6 +20,7 @@ from sql_assistant.platform.chat_message_service import (
 from sql_assistant.platform.database_connection_service import get_database_connection
 from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
 from sql_assistant.platform.models import ChatMessage, ChatMessageRole, ChatSession, User, Workspace
+from sql_assistant.platform.query_pipeline_service import run_sql_pipeline_skeleton
 from sql_assistant.platform.schemas import (
     ChatMessageCreateRequest,
     ChatMessageResponse,
@@ -31,11 +33,6 @@ from sql_assistant.platform.session_service import (
 )
 
 router = APIRouter(prefix="/workspaces", tags=["chat messages"])
-
-PLACEHOLDER_ASSISTANT_RESPONSE = (
-    "Your question has been saved. SQL generation and execution are not wired yet."
-)
-
 
 def to_chat_message_response(message: ChatMessage) -> ChatMessageResponse:
     """Convert a chat message ORM model into a public response model."""
@@ -139,8 +136,9 @@ def ask_chat_question_endpoint(
     payload: ChatQuestionRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> ChatQuestionResponse:
-    """Persist a user question and placeholder assistant response for the query pipeline."""
+    """Persist a user question and non-executing SQL pipeline result."""
 
     workspace, chat_session = get_user_chat_session_or_404(
         session,
@@ -183,16 +181,22 @@ def ask_chat_question_endpoint(
         payload.question,
         metadata=request_metadata,
     )
+    pipeline_result = run_sql_pipeline_skeleton(
+        question=payload.question,
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+    )
     assistant_message = create_chat_message(
         session,
         current_user,
         workspace,
         chat_session,
-        PLACEHOLDER_ASSISTANT_RESPONSE,
+        pipeline_result.assistant_content,
         role=ChatMessageRole.ASSISTANT,
         metadata={
             **request_metadata,
-            "query_pipeline_status": "not_implemented",
+            **pipeline_result.metadata,
         },
     )
     session.commit()

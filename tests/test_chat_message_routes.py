@@ -12,6 +12,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.query_pipeline_service import QueryPipelineSkeletonResult
 
 
 @pytest.fixture
@@ -288,9 +289,29 @@ def test_list_chat_messages_rejects_workspace_non_member(client: TestClient) -> 
     assert response.status_code == 403
 
 
-def test_ask_chat_question_persists_user_and_placeholder_assistant_messages(
+def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
     client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    def fake_run_sql_pipeline_skeleton(**_kwargs: object) -> QueryPipelineSkeletonResult:
+        return QueryPipelineSkeletonResult(
+            assistant_content="Validated SQL is ready for review.",
+            metadata={
+                "query_pipeline_status": "validated",
+                "sql_generation": {
+                    "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+                    "confidence": 0.82,
+                    "explanation": "Aggregates revenue by country.",
+                },
+                "sql_validation": {"is_valid": True, "errors": []},
+                "sql_execution_status": "not_started",
+            },
+        )
+
+    monkeypatch.setattr(
+        "sql_assistant.api.routes.chat_messages.run_sql_pipeline_skeleton",
+        fake_run_sql_pipeline_skeleton,
+    )
     token = register_and_get_token(client, "ada@example.com")
     workspace = create_workspace(client, token, "Ada Analytics")
     chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
@@ -321,10 +342,18 @@ def test_ask_chat_question_persists_user_and_placeholder_assistant_messages(
         "query_pipeline_status": "pending",
     }
     assert body["assistant_message"]["role"] == "assistant"
+    assert body["assistant_message"]["content"] == "Validated SQL is ready for review."
     assert body["assistant_message"]["metadata"] == {
         "llm_provider_connection_id": llm_connection["id"],
         "database_connection_id": database_connection["id"],
-        "query_pipeline_status": "not_implemented",
+        "query_pipeline_status": "validated",
+        "sql_generation": {
+            "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+            "confidence": 0.82,
+            "explanation": "Aggregates revenue by country.",
+        },
+        "sql_validation": {"is_valid": True, "errors": []},
+        "sql_execution_status": "not_started",
     }
     assert [message["role"] for message in list_response.json()] == ["user", "assistant"]
 
