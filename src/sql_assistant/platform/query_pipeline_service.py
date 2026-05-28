@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import cast
 
 from sql_assistant.core.config import Settings
@@ -18,6 +19,10 @@ from sql_assistant.platform.models import (
     DatabaseConnection,
     DatabaseProviderType,
     LLMProviderConnection,
+)
+from sql_assistant.platform.query_execution_service import (
+    ReadOnlyQueryExecutionError,
+    execute_readonly_query,
 )
 from sql_assistant.prompts import PromptName, render_prompt
 from sql_assistant.sql.validator import validate_readonly_sql
@@ -45,6 +50,8 @@ class QueryPipelineSkeletonResult:
 
 
 LLMChatSender = Callable[[LLMProviderConnection, Settings, LLMChatRequest], LLMChatResult]
+DEFAULT_QUERY_ROW_LIMIT = 100
+DEFAULT_QUERY_TIMEOUT_SECONDS = 10
 
 
 def run_sql_pipeline_skeleton(
@@ -55,7 +62,7 @@ def run_sql_pipeline_skeleton(
     settings: Settings,
     send_llm_chat: LLMChatSender = send_chat_request,
 ) -> QueryPipelineSkeletonResult:
-    """Generate and validate SQL without executing it against the target database."""
+    """Generate, validate, and safely execute bounded read-only SQL."""
 
     schema, schema_error = try_discover_database_schema(database_connection, settings)
     routines, routine_error = try_discover_database_routines(database_connection, settings)
@@ -129,20 +136,78 @@ def run_sql_pipeline_skeleton(
 
     dialect = get_sqlglot_dialect(database_connection.provider_type)
     validation = validate_readonly_sql(draft.sql, dialect=dialect)
-    status = "validated" if validation.is_valid else "validation_failed"
+    sql_hash = hash_sql(draft.sql)
+    if not validation.is_valid:
+        return QueryPipelineSkeletonResult(
+            assistant_content=draft.explanation,
+            metadata={
+                **base_metadata,
+                "query_pipeline_status": "validation_failed",
+                "sql_generation": {
+                    "sql": draft.sql,
+                    "sql_hash": sql_hash,
+                    "confidence": draft.confidence,
+                    "explanation": draft.explanation,
+                },
+                "sql_validation": {
+                    "is_valid": False,
+                    "errors": validation.errors,
+                },
+            },
+        )
+
+    try:
+        execution = execute_readonly_query(
+            database_connection,
+            settings,
+            draft.sql,
+            dialect=dialect,
+            row_limit=DEFAULT_QUERY_ROW_LIMIT,
+            timeout_seconds=DEFAULT_QUERY_TIMEOUT_SECONDS,
+        )
+    except ReadOnlyQueryExecutionError as error:
+        return QueryPipelineSkeletonResult(
+            assistant_content=draft.explanation,
+            metadata={
+                **base_metadata,
+                "query_pipeline_status": "execution_failed",
+                "sql_generation": {
+                    "sql": draft.sql,
+                    "sql_hash": sql_hash,
+                    "confidence": draft.confidence,
+                    "explanation": draft.explanation,
+                },
+                "sql_validation": {
+                    "is_valid": True,
+                    "errors": [],
+                },
+                "sql_execution_status": "failed",
+                "sql_execution_error": error.__class__.__name__,
+            },
+        )
+
     return QueryPipelineSkeletonResult(
         assistant_content=draft.explanation,
         metadata={
             **base_metadata,
-            "query_pipeline_status": status,
+            "query_pipeline_status": "executed",
             "sql_generation": {
                 "sql": draft.sql,
+                "sql_hash": sql_hash,
                 "confidence": draft.confidence,
                 "explanation": draft.explanation,
             },
             "sql_validation": {
-                "is_valid": validation.is_valid,
-                "errors": validation.errors,
+                "is_valid": True,
+                "errors": [],
+            },
+            "sql_execution_status": "succeeded",
+            "sql_execution": {
+                "columns": execution.columns,
+                "rows": execution.rows,
+                "row_count": execution.row_count,
+                "row_limit": execution.row_limit,
+                "duration_ms": execution.duration_ms,
             },
         },
     )
@@ -262,6 +327,12 @@ def get_sqlglot_dialect(provider_type: DatabaseProviderType) -> str:
         return "tsql"
     if provider_type == DatabaseProviderType.SQLITE:
         return "sqlite"
+
+
+def hash_sql(sql: str) -> str:
+    """Return a stable hash for audit-safe SQL references."""
+
+    return sha256(sql.encode("utf-8")).hexdigest()
 
 
 def _base_metadata(

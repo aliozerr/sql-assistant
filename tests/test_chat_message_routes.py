@@ -12,6 +12,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.models import AuditLog
 from sql_assistant.platform.query_pipeline_service import QueryPipelineSkeletonResult
 
 
@@ -291,20 +292,29 @@ def test_list_chat_messages_rejects_workspace_non_member(client: TestClient) -> 
 
 def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
     client: TestClient,
+    session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fake_run_sql_pipeline_skeleton(**_kwargs: object) -> QueryPipelineSkeletonResult:
         return QueryPipelineSkeletonResult(
             assistant_content="Validated SQL is ready for review.",
             metadata={
-                "query_pipeline_status": "validated",
+                "query_pipeline_status": "executed",
                 "sql_generation": {
                     "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+                    "sql_hash": "sql-hash-123",
                     "confidence": 0.82,
                     "explanation": "Aggregates revenue by country.",
                 },
                 "sql_validation": {"is_valid": True, "errors": []},
-                "sql_execution_status": "not_started",
+                "sql_execution_status": "succeeded",
+                "sql_execution": {
+                    "columns": ["country", "revenue"],
+                    "rows": [{"country": "TR", "revenue": 120}],
+                    "row_count": 1,
+                    "row_limit": 100,
+                    "duration_ms": 12,
+                },
             },
         )
 
@@ -346,14 +356,35 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
     assert body["assistant_message"]["metadata"] == {
         "llm_provider_connection_id": llm_connection["id"],
         "database_connection_id": database_connection["id"],
-        "query_pipeline_status": "validated",
+        "query_pipeline_status": "executed",
         "sql_generation": {
             "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+            "sql_hash": "sql-hash-123",
             "confidence": 0.82,
             "explanation": "Aggregates revenue by country.",
         },
         "sql_validation": {"is_valid": True, "errors": []},
-        "sql_execution_status": "not_started",
+        "sql_execution_status": "succeeded",
+        "sql_execution": {
+            "columns": ["country", "revenue"],
+            "rows": [{"country": "TR", "revenue": 120}],
+            "row_count": 1,
+            "row_limit": 100,
+            "duration_ms": 12,
+        },
+    }
+    audit_log = session.query(AuditLog).filter_by(event_type="chat_query.completed").one()
+    assert audit_log.metadata_json == {
+        "user_message_id": body["user_message"]["id"],
+        "assistant_message_id": body["assistant_message"]["id"],
+        "llm_provider_connection_id": llm_connection["id"],
+        "database_connection_id": database_connection["id"],
+        "query_pipeline_status": "executed",
+        "generated_sql_hash": "sql-hash-123",
+        "validation_status": True,
+        "execution_status": "succeeded",
+        "duration_ms": 12,
+        "row_count": 1,
     }
     assert [message["role"] for message in list_response.json()] == ["user", "assistant"]
 

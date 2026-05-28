@@ -13,6 +13,7 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.chat_message_service import (
     create_chat_message,
     list_chat_messages,
@@ -69,6 +70,36 @@ def get_user_chat_session_or_404(
             detail="Chat session was not found.",
         )
     return workspace, chat_session
+
+
+def build_chat_query_audit_metadata(
+    *,
+    user_message: ChatMessage,
+    assistant_message: ChatMessage,
+    llm_provider_connection_id: UUID,
+    database_connection_id: UUID,
+    pipeline_metadata: dict[str, object],
+) -> dict[str, object]:
+    """Build secretless audit metadata for a chat query pipeline run."""
+
+    sql_generation = pipeline_metadata.get("sql_generation")
+    sql_generation_metadata = sql_generation if isinstance(sql_generation, dict) else {}
+    sql_validation = pipeline_metadata.get("sql_validation")
+    sql_validation_metadata = sql_validation if isinstance(sql_validation, dict) else {}
+    sql_execution = pipeline_metadata.get("sql_execution")
+    sql_execution_metadata = sql_execution if isinstance(sql_execution, dict) else {}
+    return {
+        "user_message_id": str(user_message.id),
+        "assistant_message_id": str(assistant_message.id),
+        "llm_provider_connection_id": str(llm_provider_connection_id),
+        "database_connection_id": str(database_connection_id),
+        "query_pipeline_status": pipeline_metadata.get("query_pipeline_status"),
+        "generated_sql_hash": sql_generation_metadata.get("sql_hash"),
+        "validation_status": sql_validation_metadata.get("is_valid"),
+        "execution_status": pipeline_metadata.get("sql_execution_status"),
+        "duration_ms": sql_execution_metadata.get("duration_ms"),
+        "row_count": sql_execution_metadata.get("row_count"),
+    }
 
 
 @router.get(
@@ -198,6 +229,19 @@ def ask_chat_question_endpoint(
             **request_metadata,
             **pipeline_result.metadata,
         },
+    )
+    create_audit_log(
+        session,
+        event_type="chat_query.completed",
+        user=current_user,
+        workspace=workspace,
+        metadata=build_chat_query_audit_metadata(
+            user_message=user_message,
+            assistant_message=assistant_message,
+            llm_provider_connection_id=llm_connection.id,
+            database_connection_id=database_connection.id,
+            pipeline_metadata=pipeline_result.metadata,
+        ),
     )
     session.commit()
     session.refresh(user_message)
