@@ -31,7 +31,12 @@ def session() -> Generator[Session]:
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(jwt_secret_key="test-secret-with-at-least-32-bytes")
+    return Settings(
+        app_env="test",
+        jwt_secret_key="test-secret-with-at-least-32-bytes",
+        email_from_address=None,
+        smtp_host=None,
+    )
 
 
 @pytest.fixture
@@ -58,6 +63,7 @@ def register_and_get_token(client: TestClient, email: str) -> str:
         "/auth/register",
         json={"email": email, "password": "Correct-password1!"},
     )
+    assert response.status_code == 201, response.text
     return str(response.json()["access_token"])
 
 
@@ -297,9 +303,9 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
 ) -> None:
     def fake_run_sql_pipeline_skeleton(**_kwargs: object) -> QueryPipelineSkeletonResult:
         return QueryPipelineSkeletonResult(
-            assistant_content="Validated SQL is ready for review.",
+            assistant_content="TR has 120 revenue.",
             metadata={
-                "query_pipeline_status": "executed",
+                "query_pipeline_status": "answered",
                 "sql_generation": {
                     "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
                     "sql_hash": "sql-hash-123",
@@ -315,6 +321,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
                     "row_limit": 100,
                     "duration_ms": 12,
                 },
+                "answer_synthesis_status": "succeeded",
             },
         )
 
@@ -352,11 +359,11 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "query_pipeline_status": "pending",
     }
     assert body["assistant_message"]["role"] == "assistant"
-    assert body["assistant_message"]["content"] == "Validated SQL is ready for review."
+    assert body["assistant_message"]["content"] == "TR has 120 revenue."
     assert body["assistant_message"]["metadata"] == {
         "llm_provider_connection_id": llm_connection["id"],
         "database_connection_id": database_connection["id"],
-        "query_pipeline_status": "executed",
+        "query_pipeline_status": "answered",
         "sql_generation": {
             "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
             "sql_hash": "sql-hash-123",
@@ -372,6 +379,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
             "row_limit": 100,
             "duration_ms": 12,
         },
+        "answer_synthesis_status": "succeeded",
     }
     audit_log = session.query(AuditLog).filter_by(event_type="chat_query.completed").one()
     assert audit_log.metadata_json == {
@@ -379,7 +387,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "assistant_message_id": body["assistant_message"]["id"],
         "llm_provider_connection_id": llm_connection["id"],
         "database_connection_id": database_connection["id"],
-        "query_pipeline_status": "executed",
+        "query_pipeline_status": "answered",
         "generated_sql_hash": "sql-hash-123",
         "validation_status": True,
         "execution_status": "succeeded",

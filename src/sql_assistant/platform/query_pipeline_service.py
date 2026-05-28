@@ -30,6 +30,9 @@ from sql_assistant.sql.validator import validate_readonly_sql
 SQL_GENERATION_SYSTEM_PROMPT = (
     "Return only a JSON object with sql, confidence, and explanation fields."
 )
+ANSWER_SYNTHESIS_SYSTEM_PROMPT = (
+    "Answer concisely using only the provided SQL result and execution metadata."
+)
 
 
 @dataclass(frozen=True)
@@ -186,11 +189,64 @@ def run_sql_pipeline_skeleton(
             },
         )
 
+    execution_metadata = {
+        "columns": execution.columns,
+        "rows": execution.rows,
+        "row_count": execution.row_count,
+        "row_limit": execution.row_limit,
+        "duration_ms": execution.duration_ms,
+    }
+    answer_prompt = render_answer_synthesis_prompt(
+        question=question,
+        sql=draft.sql,
+        execution_metadata=execution_metadata,
+    )
+    try:
+        answer_result = send_llm_chat(
+            llm_connection,
+            settings,
+            LLMChatRequest(
+                model="",
+                messages=[
+                    LLMMessage(role="system", content=ANSWER_SYNTHESIS_SYSTEM_PROMPT),
+                    LLMMessage(role="user", content=answer_prompt),
+                ],
+                temperature=0,
+                max_tokens=500,
+            ),
+        )
+    except LLMClientError as error:
+        return QueryPipelineSkeletonResult(
+            assistant_content=draft.explanation,
+            metadata={
+                **base_metadata,
+                "query_pipeline_status": "answer_synthesis_failed",
+                "sql_generation": {
+                    "sql": draft.sql,
+                    "sql_hash": sql_hash,
+                    "confidence": draft.confidence,
+                    "explanation": draft.explanation,
+                },
+                "sql_validation": {
+                    "is_valid": True,
+                    "errors": [],
+                },
+                "sql_execution_status": "succeeded",
+                "sql_execution": execution_metadata,
+                "answer_synthesis_status": "failed",
+                "answer_synthesis_error": error.__class__.__name__,
+            },
+        )
+
+    answer_content = answer_result.content.strip()
+    if not answer_content:
+        answer_content = draft.explanation
+
     return QueryPipelineSkeletonResult(
-        assistant_content=draft.explanation,
+        assistant_content=answer_content,
         metadata={
             **base_metadata,
-            "query_pipeline_status": "executed",
+            "query_pipeline_status": "answered",
             "sql_generation": {
                 "sql": draft.sql,
                 "sql_hash": sql_hash,
@@ -202,13 +258,8 @@ def run_sql_pipeline_skeleton(
                 "errors": [],
             },
             "sql_execution_status": "succeeded",
-            "sql_execution": {
-                "columns": execution.columns,
-                "rows": execution.rows,
-                "row_count": execution.row_count,
-                "row_limit": execution.row_limit,
-                "duration_ms": execution.duration_ms,
-            },
+            "sql_execution": execution_metadata,
+            "answer_synthesis_status": "succeeded",
         },
     )
 
@@ -230,6 +281,25 @@ def render_sql_generation_prompt(
             "schema_context": serialize_schema_context(schema),
             "routine_context": serialize_routine_context(routines),
             "memory_context": "none",
+        },
+    )
+
+
+def render_answer_synthesis_prompt(
+    *,
+    question: str,
+    sql: str,
+    execution_metadata: dict[str, object],
+) -> str:
+    """Render the answer synthesis prompt from a SQL result."""
+
+    return render_prompt(
+        PromptName.ANSWER_SYNTHESIS,
+        {
+            "question": question,
+            "sql": sql,
+            "result_context": serialize_result_context(execution_metadata),
+            "execution_context": serialize_execution_context(execution_metadata),
         },
     )
 
@@ -314,6 +384,32 @@ def serialize_routine_context(routines: DatabaseRoutinesMetadata | None) -> str:
         for routine in routines.routines
     ]
     return json.dumps({"routines": routine_payload}, sort_keys=True)
+
+
+def serialize_result_context(execution_metadata: dict[str, object]) -> str:
+    """Serialize bounded result rows for answer synthesis."""
+
+    return json.dumps(
+        {
+            "columns": execution_metadata.get("columns", []),
+            "rows": execution_metadata.get("rows", []),
+            "row_count": execution_metadata.get("row_count", 0),
+        },
+        sort_keys=True,
+    )
+
+
+def serialize_execution_context(execution_metadata: dict[str, object]) -> str:
+    """Serialize non-row execution metadata for answer synthesis."""
+
+    return json.dumps(
+        {
+            "row_count": execution_metadata.get("row_count", 0),
+            "row_limit": execution_metadata.get("row_limit"),
+            "duration_ms": execution_metadata.get("duration_ms"),
+        },
+        sort_keys=True,
+    )
 
 
 def get_sqlglot_dialect(provider_type: DatabaseProviderType) -> str:

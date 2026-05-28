@@ -24,6 +24,7 @@ from sql_assistant.platform.query_execution_service import (
 )
 from sql_assistant.platform.query_pipeline_service import (
     parse_sql_generation_response,
+    render_answer_synthesis_prompt,
     run_sql_pipeline_skeleton,
 )
 from sql_assistant.platform.service import create_workspace
@@ -80,19 +81,24 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         provider_type=DatabaseProviderType.SQLITE,
         database_name=str(target_database_path),
     )
-    seen_request: dict[str, object] = {}
+    seen_requests: list[LLMChatRequest] = []
 
     def fake_send_chat(
         connection: LLMProviderConnection,
         _settings: Settings,
         request: LLMChatRequest,
     ) -> LLMChatResult:
-        seen_request["connection_id"] = str(connection.id)
-        seen_request["request"] = request
+        assert str(connection.id) == str(llm_connection.id)
+        seen_requests.append(request)
+        if len(seen_requests) == 2:
+            return LLMChatResult(
+                content="TR has 120 total revenue and US has 80 total revenue."
+            )
         return LLMChatResult(
             content=(
-                '{"sql":"SELECT country, SUM(revenue) AS total_revenue FROM orders '
-                'GROUP BY country","confidence":0.91,"explanation":"Groups revenue by country."}'
+                '{"sql":"SELECT country, revenue AS total_revenue FROM orders '
+                'ORDER BY country DESC","confidence":0.91,'
+                '"explanation":"Lists revenue by country."}'
             )
         )
 
@@ -104,20 +110,22 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         send_llm_chat=fake_send_chat,
     )
 
-    request = seen_request["request"]
-    assert isinstance(request, LLMChatRequest)
-    assert seen_request["connection_id"] == str(llm_connection.id)
-    assert "orders" in request.messages[1].content
-    assert result.assistant_content == "Groups revenue by country."
-    assert result.metadata["query_pipeline_status"] == "executed"
+    sql_generation_request = seen_requests[0]
+    answer_synthesis_request = seen_requests[1]
+    assert "orders" in sql_generation_request.messages[1].content
+    assert "TR" in answer_synthesis_request.messages[1].content
+    assert "total_revenue" in answer_synthesis_request.messages[1].content
+    assert result.assistant_content == "TR has 120 total revenue and US has 80 total revenue."
+    assert result.metadata["query_pipeline_status"] == "answered"
     assert result.metadata["sql_execution_status"] == "succeeded"
+    assert result.metadata["answer_synthesis_status"] == "succeeded"
     assert result.metadata["sql_validation"] == {"is_valid": True, "errors": []}
     execution_metadata = result.metadata["sql_execution"]
     assert isinstance(execution_metadata, dict)
     assert execution_metadata["columns"] == ["country", "total_revenue"]
     assert execution_metadata["rows"] == [
-        {"country": "TR", "total_revenue": 120},
         {"country": "US", "total_revenue": 80},
+        {"country": "TR", "total_revenue": 120},
     ]
     assert execution_metadata["row_count"] == 2
     assert execution_metadata["row_limit"] == 100
@@ -184,6 +192,25 @@ def test_parse_sql_generation_response_accepts_json_fence() -> None:
     assert draft.sql is None
     assert draft.confidence == 0.2
     assert draft.explanation == "Missing customer table."
+
+
+def test_render_answer_synthesis_prompt_includes_result_and_execution_context() -> None:
+    prompt = render_answer_synthesis_prompt(
+        question="Show revenue by country",
+        sql="SELECT country, revenue FROM orders",
+        execution_metadata={
+            "columns": ["country", "revenue"],
+            "rows": [{"country": "TR", "revenue": 120}],
+            "row_count": 1,
+            "row_limit": 100,
+            "duration_ms": 9,
+        },
+    )
+
+    assert "Show revenue by country" in prompt
+    assert "SELECT country, revenue FROM orders" in prompt
+    assert '"country": "TR"' in prompt
+    assert '"duration_ms": 9' in prompt
 
 
 def test_execute_readonly_query_returns_bounded_rows(
