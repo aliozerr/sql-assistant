@@ -118,17 +118,17 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
     )
     assert get_query_memory_candidate(session, workspace, candidate.id) == candidate
 
-    update_query_memory_candidate_review(
+    reviewed_candidate = update_query_memory_candidate_review(
         candidate,
         reviewer=user,
         status=QueryMemoryCandidateStatus.APPROVED,
         review_note="Looks reusable.",
     )
 
-    assert candidate.status == QueryMemoryCandidateStatus.APPROVED
-    assert candidate.review_metadata_json["reviewed_by_user_id"] == str(user.id)
-    assert candidate.review_metadata_json["review_note"] == "Looks reusable."
-    assert "reviewed_at" in candidate.review_metadata_json
+    assert reviewed_candidate.status == QueryMemoryCandidateStatus.APPROVED
+    assert reviewed_candidate.review_metadata_json["reviewed_by_user_id"] == str(user.id)
+    assert reviewed_candidate.review_metadata_json["review_note"] == "Looks reusable."
+    assert "reviewed_at" in reviewed_candidate.review_metadata_json
     assert (
         list_query_memory_candidates(
             session,

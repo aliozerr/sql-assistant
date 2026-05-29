@@ -127,7 +127,12 @@ def create_llm_provider_connection(
 
     response = client.post(
         f"/workspaces/{workspace_id}/llm-providers",
-        json={"name": name, "provider_type": "openai", "api_key": "secret"},
+        json={
+            "name": name,
+            "provider_type": "openai",
+            "api_key": "secret",
+            "default_model": "gpt-4.1",
+        },
         headers=auth_headers(token),
     )
     return dict(response.json())

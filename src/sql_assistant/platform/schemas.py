@@ -150,7 +150,7 @@ class LLMProviderConnectionCreateRequest(BaseModel):
     provider_type: LLMProviderType
     api_key: str = Field(min_length=1, max_length=4096)
     base_url: str | None = Field(default=None, max_length=500)
-    default_model: str | None = Field(default=None, max_length=200)
+    default_model: str = Field(min_length=1, max_length=200)
 
 
 class LLMProviderConnectionUpdateRequest(BaseModel):
@@ -160,7 +160,7 @@ class LLMProviderConnectionUpdateRequest(BaseModel):
     provider_type: LLMProviderType
     api_key: str | None = Field(default=None, min_length=1, max_length=4096)
     base_url: str | None = Field(default=None, max_length=500)
-    default_model: str | None = Field(default=None, max_length=200)
+    default_model: str = Field(min_length=1, max_length=200)
 
 
 class LLMProviderConnectionResponse(BaseModel):

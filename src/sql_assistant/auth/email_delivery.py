@@ -65,10 +65,13 @@ def send_email_verification_code(
         if is_local_email_environment(settings):
             return False
         raise EmailDeliveryConfigurationError("SMTP email delivery is not configured.")
+    smtp_host = settings.smtp_host
+    if smtp_host is None:
+        raise EmailDeliveryConfigurationError("SMTP email delivery is not configured.")
 
     message = build_email_verification_message(settings, recipient_email, verification_code)
     try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
+        with smtplib.SMTP(smtp_host, settings.smtp_port, timeout=10) as smtp:
             if settings.smtp_use_tls:
                 smtp.starttls()
             if settings.smtp_username and settings.smtp_password:

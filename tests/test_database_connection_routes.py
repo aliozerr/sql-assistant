@@ -218,7 +218,60 @@ def test_update_database_connection_keeps_password_when_password_is_null(
         "database_connection_id": database_connection_id,
         "provider_type": "postgresql",
         "password_updated": False,
+        "schema_snapshots_deleted": 0,
     }
+
+
+def test_update_database_connection_invalidates_schema_snapshots(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    first_database_path = tmp_path / "first.db"
+    first_engine = create_engine(f"sqlite:///{first_database_path}")
+    with first_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(first_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+    schema_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+
+    second_database_path = tmp_path / "second.db"
+    second_database_path.touch()
+    update_response = client.patch(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(second_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    cache_only_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        params={"cache_only": "true"},
+        headers=auth_headers(token),
+    )
+
+    assert schema_response.status_code == 200
+    assert update_response.status_code == 200
+    assert cache_only_response.status_code == 404
+    assert session.query(DatabaseSchemaSnapshot).count() == 0
+    audit_log = session.query(AuditLog).filter_by(event_type="database_connection.updated").one()
+    assert audit_log.metadata_json["schema_snapshots_deleted"] == 1
 
 
 def test_update_database_connection_rejects_duplicate_name(client: TestClient) -> None:
@@ -453,7 +506,11 @@ def test_discover_database_schema_returns_table_metadata(
         "table_count": 1,
     }
     assert schema_snapshot.table_count == 1
-    assert schema_snapshot.schema_json["tables"][0]["name"] == "customers"
+    tables = schema_snapshot.schema_json["tables"]
+    assert isinstance(tables, list)
+    first_table = tables[0]
+    assert isinstance(first_table, dict)
+    assert first_table["name"] == "customers"
 
 
 def test_discover_database_schema_returns_cached_snapshot_without_refresh(

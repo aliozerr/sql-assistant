@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import smtplib
 from email.message import EmailMessage
+from typing import Any
 
 import pytest
 
@@ -18,7 +19,7 @@ from sql_assistant.core.config import Settings
 def settings_without_smtp(**overrides: object) -> Settings:
     """Create settings that do not inherit SMTP values from local .env."""
 
-    values = {
+    values: dict[str, Any] = {
         "email_from_address": None,
         "smtp_host": None,
         "smtp_username": None,

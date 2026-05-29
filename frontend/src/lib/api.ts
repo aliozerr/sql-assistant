@@ -313,7 +313,7 @@ export function createLlmProviderConnection(
     provider_type: LlmProviderType;
     api_key: string;
     base_url?: string | null;
-    default_model?: string | null;
+    default_model: string;
   },
 ): Promise<LlmProviderConnection> {
   return request<LlmProviderConnection>(`/workspaces/${workspaceId}/llm-providers`, {
@@ -332,7 +332,7 @@ export function updateLlmProviderConnection(
     provider_type: LlmProviderType;
     api_key?: string | null;
     base_url?: string | null;
-    default_model?: string | null;
+    default_model: string;
   },
 ): Promise<LlmProviderConnection> {
   return request<LlmProviderConnection>(

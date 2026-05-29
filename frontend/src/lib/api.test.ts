@@ -431,7 +431,7 @@ describe("workspace and connection requests", () => {
       provider_type: "openai",
       api_key: "secret",
       base_url: null,
-      default_model: null,
+      default_model: "gpt-4.1",
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
@@ -447,7 +447,7 @@ describe("workspace and connection requests", () => {
           provider_type: "openai",
           api_key: "secret",
           base_url: null,
-          default_model: null,
+          default_model: "gpt-4.1",
         }),
       },
     );

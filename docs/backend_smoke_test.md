@@ -26,13 +26,13 @@ Expected: `status` is `ok`.
 ```bash
 curl -s -X POST http://127.0.0.1:8000/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"email":"smoke@example.com","password":"correct-password","full_name":"Smoke User"}'
+  -d '{"email":"smoke@example.com","password":"Correct-password1!","full_name":"Smoke User"}'
 ```
 
 ```bash
 ACCESS_TOKEN=$(curl -s -X POST http://127.0.0.1:8000/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"smoke@example.com","password":"correct-password"}' \
+  -d '{"email":"smoke@example.com","password":"Correct-password1!"}' \
   | python -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 ```
 

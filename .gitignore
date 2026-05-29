@@ -20,6 +20,4 @@ logs/
 node_modules/
 .next/
 out/
-
-docs/*
-!docs/backend_smoke_test.md
+frontend/.vite/

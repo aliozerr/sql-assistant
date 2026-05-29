@@ -887,7 +887,7 @@ function Dashboard({
         base_url: selectedLlmCapability?.supports_custom_base_url
           ? llmForm.baseUrl.trim() || null
           : null,
-        default_model: llmForm.defaultModel.trim() || null,
+        default_model: llmForm.defaultModel.trim(),
       };
       const connection = await withAuthenticatedSession((accessToken) =>
         editingLlmConnectionId
@@ -1497,7 +1497,7 @@ function Dashboard({
                         onChange={(event) =>
                           setLlmForm({ ...llmForm, defaultModel: event.target.value })
                         }
-                        placeholder="Optional"
+                        placeholder="Required"
                         value={llmForm.defaultModel}
                       />
                     </label>
@@ -1510,6 +1510,7 @@ function Dashboard({
                         selectedWorkspace === null ||
                         isSavingLlmConnection ||
                         !llmForm.name.trim() ||
+                        !llmForm.defaultModel.trim() ||
                         (editingLlmConnectionId === null && !llmForm.apiKey)
                       }
                       type="submit"

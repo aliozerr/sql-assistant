@@ -60,6 +60,24 @@ def get_latest_database_schema_snapshot(
     return session.scalars(statement).one_or_none()
 
 
+def delete_database_schema_snapshots(
+    session: Session,
+    workspace: Workspace,
+    database_connection: DatabaseConnection,
+) -> int:
+    """Delete cached schema snapshots for a database connection."""
+
+    statement = select(DatabaseSchemaSnapshot).where(
+        DatabaseSchemaSnapshot.workspace_id == workspace.id,
+        DatabaseSchemaSnapshot.database_connection_id == database_connection.id,
+    )
+    snapshots = list(session.scalars(statement).all())
+    for snapshot in snapshots:
+        session.delete(snapshot)
+    session.flush()
+    return len(snapshots)
+
+
 def deserialize_database_schema_metadata(
     schema_json: dict[str, object],
 ) -> DatabaseSchemaMetadata:

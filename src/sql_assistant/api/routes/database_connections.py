@@ -32,6 +32,7 @@ from sql_assistant.platform.database_metadata_service import (
 from sql_assistant.platform.models import DatabaseConnection, User, WorkspaceRole
 from sql_assistant.platform.schema_snapshot_service import (
     create_database_schema_snapshot,
+    delete_database_schema_snapshots,
     deserialize_database_schema_metadata,
     get_latest_database_schema_snapshot,
 )
@@ -217,6 +218,7 @@ def update_database_connection_endpoint(
             status_code=status.HTTP_409_CONFLICT,
             detail="A database connection with this name already exists.",
         ) from error
+    deleted_snapshot_count = delete_database_schema_snapshots(session, workspace, connection)
 
     create_audit_log(
         session,
@@ -227,6 +229,7 @@ def update_database_connection_endpoint(
             "database_connection_id": str(connection.id),
             "provider_type": connection.provider_type.value,
             "password_updated": payload.password is not None,
+            "schema_snapshots_deleted": deleted_snapshot_count,
         },
     )
     session.commit()
