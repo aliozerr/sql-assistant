@@ -1,5 +1,5 @@
-import { CheckCircle2, MessageSquareText, Plus, Send, Trash2 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { CheckCircle2, Copy, MessageSquareText, Plus, Send, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import type { ChatMessage, ChatSession, DatabaseConnection, LlmProviderConnection } from "./types";
@@ -10,6 +10,14 @@ type PipelineBadge = {
   label: string;
   tone: PipelineBadgeTone;
   value: string;
+};
+
+type QueryResultPreview = {
+  columns: string[];
+  durationMs: number | null;
+  rowCount: number | null;
+  rowLimit: number | null;
+  rows: Record<string, unknown>[];
 };
 
 type ChatSetupRequirement = {
@@ -200,6 +208,7 @@ export function ChatSessionShell({
                         <div className="chat-message-content">
                           {renderChatMessageContent(message.content)}
                         </div>
+                        <QueryTrace message={message} />
                         <small>{new Date(message.created_at).toLocaleString()}</small>
                       </article>
                     ))}
@@ -376,6 +385,219 @@ function formatStatusValue(status: string): string {
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
+  const [didCopySql, setDidCopySql] = useState(false);
+
+  if (message.role !== "assistant") {
+    return null;
+  }
+
+  const sqlGeneration = objectMetadata(message.metadata, "sql_generation");
+  const generatedSql = sqlGeneration ? stringMetadata(sqlGeneration, "sql") : null;
+  const sqlHash = sqlGeneration ? stringMetadata(sqlGeneration, "sql_hash") : null;
+  const confidence = sqlGeneration ? numberMetadata(sqlGeneration, "confidence") : null;
+  const validation = objectMetadata(message.metadata, "sql_validation");
+  const validationErrors = validation ? stringArrayMetadata(validation, "errors") : [];
+  const pipelineErrors = getPipelineErrors(message.metadata);
+  const execution = getQueryResultPreview(message.metadata);
+
+  function copyGeneratedSql(): void {
+    if (!generatedSql || !navigator.clipboard) {
+      return;
+    }
+    void navigator.clipboard.writeText(generatedSql).then(() => {
+      setDidCopySql(true);
+      window.setTimeout(() => setDidCopySql(false), 1600);
+    });
+  }
+
+  if (
+    !generatedSql &&
+    validationErrors.length === 0 &&
+    pipelineErrors.length === 0 &&
+    execution === null
+  ) {
+    return null;
+  }
+
+  return (
+    <details className="chat-query-trace">
+      <summary>
+        <span>SQL trace</span>
+        {execution ? (
+          <small>
+            {execution.rowCount ?? execution.rows.length} rows
+            {execution.durationMs !== null ? ` · ${execution.durationMs} ms` : ""}
+          </small>
+        ) : null}
+      </summary>
+      <div className="chat-query-trace-body">
+        {generatedSql ? (
+          <section>
+            <div className="chat-query-trace-heading">
+              <strong>Generated SQL</strong>
+              <div>
+                {sqlHash ? <small>{sqlHash.slice(0, 12)}</small> : null}
+                {confidence !== null ? (
+                  <small>{Math.round(confidence * 100)}% confidence</small>
+                ) : null}
+                <button onClick={copyGeneratedSql} type="button">
+                  <Copy size={14} />
+                  {didCopySql ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+            <pre>{generatedSql}</pre>
+          </section>
+        ) : null}
+        {pipelineErrors.length > 0 ? (
+          <section>
+            <div className="chat-query-trace-heading">
+              <strong>Pipeline errors</strong>
+            </div>
+            <ul>
+              {pipelineErrors.map((error) => (
+                <li key={`${error.label}-${error.value}`}>
+                  <strong>{error.label}:</strong> {error.value}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {validationErrors.length > 0 ? (
+          <section>
+            <div className="chat-query-trace-heading">
+              <strong>Validation errors</strong>
+            </div>
+            <ul>
+              {validationErrors.map((error) => (
+                <li key={error}>{error}</li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {execution ? <QueryResultTable result={execution} /> : null}
+      </div>
+    </details>
+  );
+}
+
+function getPipelineErrors(metadata: Record<string, unknown>): PipelineBadge[] {
+  const errorKeys = [
+    ["LLM", "llm_error"],
+    ["Parse", "parse_error"],
+    ["Execution", "sql_execution_error"],
+    ["Answer", "answer_synthesis_error"],
+  ] as const;
+
+  return errorKeys.flatMap(([label, key]) => {
+    const value = stringMetadata(metadata, key);
+    return value ? [{ label, tone: "danger" as const, value }] : [];
+  });
+}
+
+function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode {
+  if (result.columns.length === 0) {
+    return null;
+  }
+
+  return (
+    <section>
+      <div className="chat-query-trace-heading">
+        <strong>Result preview</strong>
+        <small>
+          Limit {result.rowLimit ?? result.rows.length}
+        </small>
+      </div>
+      <div className="chat-table-scroll">
+        <table className="chat-result-table">
+          <thead>
+            <tr>
+              {result.columns.map((column) => (
+                <th key={column}>{column}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {result.rows.map((row, rowIndex) => (
+              <tr key={`query-result-row-${rowIndex}`}>
+                {result.columns.map((column) => (
+                  <td key={`${rowIndex}-${column}`}>{formatCellValue(row[column])}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function getQueryResultPreview(metadata: Record<string, unknown>): QueryResultPreview | null {
+  const execution = objectMetadata(metadata, "sql_execution");
+  if (!execution) {
+    return null;
+  }
+
+  const columns = stringArrayMetadata(execution, "columns");
+  const rows = rowArrayMetadata(execution, "rows");
+  if (columns.length === 0 || rows.length === 0) {
+    return null;
+  }
+
+  return {
+    columns,
+    durationMs: numberMetadata(execution, "duration_ms"),
+    rowCount: numberMetadata(execution, "row_count"),
+    rowLimit: numberMetadata(execution, "row_limit"),
+    rows,
+  };
+}
+
+function objectMetadata(
+  metadata: Record<string, unknown>,
+  key: string,
+): Record<string, unknown> | null {
+  const value = metadata[key];
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function numberMetadata(metadata: Record<string, unknown>, key: string): number | null {
+  const value = metadata[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function stringArrayMetadata(metadata: Record<string, unknown>, key: string): string[] {
+  const value = metadata[key];
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function rowArrayMetadata(metadata: Record<string, unknown>, key: string): Record<string, unknown>[] {
+  const value = metadata[key];
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter(
+    (item): item is Record<string, unknown> =>
+      typeof item === "object" && item !== null && !Array.isArray(item),
+  );
+}
+
+function formatCellValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "NULL";
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return JSON.stringify(value);
 }
 
 function renderChatMessageContent(content: string): ReactNode[] {

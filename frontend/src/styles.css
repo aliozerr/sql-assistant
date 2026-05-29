@@ -1644,6 +1644,142 @@ h3 {
   white-space: pre-wrap;
 }
 
+.chat-query-trace {
+  border: 1px solid #dbe4f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.chat-query-trace summary {
+  display: flex;
+  cursor: pointer;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  color: #344258;
+  font-size: 0.82rem;
+  font-weight: 850;
+  list-style: none;
+}
+
+.chat-query-trace summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-query-trace summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-right: 2px solid #64748b;
+  border-bottom: 2px solid #64748b;
+  transform: rotate(-45deg);
+  transition: transform 0.16s ease;
+}
+
+.chat-query-trace[open] summary::before {
+  transform: rotate(45deg);
+}
+
+.chat-query-trace summary span {
+  margin-right: auto;
+  color: inherit;
+  font-size: inherit;
+  text-transform: none;
+}
+
+.chat-query-trace summary small {
+  color: var(--muted);
+  font-size: 0.74rem;
+  text-transform: none;
+}
+
+.chat-query-trace-body {
+  display: grid;
+  gap: 12px;
+  padding: 0 11px 11px;
+}
+
+.chat-query-trace-body section {
+  display: grid;
+  gap: 8px;
+}
+
+.chat-query-trace-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #344258;
+  font-size: 0.78rem;
+}
+
+.chat-query-trace-heading > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.chat-query-trace-heading strong,
+.chat-query-trace-heading small {
+  color: inherit;
+  font-size: inherit;
+}
+
+.chat-query-trace-heading small {
+  color: var(--muted);
+  font-weight: 800;
+}
+
+.chat-query-trace-heading button {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #ffffff;
+  color: #344258;
+  font-size: 0.76rem;
+  font-weight: 850;
+}
+
+.chat-query-trace-heading button:hover {
+  border-color: #c7d2fe;
+  background: #eef2ff;
+}
+
+.chat-query-trace pre {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.chat-query-trace ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: #b42318;
+  font-size: 0.86rem;
+}
+
+.chat-query-trace li strong {
+  font-weight: 900;
+}
+
 .chat-table-scroll {
   max-width: 100%;
   overflow-x: auto;
