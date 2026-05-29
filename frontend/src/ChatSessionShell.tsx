@@ -4,6 +4,14 @@ import type { FormEvent, ReactNode } from "react";
 
 import type { ChatMessage, ChatSession, DatabaseConnection, LlmProviderConnection } from "./types";
 
+type PipelineBadgeTone = "neutral" | "success" | "warning" | "danger";
+
+type PipelineBadge = {
+  label: string;
+  tone: PipelineBadgeTone;
+  value: string;
+};
+
 type ChatSetupRequirement = {
   isComplete: boolean;
   label: string;
@@ -188,6 +196,7 @@ export function ChatSessionShell({
                     {chatMessages.map((message) => (
                       <article className={`chat-message ${message.role}`} key={message.id}>
                         <span>{message.role}</span>
+                        <PipelineStatusBadges message={message} />
                         <div className="chat-message-content">
                           {renderChatMessageContent(message.content)}
                         </div>
@@ -242,6 +251,131 @@ export function ChatSessionShell({
       </div>
     </section>
   );
+}
+
+function PipelineStatusBadges({ message }: { message: ChatMessage }): ReactNode {
+  const badges = getPipelineStatusBadges(message);
+  if (badges.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="chat-pipeline-badges" aria-label="Query pipeline status">
+      {badges.map((badge) => (
+        <span className={`chat-pipeline-badge ${badge.tone}`} key={badge.label}>
+          <strong>{badge.label}</strong>
+          {badge.value}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function getPipelineStatusBadges(message: ChatMessage): PipelineBadge[] {
+  if (message.role !== "assistant") {
+    return [];
+  }
+
+  const metadata = message.metadata;
+  const pipelineStatus = stringMetadata(metadata, "query_pipeline_status");
+  if (!pipelineStatus) {
+    return [];
+  }
+
+  const badges: PipelineBadge[] = [
+    {
+      label: "Pipeline",
+      tone: statusTone(pipelineStatus),
+      value: formatStatusValue(pipelineStatus),
+    },
+  ];
+
+  const schemaSource = stringMetadata(metadata, "schema_source");
+  if (schemaSource) {
+    badges.push({
+      label: "Schema",
+      tone: schemaSource === "snapshot" ? "success" : "neutral",
+      value: formatStatusValue(schemaSource),
+    });
+  } else {
+    const schemaStatus = stringMetadata(metadata, "schema_discovery_status");
+    if (schemaStatus) {
+      badges.push({
+        label: "Schema",
+        tone: statusTone(schemaStatus),
+        value: formatStatusValue(schemaStatus),
+      });
+    }
+  }
+
+  const validationStatus = booleanNestedMetadata(metadata, "sql_validation", "is_valid");
+  if (validationStatus !== null) {
+    badges.push({
+      label: "Validation",
+      tone: validationStatus ? "success" : "danger",
+      value: validationStatus ? "Passed" : "Failed",
+    });
+  }
+
+  const executionStatus = stringMetadata(metadata, "sql_execution_status");
+  if (executionStatus && executionStatus !== "not_started") {
+    badges.push({
+      label: "Execution",
+      tone: statusTone(executionStatus),
+      value: formatStatusValue(executionStatus),
+    });
+  }
+
+  const answerSynthesisStatus = stringMetadata(metadata, "answer_synthesis_status");
+  if (answerSynthesisStatus) {
+    badges.push({
+      label: "Answer",
+      tone: statusTone(answerSynthesisStatus),
+      value: formatStatusValue(answerSynthesisStatus),
+    });
+  }
+
+  return badges;
+}
+
+function stringMetadata(metadata: Record<string, unknown>, key: string): string | null {
+  const value = metadata[key];
+  return typeof value === "string" && value ? value : null;
+}
+
+function booleanNestedMetadata(
+  metadata: Record<string, unknown>,
+  parentKey: string,
+  childKey: string,
+): boolean | null {
+  const parent = metadata[parentKey];
+  if (typeof parent !== "object" || parent === null || !(childKey in parent)) {
+    return null;
+  }
+
+  const value = (parent as Record<string, unknown>)[childKey];
+  return typeof value === "boolean" ? value : null;
+}
+
+function statusTone(status: string): PipelineBadgeTone {
+  if (status === "answered" || status === "succeeded" || status === "loaded") {
+    return "success";
+  }
+  if (status === "no_sql" || status === "pending" || status === "live") {
+    return "warning";
+  }
+  if (status.endsWith("_failed") || status === "failed") {
+    return "danger";
+  }
+  return "neutral";
+}
+
+function formatStatusValue(status: string): string {
+  return status
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 }
 
 function renderChatMessageContent(content: string): ReactNode[] {
