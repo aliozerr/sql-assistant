@@ -13,6 +13,8 @@ import type {
   LlmProviderConnection,
   LlmProviderType,
   ProviderCapabilities,
+  QueryMemoryCandidate,
+  QueryMemoryCandidateStatus,
   User,
   Workspace,
 } from "../types";
@@ -226,6 +228,49 @@ export function askChatQuestion(
     `/workspaces/${workspaceId}/sessions/${chatSessionId}/ask`,
     {
       method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function listQueryMemoryCandidates(
+  accessToken: string,
+  workspaceId: string,
+  filters: {
+    database_connection_id?: string;
+    status?: QueryMemoryCandidateStatus;
+  } = {},
+): Promise<QueryMemoryCandidate[]> {
+  const params = new URLSearchParams();
+  if (filters.database_connection_id) {
+    params.set("database_connection_id", filters.database_connection_id);
+  }
+  if (filters.status) {
+    params.set("status", filters.status);
+  }
+  const queryString = params.toString();
+  return request<QueryMemoryCandidate[]>(
+    `/workspaces/${workspaceId}/query-memory/candidates${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function reviewQueryMemoryCandidate(
+  accessToken: string,
+  workspaceId: string,
+  candidateId: string,
+  payload: {
+    status: QueryMemoryCandidateStatus;
+    review_note?: string | null;
+  },
+): Promise<QueryMemoryCandidate> {
+  return request<QueryMemoryCandidate>(
+    `/workspaces/${workspaceId}/query-memory/candidates/${candidateId}`,
+    {
+      method: "PATCH",
       headers: authHeaders(accessToken),
       body: JSON.stringify(payload),
     },

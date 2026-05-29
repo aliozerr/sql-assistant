@@ -18,8 +18,10 @@ import {
   getChatSession,
   listChatMessages,
   listChatSessions,
+  listQueryMemoryCandidates,
   listWorkspaceAuditLogs,
   refreshAuth,
+  reviewQueryMemoryCandidate,
   resendEmailVerification,
   listWorkspaces,
   testDatabaseConnection,
@@ -336,6 +338,61 @@ describe("workspace and connection requests", () => {
           question: "Show revenue",
           llm_provider_connection_id: "llm-1",
           database_connection_id: "db-1",
+        }),
+      },
+    );
+  });
+
+  it("lists query memory candidates with filters", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listQueryMemoryCandidates("token-123", "workspace-1", {
+      database_connection_id: "db-1",
+      status: "approved",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/query-memory/candidates?database_connection_id=db-1&status=approved",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("reviews query memory candidates", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "candidate-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await reviewQueryMemoryCandidate("token-123", "workspace-1", "candidate-1", {
+      status: "rejected",
+      review_note: "Not reusable.",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/query-memory/candidates/candidate-1",
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          status: "rejected",
+          review_note: "Not reusable.",
         }),
       },
     );

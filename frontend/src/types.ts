@@ -71,6 +71,31 @@ export type ChatQuestionResponse = {
   assistant_message: ChatMessage;
 };
 
+export type QueryMemoryCandidateStatus = "candidate" | "approved" | "rejected";
+
+export type QueryMemoryCandidate = {
+  id: string;
+  workspace_id: string;
+  database_connection_id: string;
+  user_id: string | null;
+  chat_session_id: string | null;
+  user_message_id: string | null;
+  assistant_message_id: string | null;
+  status: QueryMemoryCandidateStatus;
+  question: string;
+  sql: string;
+  sql_hash: string;
+  answer: string;
+  database_provider_type: DatabaseProviderType;
+  schema_hash: string | null;
+  confidence: number | null;
+  generation_metadata: Record<string, unknown>;
+  execution_metadata: Record<string, unknown>;
+  review_metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
 export type LlmProviderType = "openai" | "anthropic" | "google" | "groq" | "openai_compatible";
 
 export type DatabaseProviderType = "postgresql" | "mysql" | "sqlite" | "mssql";

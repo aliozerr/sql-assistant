@@ -19,6 +19,7 @@ import {
 import { AuditLogList } from "./AuditLogList";
 import { ChatSessionShell } from "./ChatSessionShell";
 import { ConnectionList } from "./ConnectionList";
+import { MemoryReviewPanel } from "./MemoryReviewPanel";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
 import {
   ApiError,
@@ -38,9 +39,11 @@ import {
   listChatSessions,
   listDatabaseConnections,
   listLlmProviderConnections,
+  listQueryMemoryCandidates,
   listWorkspaceAuditLogs,
   listWorkspaces,
   refreshAuth,
+  reviewQueryMemoryCandidate,
   testDatabaseConnection,
   testLlmProviderConnection,
   updateDatabaseConnection,
@@ -61,6 +64,8 @@ import type {
   LlmProviderConnection,
   LlmProviderType,
   ProviderCapabilities,
+  QueryMemoryCandidate,
+  QueryMemoryCandidateStatus,
   Workspace,
 } from "./types";
 
@@ -146,6 +151,16 @@ function Dashboard({
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [auditLogError, setAuditLogError] = useState<string | null>(null);
   const [isLoadingAuditLogs, setIsLoadingAuditLogs] = useState(false);
+  const [queryMemoryCandidates, setQueryMemoryCandidates] = useState<QueryMemoryCandidate[]>([]);
+  const [queryMemoryError, setQueryMemoryError] = useState<string | null>(null);
+  const [isLoadingQueryMemory, setIsLoadingQueryMemory] = useState(false);
+  const [reviewingQueryMemoryCandidateIds, setReviewingQueryMemoryCandidateIds] = useState<
+    string[]
+  >([]);
+  const [queryMemoryDatabaseConnectionId, setQueryMemoryDatabaseConnectionId] = useState("");
+  const [queryMemoryStatus, setQueryMemoryStatus] = useState<QueryMemoryCandidateStatus | "all">(
+    "candidate",
+  );
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
   const [selectedChatSession, setSelectedChatSession] = useState<ChatSession | null>(null);
   const [chatSessionTitle, setChatSessionTitle] = useState("");
@@ -450,6 +465,7 @@ function Dashboard({
       setLlmConnections([]);
       setDatabaseConnections([]);
       setMetadataConnectionId("");
+      setQueryMemoryDatabaseConnectionId("");
       setDatabaseSchema(null);
       setDatabaseRoutines(null);
       setConnectionError(null);
@@ -537,6 +553,15 @@ function Dashboard({
   }, [databaseConnections]);
 
   useEffect(() => {
+    setQueryMemoryDatabaseConnectionId((currentId) => {
+      if (!currentId || databaseConnections.some((connection) => connection.id === currentId)) {
+        return currentId;
+      }
+      return "";
+    });
+  }, [databaseConnections]);
+
+  useEffect(() => {
     let isMounted = true;
 
     async function loadChatMessages(workspace: Workspace, chatSession: ChatSession) {
@@ -599,6 +624,31 @@ function Dashboard({
     } catch (error) {
       setAuditLogError(
         error instanceof ApiError ? error.message : "Could not refresh audit logs.",
+      );
+    }
+  }
+
+  async function refreshQueryMemoryCandidates(
+    workspace: Workspace | null = selectedWorkspace,
+  ): Promise<void> {
+    if (workspace === null || !canManageWorkspace(workspace)) {
+      setQueryMemoryCandidates([]);
+      setQueryMemoryError(null);
+      return;
+    }
+
+    try {
+      const candidates = await withAuthenticatedSession((accessToken) =>
+        listQueryMemoryCandidates(accessToken, workspace.id, {
+          database_connection_id: queryMemoryDatabaseConnectionId || undefined,
+          status: queryMemoryStatus === "all" ? undefined : queryMemoryStatus,
+        }),
+      );
+      setQueryMemoryCandidates(candidates);
+      setQueryMemoryError(null);
+    } catch (error) {
+      setQueryMemoryError(
+        error instanceof ApiError ? error.message : "Could not refresh query memory.",
       );
     }
   }
@@ -698,6 +748,66 @@ function Dashboard({
       isMounted = false;
     };
   }, [authState.accessToken, canManageSelectedWorkspace, selectedWorkspace]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadQueryMemoryCandidates(workspace: Workspace) {
+      setQueryMemoryError(null);
+      setIsLoadingQueryMemory(true);
+
+      try {
+        const candidates = await withAuthenticatedSession((accessToken) =>
+          listQueryMemoryCandidates(accessToken, workspace.id, {
+            database_connection_id: queryMemoryDatabaseConnectionId || undefined,
+            status: queryMemoryStatus === "all" ? undefined : queryMemoryStatus,
+          }),
+        );
+        if (!isMounted) {
+          return;
+        }
+        setQueryMemoryCandidates(candidates);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setQueryMemoryError(
+          error instanceof ApiError ? error.message : "Could not load query memory.",
+        );
+      } finally {
+        if (isMounted) {
+          setIsLoadingQueryMemory(false);
+        }
+      }
+    }
+
+    if (
+      activeSection !== "memory" ||
+      selectedWorkspace === null ||
+      !canManageSelectedWorkspace
+    ) {
+      if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+        setQueryMemoryCandidates([]);
+        setQueryMemoryError(null);
+      }
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadQueryMemoryCandidates(selectedWorkspace);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    activeSection,
+    authState.accessToken,
+    canManageSelectedWorkspace,
+    queryMemoryDatabaseConnectionId,
+    queryMemoryStatus,
+    selectedWorkspace,
+  ]);
 
   async function handleCreateWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1093,12 +1203,55 @@ function Dashboard({
         response.assistant_message,
       ]);
       setChatMessageDraft("");
+      if (activeSection === "memory") {
+        await refreshQueryMemoryCandidates(selectedWorkspace);
+      }
     } catch (error) {
       setChatMessageError(
         error instanceof ApiError ? error.message : "Could not ask the assistant.",
       );
     } finally {
       setIsCreatingChatMessage(false);
+    }
+  }
+
+  async function handleReviewQueryMemoryCandidate(
+    candidate: QueryMemoryCandidate,
+    status: QueryMemoryCandidateStatus,
+  ): Promise<void> {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+      return;
+    }
+
+    setQueryMemoryError(null);
+    setReviewingQueryMemoryCandidateIds((currentIds) => [...currentIds, candidate.id]);
+
+    try {
+      const updatedCandidate = await withAuthenticatedSession((accessToken) =>
+        reviewQueryMemoryCandidate(accessToken, selectedWorkspace.id, candidate.id, {
+          status,
+          review_note: `${status} from memory review UI`,
+        }),
+      );
+      setQueryMemoryCandidates((currentCandidates) => {
+        if (queryMemoryStatus !== "all" && updatedCandidate.status !== queryMemoryStatus) {
+          return currentCandidates.filter(
+            (currentCandidate) => currentCandidate.id !== updatedCandidate.id,
+          );
+        }
+        return currentCandidates.map((currentCandidate) =>
+          currentCandidate.id === updatedCandidate.id ? updatedCandidate : currentCandidate,
+        );
+      });
+      await refreshAuditLogs(selectedWorkspace);
+    } catch (error) {
+      setQueryMemoryError(
+        error instanceof ApiError ? error.message : "Could not review query memory.",
+      );
+    } finally {
+      setReviewingQueryMemoryCandidateIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== candidate.id),
+      );
     }
   }
 
@@ -1703,6 +1856,27 @@ function Dashboard({
               selectedChatSession={selectedChatSession}
             />
           </>
+        ) : null}
+
+        {activeSection === "memory" ? (
+          !canManageSelectedWorkspace ? (
+            <AccessNotice message="Workspace admin access is required to review query memories." />
+          ) : (
+            <MemoryReviewPanel
+              candidates={queryMemoryCandidates}
+              databaseConnections={databaseConnections}
+              error={queryMemoryError}
+              isLoading={isLoadingQueryMemory}
+              onDatabaseConnectionChange={setQueryMemoryDatabaseConnectionId}
+              onReviewCandidate={(candidate, status) =>
+                void handleReviewQueryMemoryCandidate(candidate, status)
+              }
+              onStatusChange={setQueryMemoryStatus}
+              reviewingCandidateIds={reviewingQueryMemoryCandidateIds}
+              selectedDatabaseConnectionId={queryMemoryDatabaseConnectionId}
+              selectedStatus={queryMemoryStatus}
+            />
+          )
         ) : null}
       </section>
     </main>
