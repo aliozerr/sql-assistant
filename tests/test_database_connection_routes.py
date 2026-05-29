@@ -13,7 +13,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.models import AuditLog
+from sql_assistant.platform.models import AuditLog, DatabaseSchemaSnapshot
 
 
 @pytest.fixture
@@ -445,10 +445,97 @@ def test_discover_database_schema_returns_table_metadata(
     audit_log = (
         session.query(AuditLog).filter_by(event_type="database_connection.schema_discovered").one()
     )
+    schema_snapshot = session.query(DatabaseSchemaSnapshot).one()
     assert audit_log.metadata_json == {
         "database_connection_id": database_connection_id,
+        "schema_snapshot_id": str(schema_snapshot.id),
+        "schema_hash": schema_snapshot.schema_hash,
         "table_count": 1,
     }
+    assert schema_snapshot.table_count == 1
+    assert schema_snapshot.schema_json["tables"][0]["name"] == "customers"
+
+
+def test_discover_database_schema_returns_cached_snapshot_without_refresh(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    first_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY)"))
+    second_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+    refresh_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        params={"refresh": "true"},
+        headers=auth_headers(token),
+    )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert refresh_response.status_code == 200
+    assert [table["name"] for table in second_response.json()["tables"]] == ["customers"]
+    assert [table["name"] for table in refresh_response.json()["tables"]] == [
+        "customers",
+        "orders",
+    ]
+    assert session.query(DatabaseSchemaSnapshot).count() == 2
+
+
+def test_discover_database_schema_cache_only_returns_404_without_snapshot(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        params={"cache_only": "true"},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Database schema snapshot was not found."
 
 
 def test_discover_database_schema_returns_404_for_missing_connection(

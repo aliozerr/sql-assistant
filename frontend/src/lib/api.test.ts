@@ -616,6 +616,31 @@ describe("workspace and connection requests", () => {
     );
   });
 
+  it("discovers database schema with cache options", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ tables: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await discoverDatabaseSchema("token-123", "workspace-1", "db-1", {
+      refresh: true,
+      cacheOnly: true,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/schema?refresh=true&cache_only=true",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
   it("discovers database routines with bearer auth", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ routines: [] }), {

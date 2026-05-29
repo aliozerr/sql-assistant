@@ -409,9 +409,20 @@ export function discoverDatabaseSchema(
   accessToken: string,
   workspaceId: string,
   connectionId: string,
+  options: { refresh?: boolean; cacheOnly?: boolean } = {},
 ): Promise<DatabaseSchemaMetadata> {
+  const params = new URLSearchParams();
+  if (options.refresh) {
+    params.set("refresh", "true");
+  }
+  if (options.cacheOnly) {
+    params.set("cache_only", "true");
+  }
+  const queryString = params.toString();
   return request<DatabaseSchemaMetadata>(
-    `/workspaces/${workspaceId}/database-connections/${connectionId}/schema`,
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/schema${
+      queryString ? `?${queryString}` : ""
+    }`,
     {
       headers: authHeaders(accessToken),
     },

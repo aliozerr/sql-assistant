@@ -223,6 +223,7 @@ def ask_chat_question_endpoint(
         llm_connection=llm_connection,
         database_connection=database_connection,
         settings=settings,
+        platform_session=session,
     )
     assistant_message = create_chat_message(
         session,

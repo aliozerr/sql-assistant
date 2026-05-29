@@ -30,6 +30,11 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_schema,
 )
 from sql_assistant.platform.models import DatabaseConnection, User, WorkspaceRole
+from sql_assistant.platform.schema_snapshot_service import (
+    create_database_schema_snapshot,
+    deserialize_database_schema_metadata,
+    get_latest_database_schema_snapshot,
+)
 from sql_assistant.platform.schemas import (
     DatabaseConnectionCreateRequest,
     DatabaseConnectionResponse,
@@ -326,8 +331,10 @@ def discover_database_schema_endpoint(
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
+    refresh: bool = False,
+    cache_only: bool = False,
 ) -> DatabaseSchemaMetadataResponse:
-    """Discover schema metadata for a stored database connection."""
+    """Return cached schema metadata, optionally refreshing from the database."""
 
     workspace = get_workspace_or_404(session, workspace_id)
     try:
@@ -344,12 +351,26 @@ def discover_database_schema_endpoint(
             detail="Database connection was not found.",
         )
 
+    snapshot = None
+    if not refresh:
+        snapshot = get_latest_database_schema_snapshot(session, workspace, connection)
+    if snapshot is not None:
+        return to_database_schema_metadata_response(
+            deserialize_database_schema_metadata(snapshot.schema_json)
+        )
+    if cache_only:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database schema snapshot was not found.",
+        )
+
     schema, error_message = try_discover_database_schema(connection, settings)
     if schema is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=error_message or "Database schema discovery failed.",
         )
+    snapshot = create_database_schema_snapshot(session, workspace, connection, schema)
 
     create_audit_log(
         session,
@@ -358,6 +379,8 @@ def discover_database_schema_endpoint(
         workspace=workspace,
         metadata={
             "database_connection_id": str(connection.id),
+            "schema_snapshot_id": str(snapshot.id),
+            "schema_hash": snapshot.schema_hash,
             "table_count": len(schema.tables),
         },
     )

@@ -606,6 +606,58 @@ function Dashboard({
   useEffect(() => {
     let isMounted = true;
 
+    async function loadCachedMetadata(workspace: Workspace, connectionId: string) {
+      try {
+        const schema = await withAuthenticatedSession((accessToken) =>
+          discoverDatabaseSchema(accessToken, workspace.id, connectionId, {
+            cacheOnly: true,
+          }),
+        );
+        if (!isMounted) {
+          return;
+        }
+        setDatabaseSchema(schema);
+        setMetadataError(null);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        if (error instanceof ApiError && error.status === 404) {
+          return;
+        }
+        setMetadataError(
+          error instanceof ApiError ? error.message : "Could not load cached metadata.",
+        );
+      }
+    }
+
+    if (
+      activeSection !== "metadata" ||
+      selectedWorkspace === null ||
+      !canManageSelectedWorkspace ||
+      !metadataConnectionId
+    ) {
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadCachedMetadata(selectedWorkspace, metadataConnectionId);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    activeSection,
+    authState.accessToken,
+    canManageSelectedWorkspace,
+    metadataConnectionId,
+    selectedWorkspace,
+  ]);
+
+  useEffect(() => {
+    let isMounted = true;
+
     async function loadAuditLogs(workspace: Workspace) {
       setAuditLogError(null);
       setIsLoadingAuditLogs(true);
@@ -919,7 +971,9 @@ function Dashboard({
     try {
       const [schema, routines] = await Promise.all([
         withAuthenticatedSession((accessToken) =>
-          discoverDatabaseSchema(accessToken, selectedWorkspace.id, metadataConnectionId),
+          discoverDatabaseSchema(accessToken, selectedWorkspace.id, metadataConnectionId, {
+            refresh: true,
+          }),
         ),
         withAuthenticatedSession((accessToken) =>
           discoverDatabaseRoutines(accessToken, selectedWorkspace.id, metadataConnectionId),

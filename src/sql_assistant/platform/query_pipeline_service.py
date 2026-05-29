@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import cast
 
+from sqlalchemy.orm import Session
+
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMMessage
@@ -23,6 +25,11 @@ from sql_assistant.platform.models import (
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     execute_readonly_query,
+)
+from sql_assistant.platform.schema_snapshot_service import (
+    create_database_schema_snapshot,
+    deserialize_database_schema_metadata,
+    get_latest_database_schema_snapshot,
 )
 from sql_assistant.prompts import PromptName, render_prompt
 from sql_assistant.sql.validator import validate_readonly_sql
@@ -63,13 +70,45 @@ def run_sql_pipeline_skeleton(
     llm_connection: LLMProviderConnection,
     database_connection: DatabaseConnection,
     settings: Settings,
+    platform_session: Session | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
 ) -> QueryPipelineSkeletonResult:
     """Generate, validate, and safely execute bounded read-only SQL."""
 
-    schema, schema_error = try_discover_database_schema(database_connection, settings)
+    schema_source = "live"
+    schema_hash: str | None = None
+    schema: DatabaseSchemaMetadata | None = None
+    schema_error: str | None = None
+    if platform_session is not None:
+        snapshot = get_latest_database_schema_snapshot(
+            platform_session,
+            database_connection.workspace,
+            database_connection,
+        )
+        if snapshot is not None:
+            schema = deserialize_database_schema_metadata(snapshot.schema_json)
+            schema_hash = snapshot.schema_hash
+            schema_source = "snapshot"
+
+    if schema is None:
+        schema, schema_error = try_discover_database_schema(database_connection, settings)
+        if schema is not None and platform_session is not None:
+            snapshot = create_database_schema_snapshot(
+                platform_session,
+                database_connection.workspace,
+                database_connection,
+                schema,
+            )
+            schema_hash = snapshot.schema_hash
+
     routines, routine_error = try_discover_database_routines(database_connection, settings)
-    base_metadata = _base_metadata(database_connection, schema_error, routine_error)
+    base_metadata = _base_metadata(
+        database_connection,
+        schema_error,
+        routine_error,
+        schema_source=schema_source,
+        schema_hash=schema_hash,
+    )
 
     if schema is None:
         return QueryPipelineSkeletonResult(
@@ -81,7 +120,8 @@ def run_sql_pipeline_skeleton(
         )
 
     schema_context = serialize_schema_context(schema)
-    base_metadata["schema_hash"] = hash_text(schema_context)
+    if schema_hash is None:
+        base_metadata["schema_hash"] = hash_text(schema_context)
     prompt = render_sql_generation_prompt(
         question=question,
         database_connection=database_connection,
@@ -443,10 +483,15 @@ def _base_metadata(
     database_connection: DatabaseConnection,
     schema_error: str | None,
     routine_error: str | None,
+    *,
+    schema_source: str,
+    schema_hash: str | None,
 ) -> dict[str, object]:
     return {
         "database_provider_type": database_connection.provider_type.value,
         "schema_discovery_status": "failed" if schema_error else "loaded",
+        "schema_source": schema_source,
+        "schema_hash": schema_hash,
         "routine_discovery_status": "failed" if routine_error else "loaded",
         "schema_error": schema_error,
         "routine_error": routine_error,
