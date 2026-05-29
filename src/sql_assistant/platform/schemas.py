@@ -9,6 +9,7 @@ from sql_assistant.platform.models import (
     ChatMessageRole,
     DatabaseProviderType,
     LLMProviderType,
+    QueryMemoryCandidateStatus,
     WorkspaceRole,
 )
 
@@ -108,6 +109,38 @@ class AuditLogResponse(BaseModel):
     event_type: str
     metadata: dict[str, object]
     created_at: datetime
+
+
+class QueryMemoryCandidateReviewRequest(BaseModel):
+    """Payload for reviewing a query memory candidate."""
+
+    status: QueryMemoryCandidateStatus
+    review_note: str | None = Field(default=None, max_length=1000)
+
+
+class QueryMemoryCandidateResponse(BaseModel):
+    """Query memory candidate fields returned for review workflows."""
+
+    id: UUID
+    workspace_id: UUID
+    database_connection_id: UUID
+    user_id: UUID | None
+    chat_session_id: UUID | None
+    user_message_id: UUID | None
+    assistant_message_id: UUID | None
+    status: QueryMemoryCandidateStatus
+    question: str
+    sql: str
+    sql_hash: str
+    answer: str
+    database_provider_type: DatabaseProviderType
+    schema_hash: str | None
+    confidence: float | None
+    generation_metadata: dict[str, object]
+    execution_metadata: dict[str, object]
+    review_metadata: dict[str, object]
+    created_at: datetime
+    updated_at: datetime
 
 
 class LLMProviderConnectionCreateRequest(BaseModel):

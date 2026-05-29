@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from uuid import UUID
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from sql_assistant.api.app import create_app
+from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.db.base import Base
+from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.chat_message_service import create_chat_message
+from sql_assistant.platform.models import (
+    AuditLog,
+    ChatMessageRole,
+    DatabaseConnection,
+    QueryMemoryCandidate,
+    User,
+    Workspace,
+)
+from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
+from sql_assistant.platform.session_service import create_chat_session
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(
+        app_env="test",
+        jwt_secret_key="test-secret-with-at-least-32-bytes",
+        email_from_address=None,
+        smtp_host=None,
+    )
+
+
+@pytest.fixture
+def client(session: Session, settings: Settings) -> Generator[TestClient]:
+    app = create_app()
+
+    def override_db_session() -> Generator[Session]:
+        yield session
+
+    def override_settings() -> Settings:
+        return settings
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_settings] = override_settings
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def register_and_get_token(client: TestClient, email: str) -> str:
+    """Register a user and return its access token."""
+
+    response = client.post(
+        "/auth/register",
+        json={"email": email, "password": "Correct-password1!"},
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["access_token"])
+
+
+def auth_headers(token: str) -> dict[str, str]:
+    """Return authorization headers for a bearer token."""
+
+    return {"Authorization": f"Bearer {token}"}
+
+
+def create_workspace(client: TestClient, token: str, name: str) -> dict[str, str]:
+    """Create a workspace through the public API."""
+
+    response = client.post(
+        "/workspaces",
+        json={"name": name},
+        headers=auth_headers(token),
+    )
+    assert response.status_code == 201, response.text
+    return dict(response.json())
+
+
+def create_database_connection(
+    client: TestClient,
+    token: str,
+    workspace_id: str,
+) -> dict[str, str]:
+    """Create a SQLite database connection through the public API."""
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/database-connections",
+        json={
+            "name": "Northwind",
+            "provider_type": "sqlite",
+            "database_name": "/tmp/sql-assistant-query-memory.db",
+        },
+        headers=auth_headers(token),
+    )
+    assert response.status_code == 201, response.text
+    return dict(response.json())
+
+
+def seed_query_memory_candidate(
+    session: Session,
+    *,
+    email: str,
+    workspace_id: str,
+    database_connection_id: str,
+) -> QueryMemoryCandidate:
+    """Create a successful candidate memory for route tests."""
+
+    user = session.scalar(select(User).where(User.email == email))
+    workspace = session.get(Workspace, UUID(workspace_id))
+    database_connection = session.get(DatabaseConnection, UUID(database_connection_id))
+    assert user is not None
+    assert workspace is not None
+    assert database_connection is not None
+
+    chat_session = create_chat_session(session, user, workspace, "Memory review")
+    user_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Show revenue by country",
+    )
+    assistant_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "TR has 120 revenue.",
+        role=ChatMessageRole.ASSISTANT,
+    )
+    candidate = maybe_create_query_memory_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "schema_hash": "schema-hash-123",
+            "sql_generation": {
+                "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+                "sql_hash": "sql-hash-123",
+                "confidence": 0.82,
+                "explanation": "Aggregates revenue by country.",
+            },
+            "sql_validation": {"is_valid": True, "errors": []},
+            "sql_execution_status": "succeeded",
+            "sql_execution": {
+                "columns": ["country", "revenue"],
+                "rows": [{"country": "TR", "revenue": 120}],
+                "row_count": 1,
+                "row_limit": 100,
+                "duration_ms": 12,
+            },
+        },
+    )
+    assert candidate is not None
+    session.commit()
+    return candidate
+
+
+def test_query_memory_candidate_review_flow(client: TestClient, session: Session) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    database_connection = create_database_connection(client, token, workspace["id"])
+    candidate = seed_query_memory_candidate(
+        session,
+        email="ada@example.com",
+        workspace_id=workspace["id"],
+        database_connection_id=database_connection["id"],
+    )
+
+    list_response = client.get(
+        f"/workspaces/{workspace['id']}/query-memory/candidates",
+        headers=auth_headers(token),
+    )
+
+    assert list_response.status_code == 200, list_response.text
+    candidates = list_response.json()
+    assert len(candidates) == 1
+    assert candidates[0]["id"] == str(candidate.id)
+    assert candidates[0]["status"] == "candidate"
+    assert candidates[0]["sql_hash"] == "sql-hash-123"
+    assert candidates[0]["execution_metadata"] == {
+        "columns": ["country", "revenue"],
+        "row_count": 1,
+        "row_limit": 100,
+        "duration_ms": 12,
+    }
+
+    approved_empty_response = client.get(
+        f"/workspaces/{workspace['id']}/query-memory/candidates?status=approved",
+        headers=auth_headers(token),
+    )
+    assert approved_empty_response.status_code == 200, approved_empty_response.text
+    assert approved_empty_response.json() == []
+
+    review_response = client.patch(
+        f"/workspaces/{workspace['id']}/query-memory/candidates/{candidate.id}",
+        json={"status": "approved", "review_note": "Reusable for country revenue."},
+        headers=auth_headers(token),
+    )
+
+    assert review_response.status_code == 200, review_response.text
+    reviewed_candidate = review_response.json()
+    assert reviewed_candidate["status"] == "approved"
+    assert reviewed_candidate["review_metadata"]["review_note"] == "Reusable for country revenue."
+    assert reviewed_candidate["review_metadata"]["reviewed_by_user_id"]
+    assert reviewed_candidate["review_metadata"]["reviewed_at"]
+
+    approved_response = client.get(
+        f"/workspaces/{workspace['id']}/query-memory/candidates?status=approved",
+        headers=auth_headers(token),
+    )
+    assert approved_response.status_code == 200, approved_response.text
+    assert [item["id"] for item in approved_response.json()] == [str(candidate.id)]
+
+    audit_log = session.scalar(
+        select(AuditLog).where(AuditLog.event_type == "query_memory_candidate.reviewed")
+    )
+    assert audit_log is not None
+    assert audit_log.metadata_json == {
+        "query_memory_candidate_id": str(candidate.id),
+        "status": "approved",
+    }
+
+
+def test_query_memory_candidates_require_workspace_access(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, "owner@example.com")
+    outsider_token = register_and_get_token(client, "outsider@example.com")
+    workspace = create_workspace(client, owner_token, "Owner Analytics")
+    database_connection = create_database_connection(client, owner_token, workspace["id"])
+    seed_query_memory_candidate(
+        session,
+        email="owner@example.com",
+        workspace_id=workspace["id"],
+        database_connection_id=database_connection["id"],
+    )
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/query-memory/candidates",
+        headers=auth_headers(outsider_token),
+    )
+
+    assert response.status_code == 403

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -73,6 +76,7 @@ def list_query_memory_candidates(
     session: Session,
     workspace: Workspace,
     database_connection: DatabaseConnection | None = None,
+    candidate_status: QueryMemoryCandidateStatus | None = None,
 ) -> list[QueryMemoryCandidate]:
     """Return query memory candidates for a workspace, newest first."""
 
@@ -83,11 +87,44 @@ def list_query_memory_candidates(
         statement = statement.where(
             QueryMemoryCandidate.database_connection_id == database_connection.id
         )
+    if candidate_status is not None:
+        statement = statement.where(QueryMemoryCandidate.status == candidate_status)
     statement = statement.order_by(
         QueryMemoryCandidate.created_at.desc(),
         QueryMemoryCandidate.id.desc(),
     )
     return list(session.scalars(statement).all())
+
+
+def get_query_memory_candidate(
+    session: Session,
+    workspace: Workspace,
+    candidate_id: UUID,
+) -> QueryMemoryCandidate | None:
+    """Return a query memory candidate inside a workspace if it exists."""
+
+    statement = select(QueryMemoryCandidate).where(
+        QueryMemoryCandidate.workspace_id == workspace.id,
+        QueryMemoryCandidate.id == candidate_id,
+    )
+    return session.scalar(statement)
+
+
+def update_query_memory_candidate_review(
+    candidate: QueryMemoryCandidate,
+    reviewer: User,
+    status: QueryMemoryCandidateStatus,
+    review_note: str | None = None,
+) -> QueryMemoryCandidate:
+    """Update review status and metadata for a query memory candidate."""
+
+    candidate.status = status
+    candidate.review_metadata_json = {
+        "reviewed_by_user_id": str(reviewer.id),
+        "reviewed_at": datetime.now(UTC).isoformat(),
+        "review_note": review_note,
+    }
+    return candidate
 
 
 def _metadata_dict(value: object) -> dict[str, object]:
