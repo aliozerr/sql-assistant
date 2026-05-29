@@ -217,6 +217,12 @@ export function ChatSessionShell({
                     <textarea
                       aria-label="Chat message"
                       onChange={(event) => onChatMessageDraftChange(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          event.currentTarget.form?.requestSubmit();
+                        }
+                      }}
                       placeholder="Ask a question about your connected database"
                       rows={1}
                       value={chatMessageDraft}

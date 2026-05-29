@@ -117,3 +117,49 @@ Expected: metadata endpoints return JSON responses, and audit logs include
 workspace/session/connection events. If the SQLite file does not exist or is not
 readable, the metadata endpoint should return a controlled error response rather
 than an application crash.
+
+## 7. Ask A Chat Question
+
+This step requires the LLM provider credentials and SQLite database path to be
+valid for the local environment.
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/ask \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"question":"Show the first 5 rows from a safe table","llm_provider_connection_id":"'"$LLM_PROVIDER_ID"'","database_connection_id":"'"$DATABASE_CONNECTION_ID"'"}'
+```
+
+Expected: the response contains both `user_message` and `assistant_message`.
+For successful read-only SQL runs, assistant metadata includes
+`query_pipeline_status`, `sql_generation`, `sql_validation`,
+`sql_execution_status`, and `sql_execution`.
+
+## 8. Review Query Memory Candidates
+
+```bash
+curl -s "http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/candidates?status=candidate" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+If the previous chat question produced a successful query memory candidate,
+capture its id:
+
+```bash
+QUERY_MEMORY_CANDIDATE_ID=$(curl -s "http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/candidates?status=candidate" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  | python -c "import sys,json; data=json.load(sys.stdin); print(data[0]['id'] if data else '')")
+```
+
+Approve the candidate:
+
+```bash
+curl -s -X PATCH http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/candidates/$QUERY_MEMORY_CANDIDATE_ID \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"status":"approved","review_note":"Smoke approved"}'
+```
+
+Expected: candidate list returns secretless question, SQL, answer, generation
+metadata, execution metadata, and review metadata. The review PATCH returns the
+updated status and creates a `query_memory_candidate.reviewed` audit event.

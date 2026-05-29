@@ -1046,9 +1046,16 @@ h3 {
 }
 
 .connection-row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  display: grid;
+  width: 64px;
+  flex: 0 0 64px;
+  gap: 4px;
+}
+
+.connection-row-secondary-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
   flex: 0 0 auto;
 }
 
@@ -1063,8 +1070,9 @@ h3 {
 }
 
 .connection-test-button {
+  width: 100%;
   min-height: 32px;
-  padding: 0 12px;
+  padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -1086,7 +1094,7 @@ h3 {
 
 .connection-icon-button {
   display: inline-flex;
-  width: 32px;
+  width: 100%;
   height: 32px;
   align-items: center;
   justify-content: center;
@@ -2259,11 +2267,7 @@ h3 {
   }
 
   .connection-row-actions {
-    width: 100%;
-  }
-
-  .connection-test-button {
-    flex: 1 1 auto;
+    width: 64px;
   }
 
   .chat-session-form {

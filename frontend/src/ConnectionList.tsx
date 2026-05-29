@@ -41,15 +41,6 @@ export function ConnectionList({
             </div>
             <div className="connection-row-actions">
               <button
-                aria-label={`Edit ${item.label}`}
-                className="connection-icon-button"
-                disabled={item.isDeleting}
-                onClick={() => onEdit(item.id)}
-                type="button"
-              >
-                <Pencil size={15} />
-              </button>
-              <button
                 className="connection-test-button"
                 disabled={item.isTesting || item.isDeleting}
                 onClick={() => onTest(item.id)}
@@ -57,15 +48,26 @@ export function ConnectionList({
               >
                 {item.isTesting ? "Testing" : "Test"}
               </button>
-              <button
-                aria-label={`Delete ${item.label}`}
-                className="connection-icon-button danger"
-                disabled={item.isDeleting}
-                onClick={() => onDelete(item.id, item.label)}
-                type="button"
-              >
-                <Trash2 size={15} />
-              </button>
+              <div className="connection-row-secondary-actions">
+                <button
+                  aria-label={`Edit ${item.label}`}
+                  className="connection-icon-button"
+                  disabled={item.isDeleting}
+                  onClick={() => onEdit(item.id)}
+                  type="button"
+                >
+                  <Pencil size={15} />
+                </button>
+                <button
+                  aria-label={`Delete ${item.label}`}
+                  className="connection-icon-button danger"
+                  disabled={item.isDeleting}
+                  onClick={() => onDelete(item.id, item.label)}
+                  type="button"
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
             </div>
           </div>
           {item.result ? (
