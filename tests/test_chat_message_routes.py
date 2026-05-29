@@ -12,7 +12,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.models import AuditLog
+from sql_assistant.platform.models import AuditLog, QueryMemoryCandidate
 from sql_assistant.platform.query_pipeline_service import QueryPipelineSkeletonResult
 
 
@@ -306,6 +306,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
             assistant_content="TR has 120 revenue.",
             metadata={
                 "query_pipeline_status": "answered",
+                "schema_hash": "schema-hash-123",
                 "sql_generation": {
                     "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
                     "sql_hash": "sql-hash-123",
@@ -364,6 +365,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "llm_provider_connection_id": llm_connection["id"],
         "database_connection_id": database_connection["id"],
         "query_pipeline_status": "answered",
+        "schema_hash": "schema-hash-123",
         "sql_generation": {
             "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
             "sql_hash": "sql-hash-123",
@@ -382,6 +384,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "answer_synthesis_status": "succeeded",
     }
     audit_log = session.query(AuditLog).filter_by(event_type="chat_query.completed").one()
+    query_memory_candidate = session.query(QueryMemoryCandidate).one()
     assert audit_log.metadata_json == {
         "user_message_id": body["user_message"]["id"],
         "assistant_message_id": body["assistant_message"]["id"],
@@ -393,6 +396,16 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "execution_status": "succeeded",
         "duration_ms": 12,
         "row_count": 1,
+        "query_memory_candidate_id": str(query_memory_candidate.id),
+    }
+    assert query_memory_candidate.question == "Show revenue by country"
+    assert query_memory_candidate.sql_hash == "sql-hash-123"
+    assert query_memory_candidate.schema_hash == "schema-hash-123"
+    assert query_memory_candidate.execution_metadata_json == {
+        "columns": ["country", "revenue"],
+        "row_count": 1,
+        "row_limit": 100,
+        "duration_ms": 12,
     }
     assert [message["role"] for message in list_response.json()] == ["user", "assistant"]
 

@@ -91,9 +91,7 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         assert str(connection.id) == str(llm_connection.id)
         seen_requests.append(request)
         if len(seen_requests) == 2:
-            return LLMChatResult(
-                content="TR has 120 total revenue and US has 80 total revenue."
-            )
+            return LLMChatResult(content="TR has 120 total revenue and US has 80 total revenue.")
         return LLMChatResult(
             content=(
                 '{"sql":"SELECT country, revenue AS total_revenue FROM orders '
@@ -117,6 +115,7 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     assert "total_revenue" in answer_synthesis_request.messages[1].content
     assert result.assistant_content == "TR has 120 total revenue and US has 80 total revenue."
     assert result.metadata["query_pipeline_status"] == "answered"
+    assert isinstance(result.metadata["schema_hash"], str)
     assert result.metadata["sql_execution_status"] == "succeeded"
     assert result.metadata["answer_synthesis_status"] == "succeeded"
     assert result.metadata["sql_validation"] == {"is_valid": True, "errors": []}
@@ -222,9 +221,7 @@ def test_execute_readonly_query_returns_bounded_rows(
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
         connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
-        connection.execute(
-            text("INSERT INTO orders (country) VALUES ('TR'), ('US'), ('DE')")
-        )
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR'), ('US'), ('DE')"))
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")

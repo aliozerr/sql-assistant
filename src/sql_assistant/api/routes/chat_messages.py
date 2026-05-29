@@ -21,6 +21,7 @@ from sql_assistant.platform.chat_message_service import (
 from sql_assistant.platform.database_connection_service import get_database_connection
 from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
 from sql_assistant.platform.models import ChatMessage, ChatMessageRole, ChatSession, User, Workspace
+from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
 from sql_assistant.platform.query_pipeline_service import run_sql_pipeline_skeleton
 from sql_assistant.platform.schemas import (
     ChatMessageCreateRequest,
@@ -34,6 +35,7 @@ from sql_assistant.platform.session_service import (
 )
 
 router = APIRouter(prefix="/workspaces", tags=["chat messages"])
+
 
 def to_chat_message_response(message: ChatMessage) -> ChatMessageResponse:
     """Convert a chat message ORM model into a public response model."""
@@ -79,6 +81,7 @@ def build_chat_query_audit_metadata(
     llm_provider_connection_id: UUID,
     database_connection_id: UUID,
     pipeline_metadata: dict[str, object],
+    query_memory_candidate_id: UUID | None = None,
 ) -> dict[str, object]:
     """Build secretless audit metadata for a chat query pipeline run."""
 
@@ -99,6 +102,9 @@ def build_chat_query_audit_metadata(
         "execution_status": pipeline_metadata.get("sql_execution_status"),
         "duration_ms": sql_execution_metadata.get("duration_ms"),
         "row_count": sql_execution_metadata.get("row_count"),
+        "query_memory_candidate_id": (
+            str(query_memory_candidate_id) if query_memory_candidate_id is not None else None
+        ),
     }
 
 
@@ -230,6 +236,15 @@ def ask_chat_question_endpoint(
             **pipeline_result.metadata,
         },
     )
+    query_memory_candidate = maybe_create_query_memory_candidate(
+        session,
+        user=current_user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata=pipeline_result.metadata,
+    )
     create_audit_log(
         session,
         event_type="chat_query.completed",
@@ -241,6 +256,9 @@ def ask_chat_question_endpoint(
             llm_provider_connection_id=llm_connection.id,
             database_connection_id=database_connection.id,
             pipeline_metadata=pipeline_result.metadata,
+            query_memory_candidate_id=(
+                query_memory_candidate.id if query_memory_candidate is not None else None
+            ),
         ),
     )
     session.commit()

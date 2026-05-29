@@ -80,6 +80,8 @@ def run_sql_pipeline_skeleton(
             },
         )
 
+    schema_context = serialize_schema_context(schema)
+    base_metadata["schema_hash"] = hash_text(schema_context)
     prompt = render_sql_generation_prompt(
         question=question,
         database_connection=database_connection,
@@ -428,7 +430,13 @@ def get_sqlglot_dialect(provider_type: DatabaseProviderType) -> str:
 def hash_sql(sql: str) -> str:
     """Return a stable hash for audit-safe SQL references."""
 
-    return sha256(sql.encode("utf-8")).hexdigest()
+    return hash_text(sql)
+
+
+def hash_text(value: str) -> str:
+    """Return a stable SHA-256 hash for audit-safe text references."""
+
+    return sha256(value.encode("utf-8")).hexdigest()
 
 
 def _base_metadata(

@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from sql_assistant.auth.service import create_user
+from sql_assistant.core.config import Settings
+from sql_assistant.db.base import Base
+from sql_assistant.platform.chat_message_service import create_chat_message
+from sql_assistant.platform.database_connection_service import create_database_connection
+from sql_assistant.platform.models import (
+    ChatMessageRole,
+    DatabaseProviderType,
+    QueryMemoryCandidateStatus,
+)
+from sql_assistant.platform.query_memory_service import (
+    list_query_memory_candidates,
+    maybe_create_query_memory_candidate,
+)
+from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.session_service import create_chat_session
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    chat_session = create_chat_session(session, user, workspace, "Revenue")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Northwind",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name="northwind.sqlite",
+    )
+    user_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Show revenue by country",
+    )
+    assistant_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "TR has 120 revenue.",
+        role=ChatMessageRole.ASSISTANT,
+    )
+
+    candidate = maybe_create_query_memory_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "schema_hash": "schema-hash-123",
+            "sql_generation": {
+                "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+                "sql_hash": "sql-hash-123",
+                "confidence": 0.82,
+                "explanation": "Aggregates revenue by country.",
+            },
+            "sql_validation": {"is_valid": True, "errors": []},
+            "sql_execution_status": "succeeded",
+            "sql_execution": {
+                "columns": ["country", "revenue"],
+                "rows": [{"country": "TR", "revenue": 120}],
+                "row_count": 1,
+                "row_limit": 100,
+                "duration_ms": 12,
+            },
+        },
+    )
+
+    assert candidate is not None
+    assert candidate.status == QueryMemoryCandidateStatus.CANDIDATE
+    assert candidate.question == "Show revenue by country"
+    assert candidate.sql_hash == "sql-hash-123"
+    assert candidate.schema_hash == "schema-hash-123"
+    assert candidate.confidence == 0.82
+    assert candidate.execution_metadata_json == {
+        "columns": ["country", "revenue"],
+        "row_count": 1,
+        "row_limit": 100,
+        "duration_ms": 12,
+    }
+    assert "rows" not in candidate.execution_metadata_json
+    assert list_query_memory_candidates(session, workspace) == [candidate]
+
+
+def test_maybe_create_query_memory_candidate_skips_unsuccessful_query(
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    chat_session = create_chat_session(session, user, workspace, "Revenue")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Northwind",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name="northwind.sqlite",
+    )
+    user_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Delete old orders",
+    )
+    assistant_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "That query is not allowed.",
+        role=ChatMessageRole.ASSISTANT,
+    )
+
+    candidate = maybe_create_query_memory_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata={
+            "query_pipeline_status": "validation_failed",
+            "sql_generation": {
+                "sql": "DELETE FROM orders",
+                "sql_hash": "sql-hash-123",
+            },
+            "sql_validation": {"is_valid": False},
+            "sql_execution_status": "not_started",
+        },
+    )
+
+    assert candidate is None
+    assert list_query_memory_candidates(session, workspace) == []
