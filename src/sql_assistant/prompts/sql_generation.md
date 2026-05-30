@@ -17,6 +17,9 @@ Routine metadata:
 Relevant memory examples:
 {memory_context}
 
+Recent conversation context:
+{conversation_context}
+
 Return a JSON object with:
 - sql: the SQL query to run
 - confidence: a number between 0 and 1

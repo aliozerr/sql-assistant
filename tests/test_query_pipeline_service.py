@@ -330,15 +330,25 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
         database_connection=database_connection,
         settings=settings,
         platform_session=session,
+        conversation_messages=[user_message, assistant_message],
         send_llm_chat=fake_send_chat,
     )
 
     memory_retrieval = result.metadata["memory_retrieval"]
+    conversation_context = result.metadata["conversation_context"]
     assert isinstance(memory_retrieval, dict)
+    assert isinstance(conversation_context, dict)
     assert memory_retrieval["status"] == "used"
     assert memory_retrieval["matched_memory_ids"] == [str(candidate.id)]
+    assert conversation_context == {
+        "status": "used",
+        "message_count": 2,
+        "max_messages": 6,
+    }
     assert "approved_sql" in seen_prompts[0]
     assert "SELECT country FROM orders" in seen_prompts[0]
+    assert "Recent conversation context" in seen_prompts[0]
+    assert "recent_messages" in seen_prompts[0]
 
 
 def test_run_sql_pipeline_skeleton_uses_cached_routine_snapshot(

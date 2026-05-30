@@ -11,6 +11,11 @@ from sqlalchemy.orm import Session
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMMessage
+from sql_assistant.platform.conversation_context_service import (
+    DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT,
+    build_recent_conversation_context,
+    serialize_conversation_context,
+)
 from sql_assistant.platform.database_metadata_service import (
     DatabaseRoutinesMetadata,
     DatabaseSchemaMetadata,
@@ -18,6 +23,7 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_schema,
 )
 from sql_assistant.platform.models import (
+    ChatMessage,
     DatabaseConnection,
     DatabaseProviderType,
     LLMProviderConnection,
@@ -80,6 +86,7 @@ def run_sql_pipeline_skeleton(
     database_connection: DatabaseConnection,
     settings: Settings,
     platform_session: Session | None = None,
+    conversation_messages: list[ChatMessage] | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
 ) -> QueryPipelineSkeletonResult:
     """Generate, validate, and safely execute bounded read-only SQL."""
@@ -166,12 +173,17 @@ def run_sql_pipeline_skeleton(
         schema_hash=schema_hash,
     )
     base_metadata["memory_retrieval"] = serialize_memory_retrieval_metadata(memory_retrieval)
+    conversation_context = build_recent_conversation_context(conversation_messages or [])
+    base_metadata["conversation_context"] = serialize_conversation_context_metadata(
+        conversation_context
+    )
     prompt = render_sql_generation_prompt(
         question=question,
         database_connection=database_connection,
         schema=schema,
         routines=routines,
         memory_context=serialize_memory_context(memory_retrieval),
+        conversation_context=serialize_conversation_context(conversation_context),
     )
 
     try:
@@ -358,6 +370,7 @@ def render_sql_generation_prompt(
     schema: DatabaseSchemaMetadata,
     routines: DatabaseRoutinesMetadata | None,
     memory_context: str = "none",
+    conversation_context: str = "none",
 ) -> str:
     """Render the SQL generation prompt with compact metadata context."""
 
@@ -369,6 +382,7 @@ def render_sql_generation_prompt(
             "schema_context": serialize_schema_context(schema),
             "routine_context": serialize_routine_context(routines),
             "memory_context": memory_context,
+            "conversation_context": conversation_context,
         },
     )
 
@@ -426,6 +440,18 @@ def serialize_memory_retrieval_metadata(
             for match in memory_retrieval.matches
         ],
         "fallback_reason": memory_retrieval.fallback_reason,
+    }
+
+
+def serialize_conversation_context_metadata(
+    conversation_context: list[dict[str, object]],
+) -> dict[str, object]:
+    """Serialize conversation-context usage metadata for assistant message storage."""
+
+    return {
+        "status": "used" if conversation_context else "empty",
+        "message_count": len(conversation_context),
+        "max_messages": DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT,
     }
 
 

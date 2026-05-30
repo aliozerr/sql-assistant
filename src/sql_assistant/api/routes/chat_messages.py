@@ -243,6 +243,12 @@ def ask_chat_question_endpoint(
             detail="Database connection was not found.",
         )
 
+    conversation_messages = list_chat_messages(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+    )
     request_metadata: dict[str, object] = {
         "llm_provider_connection_id": str(llm_connection.id),
         "database_connection_id": str(database_connection.id),
@@ -262,6 +268,7 @@ def ask_chat_question_endpoint(
         database_connection=database_connection,
         settings=settings,
         platform_session=session,
+        conversation_messages=conversation_messages,
     )
     assistant_message = create_chat_message(
         session,
