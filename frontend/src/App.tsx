@@ -24,6 +24,7 @@ import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
 import {
   ApiError,
   askChatQuestion,
+  clearChatMessages,
   createChatSession,
   createDatabaseConnection,
   createLlmProviderConnection,
@@ -173,6 +174,7 @@ function Dashboard({
   const [chatMessageError, setChatMessageError] = useState<string | null>(null);
   const [isLoadingChatMessages, setIsLoadingChatMessages] = useState(false);
   const [isCreatingChatMessage, setIsCreatingChatMessage] = useState(false);
+  const [isClearingChatMessages, setIsClearingChatMessages] = useState(false);
   const [selectedChatLlmConnectionId, setSelectedChatLlmConnectionId] = useState("");
   const [selectedChatDatabaseConnectionId, setSelectedChatDatabaseConnectionId] = useState("");
   const [activeSection, setActiveSection] = useState<DashboardSectionId>(
@@ -1169,6 +1171,35 @@ function Dashboard({
     }
   }
 
+  async function handleClearChatMessages(): Promise<void> {
+    if (selectedWorkspace === null || selectedChatSession === null || chatMessages.length === 0) {
+      return;
+    }
+
+    const confirmed = window.confirm(`Clear messages in "${selectedChatSession.title}"?`);
+    if (!confirmed) {
+      return;
+    }
+
+    setChatMessageError(null);
+    setIsClearingChatMessages(true);
+
+    try {
+      await withAuthenticatedSession((accessToken) =>
+        clearChatMessages(accessToken, selectedWorkspace.id, selectedChatSession.id),
+      );
+      setChatMessages([]);
+      setChatMessageDraft("");
+      await refreshAuditLogs(selectedWorkspace);
+    } catch (error) {
+      setChatMessageError(
+        error instanceof ApiError ? error.message : "Could not clear chat messages.",
+      );
+    } finally {
+      setIsClearingChatMessages(false);
+    }
+  }
+
   async function handleCreateChatMessage(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (
@@ -1838,6 +1869,7 @@ function Dashboard({
               databaseConnections={databaseConnections}
               deletingChatSessionIds={deletingChatSessionIds}
               isChatReady={isChatReady}
+              isClearingChatMessages={isClearingChatMessages}
               isCreatingChatMessage={isCreatingChatMessage}
               isCreatingChatSession={isCreatingChatSession}
               isLoadingChatMessages={isLoadingChatMessages}
@@ -1845,6 +1877,7 @@ function Dashboard({
               llmConnections={llmConnections}
               messageError={chatMessageError}
               onChatMessageDraftChange={setChatMessageDraft}
+              onClearChatMessages={() => void handleClearChatMessages()}
               onCreateChatMessage={handleCreateChatMessage}
               onChatSessionTitleChange={setChatSessionTitle}
               onCreateChatSession={handleCreateChatSession}

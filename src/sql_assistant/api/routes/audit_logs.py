@@ -11,8 +11,12 @@ from sql_assistant.api.routes.workspace_common import (
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import list_audit_logs_for_workspace
+from sql_assistant.platform.audit_service import (
+    list_audit_logs_for_workspace,
+    prune_old_audit_logs,
+)
 from sql_assistant.platform.models import AuditLog, User, WorkspaceRole
 from sql_assistant.platform.schemas import AuditLogResponse
 from sql_assistant.platform.session_service import (
@@ -42,6 +46,7 @@ def list_workspace_audit_logs_endpoint(
     workspace_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> list[AuditLogResponse]:
     """List audit logs for a workspace that the current user can administer."""
 
@@ -52,6 +57,9 @@ def list_workspace_audit_logs_endpoint(
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
+
+    if prune_old_audit_logs(session, settings.audit_log_retention_days) > 0:
+        session.commit()
 
     audit_logs = list_audit_logs_for_workspace(session, workspace)
     return [to_audit_log_response(audit_log) for audit_log in audit_logs]

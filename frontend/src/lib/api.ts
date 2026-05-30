@@ -198,6 +198,17 @@ export function listChatMessages(
   );
 }
 
+export function clearChatMessages(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/sessions/${chatSessionId}/messages`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
 export function createChatMessage(
   accessToken: string,
   workspaceId: string,

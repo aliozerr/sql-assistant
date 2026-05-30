@@ -4,6 +4,7 @@ import {
   askChatQuestion,
   authHeaders,
   buildApiUrl,
+  clearChatMessages,
   createChatMessage,
   createChatSession,
   createDatabaseConnection,
@@ -279,6 +280,28 @@ describe("workspace and connection requests", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/messages",
       {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("clears chat messages with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 204,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await clearChatMessages("token-123", "workspace-1", "session-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/messages",
+      {
+        method: "DELETE",
         headers: {
           "Content-Type": "application/json",
           Authorization: "Bearer token-123",

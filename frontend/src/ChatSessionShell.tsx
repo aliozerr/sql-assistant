@@ -40,9 +40,11 @@ type ChatSessionShellProps = {
   isCreatingChatMessage: boolean;
   isLoadingChatMessages: boolean;
   isLoadingChatSessions: boolean;
+  isClearingChatMessages: boolean;
   llmConnections: LlmProviderConnection[];
   messageError: string | null;
   onChatMessageDraftChange: (message: string) => void;
+  onClearChatMessages: () => void;
   onChatSessionTitleChange: (title: string) => void;
   onCreateChatMessage: (event: FormEvent<HTMLFormElement>) => void;
   onCreateChatSession: (event: FormEvent<HTMLFormElement>) => void;
@@ -65,6 +67,7 @@ export function ChatSessionShell({
   databaseConnections,
   deletingChatSessionIds,
   isChatReady,
+  isClearingChatMessages,
   isCreatingChatMessage,
   isCreatingChatSession,
   isLoadingChatMessages,
@@ -72,6 +75,7 @@ export function ChatSessionShell({
   llmConnections,
   messageError,
   onChatMessageDraftChange,
+  onClearChatMessages,
   onCreateChatMessage,
   onChatSessionTitleChange,
   onCreateChatSession,
@@ -152,7 +156,7 @@ export function ChatSessionShell({
         <article className="chat-preview" aria-label="Selected chat session">
           {selectedChatSession ? (
             <>
-              <div>
+              <div className="chat-preview-header">
                 <MessageSquareText size={22} />
                 <div>
                   <h3>{selectedChatSession.title}</h3>
@@ -162,6 +166,22 @@ export function ChatSessionShell({
                       : "Complete the workspace setup before starting analysis."}
                   </p>
                 </div>
+                {isChatReady ? (
+                  <button
+                    className="ghost-button compact danger"
+                    disabled={
+                      chatMessages.length === 0 ||
+                      isClearingChatMessages ||
+                      isCreatingChatMessage ||
+                      isLoadingChatMessages
+                    }
+                    onClick={onClearChatMessages}
+                    type="button"
+                  >
+                    <Trash2 size={15} />
+                    {isClearingChatMessages ? "Clearing" : "Clear"}
+                  </button>
+                ) : null}
               </div>
               {isChatReady ? (
                 <>

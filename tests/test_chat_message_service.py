@@ -10,6 +10,7 @@ from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
 from sql_assistant.platform.chat_message_service import (
     create_chat_message,
+    delete_chat_messages,
     list_chat_messages,
     normalize_chat_message_content,
 )
@@ -118,3 +119,34 @@ def test_list_chat_messages_returns_user_session_messages_in_creation_order(
     messages = list_chat_messages(session, user, workspace, chat_session)
 
     assert messages == [first_message, second_message]
+
+
+def test_delete_chat_messages_removes_user_session_messages(session: Session) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    other_user = create_user(session, email="grace@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    other_workspace = create_workspace(session, owner=other_user, name="Grace Analytics")
+    chat_session = create_chat_session(session, user=user, workspace=workspace, title="Revenue")
+    other_chat_session = create_chat_session(
+        session,
+        user=other_user,
+        workspace=other_workspace,
+        title="Other",
+    )
+    create_chat_message(session, user, workspace, chat_session, "First")
+    create_chat_message(session, user, workspace, chat_session, "Second")
+    other_message = create_chat_message(
+        session,
+        other_user,
+        other_workspace,
+        other_chat_session,
+        "Other",
+    )
+
+    deleted_count = delete_chat_messages(session, user, workspace, chat_session)
+
+    assert deleted_count == 2
+    assert list_chat_messages(session, user, workspace, chat_session) == []
+    assert list_chat_messages(session, other_user, other_workspace, other_chat_session) == [
+        other_message
+    ]

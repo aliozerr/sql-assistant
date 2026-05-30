@@ -301,6 +301,52 @@ def test_list_chat_messages_rejects_workspace_non_member(client: TestClient) -> 
     assert response.status_code == 403
 
 
+def test_clear_chat_messages_deletes_session_messages_and_logs_audit(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    create_chat_message(client, token, workspace["id"], chat_session["id"], "First")
+    create_chat_message(client, token, workspace["id"], chat_session["id"], "Second")
+
+    response = client.delete(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(token),
+    )
+    list_response = client.get(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 204
+    assert list_response.json() == []
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="chat_session.messages_cleared")
+        .one()
+    )
+    assert audit_log.metadata_json == {
+        "chat_session_id": chat_session["id"],
+        "deleted_message_count": 2,
+    }
+
+
+def test_clear_chat_messages_rejects_workspace_non_member(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, first_token, "Ada Analytics")
+    chat_session = create_chat_session(client, first_token, workspace["id"], "Revenue")
+
+    response = client.delete(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(second_token),
+    )
+
+    assert response.status_code == 403
+
+
 def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
     client: TestClient,
     session: Session,

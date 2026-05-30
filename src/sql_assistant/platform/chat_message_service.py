@@ -69,3 +69,18 @@ def list_chat_messages(
         .order_by(ChatMessage.created_at, ChatMessage.id)
     )
     return list(session.scalars(statement).all())
+
+
+def delete_chat_messages(
+    session: Session,
+    user: User,
+    workspace: Workspace,
+    chat_session: ChatSession,
+) -> int:
+    """Delete all messages inside a user-owned workspace chat session."""
+
+    messages = list_chat_messages(session, user, workspace, chat_session)
+    for message in messages:
+        session.delete(message)
+    session.flush()
+    return len(messages)

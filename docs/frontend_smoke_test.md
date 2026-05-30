@@ -118,7 +118,8 @@ Expected:
 5. Type a question and press Enter.
 6. Type a multi-line question using Shift+Enter.
 7. Confirm assistant responses can show pipeline badges and SQL trace details.
-8. Delete the session.
+8. Clear the session messages.
+9. Delete the session.
 
 Expected:
 
@@ -127,6 +128,7 @@ Expected:
 - If LLM/database setup is incomplete, setup requirements are shown.
 - Enter sends the message; Shift+Enter keeps a new line in the input.
 - Successful responses show structured result metadata when available.
+- Clear removes messages from the selected session without deleting the session.
 - Delete removes the session from the list.
 
 ## Memory Review

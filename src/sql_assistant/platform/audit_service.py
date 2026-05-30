@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -46,3 +48,23 @@ def list_audit_logs_for_workspace(session: Session, workspace: Workspace) -> lis
         .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
     )
     return list(session.scalars(statement).all())
+
+
+def prune_old_audit_logs(
+    session: Session,
+    retention_days: int,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Delete audit logs older than the configured retention window."""
+
+    if retention_days <= 0:
+        return 0
+    resolved_now = now or datetime.now(UTC)
+    cutoff = resolved_now - timedelta(days=retention_days)
+    statement = select(AuditLog).where(AuditLog.created_at < cutoff)
+    old_logs = list(session.scalars(statement).all())
+    for audit_log in old_logs:
+        session.delete(audit_log)
+    session.flush()
+    return len(old_logs)

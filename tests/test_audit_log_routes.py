@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +14,9 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.audit_service import create_audit_log
+from sql_assistant.platform.models import AuditLog
+from sql_assistant.platform.service import get_workspace_by_id
 
 
 @pytest.fixture
@@ -134,3 +139,25 @@ def test_list_workspace_audit_logs_rejects_workspace_non_member(client: TestClie
     )
 
     assert response.status_code == 403
+
+
+def test_list_workspace_audit_logs_prunes_expired_logs(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace_body = create_workspace(client, token, "Ada Analytics")
+    workspace = get_workspace_by_id(session, UUID(workspace_body["id"]))
+    assert workspace is not None
+    old_log = create_audit_log(session, event_type="old.event", workspace=workspace)
+    old_log.created_at = datetime.now(UTC) - timedelta(days=181)
+    session.commit()
+
+    response = client.get(
+        f"/workspaces/{workspace_body['id']}/audit-logs",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert [event["event_type"] for event in response.json()] == ["workspace.created"]
+    assert session.query(AuditLog).filter_by(event_type="old.event").one_or_none() is None

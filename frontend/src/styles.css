@@ -1482,10 +1482,20 @@ h3 {
   overflow: hidden;
 }
 
-.chat-preview > div:first-child {
+.chat-preview-header {
   display: flex;
   gap: 12px;
   align-items: flex-start;
+}
+
+.chat-preview-header > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-preview-header .ghost-button {
+  min-height: 38px;
+  padding-inline: 12px;
 }
 
 .chat-preview svg {

@@ -16,6 +16,7 @@ from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.chat_message_service import (
     create_chat_message,
+    delete_chat_messages,
     list_chat_messages,
 )
 from sql_assistant.platform.database_connection_service import get_database_connection
@@ -160,6 +161,43 @@ def create_chat_message_endpoint(
     session.commit()
     session.refresh(message)
     return to_chat_message_response(message)
+
+
+@router.delete(
+    "/{workspace_id}/sessions/{chat_session_id}/messages",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def clear_chat_messages_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> None:
+    """Delete all messages inside a user-owned workspace chat session."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    deleted_message_count = delete_chat_messages(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+    )
+    create_audit_log(
+        session,
+        event_type="chat_session.messages_cleared",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "chat_session_id": str(chat_session.id),
+            "deleted_message_count": deleted_message_count,
+        },
+    )
+    session.commit()
 
 
 @router.post(
