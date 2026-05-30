@@ -8,6 +8,7 @@ type PipelineBadgeTone = "neutral" | "success" | "warning" | "danger";
 
 type PipelineBadge = {
   label: string;
+  detail?: string;
   tone: PipelineBadgeTone;
   value: string;
 };
@@ -393,10 +394,22 @@ function booleanNestedMetadata(
 }
 
 function statusTone(status: string): PipelineBadgeTone {
-  if (status === "answered" || status === "succeeded" || status === "loaded") {
+  if (
+    status === "answered" ||
+    status === "succeeded" ||
+    status === "loaded" ||
+    status === "passed" ||
+    status === "used"
+  ) {
     return "success";
   }
-  if (status === "no_sql" || status === "pending" || status === "live") {
+  if (
+    status === "no_sql" ||
+    status === "pending" ||
+    status === "live" ||
+    status === "warning" ||
+    status === "skipped"
+  ) {
     return "warning";
   }
   if (status.endsWith("_failed") || status === "failed") {
@@ -428,6 +441,7 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
   const validationErrors = validation ? stringArrayMetadata(validation, "errors") : [];
   const pipelineErrors = getPipelineErrors(message.metadata);
   const execution = getQueryResultPreview(message.metadata);
+  const traceInsights = getPhaseFourTraceInsights(message.metadata);
 
   function copyGeneratedSql(): void {
     if (!generatedSql || !navigator.clipboard) {
@@ -443,7 +457,8 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
     !generatedSql &&
     validationErrors.length === 0 &&
     pipelineErrors.length === 0 &&
-    execution === null
+    execution === null &&
+    traceInsights.length === 0
   ) {
     return null;
   }
@@ -504,10 +519,84 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
             </ul>
           </section>
         ) : null}
+        {traceInsights.length > 0 ? (
+          <section>
+            <div className="chat-query-trace-heading">
+              <strong>Pipeline context</strong>
+            </div>
+            <div className="chat-trace-insights">
+              {traceInsights.map((insight) => (
+                <div className={`chat-trace-insight ${insight.tone}`} key={insight.label}>
+                  <strong>{insight.label}</strong>
+                  <span>{insight.value}</span>
+                  {insight.detail ? <small>{insight.detail}</small> : null}
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
         {execution ? <QueryResultTable result={execution} /> : null}
       </div>
     </details>
   );
+}
+
+function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineBadge[] {
+  const insights: PipelineBadge[] = [];
+  const memoryRetrieval = objectMetadata(metadata, "memory_retrieval");
+  if (memoryRetrieval) {
+    const status = stringMetadata(memoryRetrieval, "status");
+    const matchedMemoryIds = stringArrayMetadata(memoryRetrieval, "matched_memory_ids");
+    const fallbackReason = stringMetadata(memoryRetrieval, "fallback_reason");
+    if (status) {
+      insights.push({
+        label: "Memory",
+        tone: status === "used" ? "success" : statusTone(status),
+        value:
+          status === "used"
+            ? `${matchedMemoryIds.length} approved example${matchedMemoryIds.length === 1 ? "" : "s"}`
+            : formatStatusValue(status),
+        detail: fallbackReason ? formatStatusValue(fallbackReason) : undefined,
+      });
+    }
+  }
+
+  const conversationContext = objectMetadata(metadata, "conversation_context");
+  if (conversationContext) {
+    const status = stringMetadata(conversationContext, "status");
+    const messageCount = numberMetadata(conversationContext, "message_count");
+    const maxMessages = numberMetadata(conversationContext, "max_messages");
+    if (status) {
+      insights.push({
+        label: "History",
+        tone: status === "used" ? "success" : "neutral",
+        value:
+          status === "used" && messageCount !== null
+            ? `${messageCount} recent message${messageCount === 1 ? "" : "s"}`
+            : formatStatusValue(status),
+        detail: maxMessages !== null ? `Limit ${maxMessages}` : undefined,
+      });
+    }
+  }
+
+  const querySafety = objectMetadata(metadata, "query_safety");
+  if (querySafety) {
+    const status = stringMetadata(querySafety, "status");
+    const warnings = stringArrayMetadata(querySafety, "warnings");
+    if (status) {
+      insights.push({
+        label: "Safety",
+        tone: status === "passed" ? "success" : statusTone(status),
+        value: formatStatusValue(status),
+        detail:
+          warnings.length > 0
+            ? `${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+            : undefined,
+      });
+    }
+  }
+
+  return insights;
 }
 
 function getPipelineErrors(metadata: Record<string, unknown>): PipelineBadge[] {

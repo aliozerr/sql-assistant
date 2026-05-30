@@ -305,15 +305,35 @@ Out of scope:
 
 For the current branch, start here:
 
-1. Refresh Phase 4 planning docs.
-2. Add routine snapshot foundation.
-3. Add metadata snapshot UX/smoke coverage.
+1. Refresh Phase 4 planning docs. Completed.
+2. Add routine snapshot foundation. Completed.
+3. Add metadata snapshot UX/smoke coverage. Completed.
 4. Write the approved-memory retrieval ADR. Completed in
    `docs/phase_4_rag_adr.md`.
-5. Add embedding storage for approved memories.
-6. Add approved memory retrieval into SQL generation.
-7. Add bounded conversational follow-up context.
-8. Add judge/safety metadata.
+5. Add embedding storage for approved memories. Completed.
+6. Add approved memory retrieval into SQL generation. Completed.
+7. Add bounded conversational follow-up context. Completed.
+8. Add judge/safety metadata. Completed with deterministic metadata first.
+
+## Phase 4 Completion Notes
+
+Phase 4 now provides the schema-memory foundation:
+
+- schema and routine snapshots with hashes
+- approved query-memory embedding storage
+- approved memory retrieval scoped to workspace and database connection
+- bounded recent-conversation context for follow-up questions
+- deterministic query safety metadata
+- frontend SQL trace visibility for memory, history, and safety summaries
+
+The following items are intentionally deferred:
+
+- real OpenAI-compatible embedding provider integration
+- pgvector-backed nearest-neighbor retrieval and vector indexes
+- automatic memory approval
+- direct SQL reuse from memory
+- LLM judge gating
+- chart or visualization generation
 
 ## RAG And Memory Policy
 

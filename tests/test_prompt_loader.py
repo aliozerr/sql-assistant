@@ -19,6 +19,7 @@ def test_render_prompt_fills_template_context() -> None:
             "schema_context": "orders(id, total)",
             "routine_context": "none",
             "memory_context": "none",
+            "conversation_context": "none",
         },
     )
 
