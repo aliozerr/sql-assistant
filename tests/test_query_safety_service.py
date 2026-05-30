@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from sql_assistant.platform.database_metadata_service import (
+    DatabaseColumnMetadata,
+    DatabaseSchemaMetadata,
+    DatabaseTableMetadata,
+)
+from sql_assistant.platform.query_safety_service import (
+    evaluate_generated_sql_safety,
+    serialize_query_safety_metadata,
+)
+
+
+def test_evaluate_generated_sql_safety_passes_known_references() -> None:
+    result = evaluate_generated_sql_safety(
+        sql="SELECT o.country, SUM(o.revenue) FROM orders o GROUP BY o.country",
+        dialect="sqlite",
+        schema=_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "passed"
+    assert result.checks == {
+        "validation_passed": True,
+        "schema_references_known": True,
+        "dialect_available": True,
+    }
+    assert result.warnings == []
+
+
+def test_evaluate_generated_sql_safety_warns_for_unknown_references() -> None:
+    result = evaluate_generated_sql_safety(
+        sql="SELECT o.missing_column FROM missing_orders o",
+        dialect="sqlite",
+        schema=_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "warning"
+    assert result.checks["schema_references_known"] is False
+    assert result.warnings == ["Unknown table referenced: missing_orders"]
+
+
+def test_evaluate_generated_sql_safety_skips_when_validation_failed() -> None:
+    result = evaluate_generated_sql_safety(
+        sql="DELETE FROM orders",
+        dialect="sqlite",
+        schema=_schema(),
+        validation_passed=False,
+    )
+
+    assert result.status == "skipped"
+    assert result.checks["validation_passed"] is False
+    assert result.warnings == ["SQL validation did not pass."]
+
+
+def test_serialize_query_safety_metadata_returns_secretless_payload() -> None:
+    result = evaluate_generated_sql_safety(
+        sql="SELECT country FROM orders",
+        dialect="sqlite",
+        schema=_schema(),
+        validation_passed=True,
+    )
+
+    assert serialize_query_safety_metadata(result) == {
+        "status": "passed",
+        "checks": {
+            "validation_passed": True,
+            "schema_references_known": True,
+            "dialect_available": True,
+        },
+        "warnings": [],
+    }
+
+
+def _schema() -> DatabaseSchemaMetadata:
+    return DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="orders",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="country",
+                        data_type="TEXT",
+                        is_nullable=False,
+                    ),
+                    DatabaseColumnMetadata(
+                        name="revenue",
+                        data_type="NUMERIC",
+                        is_nullable=False,
+                    ),
+                ],
+            )
+        ]
+    )

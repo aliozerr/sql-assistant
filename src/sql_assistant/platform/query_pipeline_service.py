@@ -36,6 +36,10 @@ from sql_assistant.platform.query_memory_retrieval_service import (
     QueryMemoryRetrievalResult,
     retrieve_approved_query_memories,
 )
+from sql_assistant.platform.query_safety_service import (
+    evaluate_generated_sql_safety,
+    serialize_query_safety_metadata,
+)
 from sql_assistant.platform.routine_snapshot_service import (
     create_database_routine_snapshot,
     deserialize_database_routines_metadata,
@@ -240,6 +244,12 @@ def run_sql_pipeline_skeleton(
     validation = validate_readonly_sql(draft.sql, dialect=dialect)
     sql_hash = hash_sql(draft.sql)
     if not validation.is_valid:
+        query_safety = evaluate_generated_sql_safety(
+            sql=draft.sql,
+            dialect=dialect,
+            schema=schema,
+            validation_passed=False,
+        )
         return QueryPipelineSkeletonResult(
             assistant_content=draft.explanation,
             metadata={
@@ -255,9 +265,16 @@ def run_sql_pipeline_skeleton(
                     "is_valid": False,
                     "errors": validation.errors,
                 },
+                "query_safety": serialize_query_safety_metadata(query_safety),
             },
         )
 
+    query_safety = evaluate_generated_sql_safety(
+        sql=draft.sql,
+        dialect=dialect,
+        schema=schema,
+        validation_passed=True,
+    )
     try:
         execution = execute_readonly_query(
             database_connection,
@@ -283,6 +300,7 @@ def run_sql_pipeline_skeleton(
                     "is_valid": True,
                     "errors": [],
                 },
+                "query_safety": serialize_query_safety_metadata(query_safety),
                 "sql_execution_status": "failed",
                 "sql_execution_error": error.__class__.__name__,
             },
@@ -330,6 +348,7 @@ def run_sql_pipeline_skeleton(
                     "is_valid": True,
                     "errors": [],
                 },
+                "query_safety": serialize_query_safety_metadata(query_safety),
                 "sql_execution_status": "succeeded",
                 "sql_execution": execution_metadata,
                 "answer_synthesis_status": "failed",
@@ -356,6 +375,7 @@ def run_sql_pipeline_skeleton(
                 "is_valid": True,
                 "errors": [],
             },
+            "query_safety": serialize_query_safety_metadata(query_safety),
             "sql_execution_status": "succeeded",
             "sql_execution": execution_metadata,
             "answer_synthesis_status": "succeeded",

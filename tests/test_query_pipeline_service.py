@@ -138,6 +138,15 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     assert result.metadata["sql_execution_status"] == "succeeded"
     assert result.metadata["answer_synthesis_status"] == "succeeded"
     assert result.metadata["sql_validation"] == {"is_valid": True, "errors": []}
+    assert result.metadata["query_safety"] == {
+        "status": "passed",
+        "checks": {
+            "validation_passed": True,
+            "schema_references_known": True,
+            "dialect_available": True,
+        },
+        "warnings": [],
+    }
     execution_metadata = result.metadata["sql_execution"]
     assert isinstance(execution_metadata, dict)
     assert execution_metadata["columns"] == ["country", "total_revenue"]
@@ -483,6 +492,15 @@ def test_run_sql_pipeline_skeleton_reports_validation_failure(
     assert result.metadata["sql_validation"] == {
         "is_valid": False,
         "errors": ["Only read-only SELECT-style queries are allowed."],
+    }
+    assert result.metadata["query_safety"] == {
+        "status": "skipped",
+        "checks": {
+            "validation_passed": False,
+            "schema_references_known": False,
+            "dialect_available": True,
+        },
+        "warnings": ["SQL validation did not pass."],
     }
 
 
