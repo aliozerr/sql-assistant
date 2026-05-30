@@ -195,6 +195,8 @@ export type DatabaseTableMetadata = {
 
 export type DatabaseSchemaMetadata = {
   tables: DatabaseTableMetadata[];
+  snapshot_source: string | null;
+  schema_hash: string | null;
 };
 
 export type DatabaseRoutineParameterMetadata = {
@@ -214,4 +216,6 @@ export type DatabaseRoutineMetadata = {
 
 export type DatabaseRoutinesMetadata = {
   routines: DatabaseRoutineMetadata[];
+  snapshot_source: string | null;
+  routine_hash: string | null;
 };

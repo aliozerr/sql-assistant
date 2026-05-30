@@ -11,6 +11,7 @@ from sql_assistant.api.routes.workspace_common import (
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.database_connection_service import get_database_connection
@@ -20,6 +21,7 @@ from sql_assistant.platform.models import (
     User,
     WorkspaceRole,
 )
+from sql_assistant.platform.query_memory_embedding_service import ensure_query_memory_embedding
 from sql_assistant.platform.query_memory_service import (
     get_query_memory_candidate,
     list_query_memory_candidates,
@@ -116,6 +118,7 @@ def review_query_memory_candidate_endpoint(
     payload: QueryMemoryCandidateReviewRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> QueryMemoryCandidateResponse:
     """Approve, reject, or reset a query memory candidate."""
 
@@ -140,6 +143,7 @@ def review_query_memory_candidate_endpoint(
         status=payload.status,
         review_note=payload.review_note,
     )
+    embedding = ensure_query_memory_embedding(session, candidate, settings)
     create_audit_log(
         session,
         event_type="query_memory_candidate.reviewed",
@@ -148,6 +152,7 @@ def review_query_memory_candidate_endpoint(
         metadata={
             "query_memory_candidate_id": str(candidate.id),
             "status": candidate.status.value,
+            "embedding_status": embedding.status.value if embedding is not None else None,
         },
     )
     session.commit()

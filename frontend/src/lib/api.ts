@@ -489,9 +489,20 @@ export function discoverDatabaseRoutines(
   accessToken: string,
   workspaceId: string,
   connectionId: string,
+  options: { refresh?: boolean; cacheOnly?: boolean } = {},
 ): Promise<DatabaseRoutinesMetadata> {
+  const params = new URLSearchParams();
+  if (options.refresh) {
+    params.set("refresh", "true");
+  }
+  if (options.cacheOnly) {
+    params.set("cache_only", "true");
+  }
+  const queryString = params.toString();
   return request<DatabaseRoutinesMetadata>(
-    `/workspaces/${workspaceId}/database-connections/${connectionId}/routines`,
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/routines${
+      queryString ? `?${queryString}` : ""
+    }`,
     {
       headers: authHeaders(accessToken),
     },

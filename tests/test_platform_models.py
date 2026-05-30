@@ -11,6 +11,7 @@ from sql_assistant.db.base import Base
 from sql_assistant.platform.models import (
     PlatformRole,
     QueryMemoryCandidateStatus,
+    QueryMemoryEmbeddingStatus,
     User,
     Workspace,
     WorkspaceMember,
@@ -49,6 +50,7 @@ def test_enum_values_use_public_role_values() -> None:
     assert enum_values(PlatformRole) == ["admin", "user"]
     assert enum_values(WorkspaceRole) == ["owner", "admin", "member"]
     assert enum_values(QueryMemoryCandidateStatus) == ["candidate", "approved", "rejected"]
+    assert enum_values(QueryMemoryEmbeddingStatus) == ["pending", "embedded", "failed"]
 
 
 def test_user_email_must_be_unique(session: Session) -> None:

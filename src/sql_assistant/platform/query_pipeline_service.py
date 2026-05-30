@@ -11,6 +11,11 @@ from sqlalchemy.orm import Session
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMMessage
+from sql_assistant.platform.conversation_context_service import (
+    DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT,
+    build_recent_conversation_context,
+    serialize_conversation_context,
+)
 from sql_assistant.platform.database_metadata_service import (
     DatabaseRoutinesMetadata,
     DatabaseSchemaMetadata,
@@ -18,6 +23,7 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_schema,
 )
 from sql_assistant.platform.models import (
+    ChatMessage,
     DatabaseConnection,
     DatabaseProviderType,
     LLMProviderConnection,
@@ -25,6 +31,19 @@ from sql_assistant.platform.models import (
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     execute_readonly_query,
+)
+from sql_assistant.platform.query_memory_retrieval_service import (
+    QueryMemoryRetrievalResult,
+    retrieve_approved_query_memories,
+)
+from sql_assistant.platform.query_safety_service import (
+    evaluate_generated_sql_safety,
+    serialize_query_safety_metadata,
+)
+from sql_assistant.platform.routine_snapshot_service import (
+    create_database_routine_snapshot,
+    deserialize_database_routines_metadata,
+    get_latest_database_routine_snapshot,
 )
 from sql_assistant.platform.schema_snapshot_service import (
     create_database_schema_snapshot,
@@ -71,14 +90,19 @@ def run_sql_pipeline_skeleton(
     database_connection: DatabaseConnection,
     settings: Settings,
     platform_session: Session | None = None,
+    conversation_messages: list[ChatMessage] | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
 ) -> QueryPipelineSkeletonResult:
     """Generate, validate, and safely execute bounded read-only SQL."""
 
     schema_source = "live"
+    routine_source = "live"
     schema_hash: str | None = None
+    routine_hash: str | None = None
     schema: DatabaseSchemaMetadata | None = None
+    routines: DatabaseRoutinesMetadata | None = None
     schema_error: str | None = None
+    routine_error: str | None = None
     if platform_session is not None:
         snapshot = get_latest_database_schema_snapshot(
             platform_session,
@@ -89,6 +113,15 @@ def run_sql_pipeline_skeleton(
             schema = deserialize_database_schema_metadata(snapshot.schema_json)
             schema_hash = snapshot.schema_hash
             schema_source = "snapshot"
+        routine_snapshot = get_latest_database_routine_snapshot(
+            platform_session,
+            database_connection.workspace,
+            database_connection,
+        )
+        if routine_snapshot is not None:
+            routines = deserialize_database_routines_metadata(routine_snapshot.routines_json)
+            routine_hash = routine_snapshot.routine_hash
+            routine_source = "snapshot"
 
     if schema is None:
         schema, schema_error = try_discover_database_schema(database_connection, settings)
@@ -101,13 +134,24 @@ def run_sql_pipeline_skeleton(
             )
             schema_hash = snapshot.schema_hash
 
-    routines, routine_error = try_discover_database_routines(database_connection, settings)
+    if routines is None:
+        routines, routine_error = try_discover_database_routines(database_connection, settings)
+        if routines is not None and platform_session is not None:
+            routine_snapshot = create_database_routine_snapshot(
+                platform_session,
+                database_connection.workspace,
+                database_connection,
+                routines,
+            )
+            routine_hash = routine_snapshot.routine_hash
     base_metadata = _base_metadata(
         database_connection,
         schema_error,
         routine_error,
         schema_source=schema_source,
         schema_hash=schema_hash,
+        routine_source=routine_source,
+        routine_hash=routine_hash,
     )
 
     if schema is None:
@@ -122,11 +166,28 @@ def run_sql_pipeline_skeleton(
     schema_context = serialize_schema_context(schema)
     if schema_hash is None:
         base_metadata["schema_hash"] = hash_text(schema_context)
+        schema_hash = str(base_metadata["schema_hash"])
+    if routine_hash is None and routines is not None:
+        base_metadata["routine_hash"] = hash_text(serialize_routine_context(routines))
+    memory_retrieval = _retrieve_memory_context(
+        platform_session,
+        database_connection,
+        question,
+        settings,
+        schema_hash=schema_hash,
+    )
+    base_metadata["memory_retrieval"] = serialize_memory_retrieval_metadata(memory_retrieval)
+    conversation_context = build_recent_conversation_context(conversation_messages or [])
+    base_metadata["conversation_context"] = serialize_conversation_context_metadata(
+        conversation_context
+    )
     prompt = render_sql_generation_prompt(
         question=question,
         database_connection=database_connection,
         schema=schema,
         routines=routines,
+        memory_context=serialize_memory_context(memory_retrieval),
+        conversation_context=serialize_conversation_context(conversation_context),
     )
 
     try:
@@ -183,6 +244,12 @@ def run_sql_pipeline_skeleton(
     validation = validate_readonly_sql(draft.sql, dialect=dialect)
     sql_hash = hash_sql(draft.sql)
     if not validation.is_valid:
+        query_safety = evaluate_generated_sql_safety(
+            sql=draft.sql,
+            dialect=dialect,
+            schema=schema,
+            validation_passed=False,
+        )
         return QueryPipelineSkeletonResult(
             assistant_content=draft.explanation,
             metadata={
@@ -198,9 +265,16 @@ def run_sql_pipeline_skeleton(
                     "is_valid": False,
                     "errors": validation.errors,
                 },
+                "query_safety": serialize_query_safety_metadata(query_safety),
             },
         )
 
+    query_safety = evaluate_generated_sql_safety(
+        sql=draft.sql,
+        dialect=dialect,
+        schema=schema,
+        validation_passed=True,
+    )
     try:
         execution = execute_readonly_query(
             database_connection,
@@ -226,6 +300,7 @@ def run_sql_pipeline_skeleton(
                     "is_valid": True,
                     "errors": [],
                 },
+                "query_safety": serialize_query_safety_metadata(query_safety),
                 "sql_execution_status": "failed",
                 "sql_execution_error": error.__class__.__name__,
             },
@@ -273,6 +348,7 @@ def run_sql_pipeline_skeleton(
                     "is_valid": True,
                     "errors": [],
                 },
+                "query_safety": serialize_query_safety_metadata(query_safety),
                 "sql_execution_status": "succeeded",
                 "sql_execution": execution_metadata,
                 "answer_synthesis_status": "failed",
@@ -299,6 +375,7 @@ def run_sql_pipeline_skeleton(
                 "is_valid": True,
                 "errors": [],
             },
+            "query_safety": serialize_query_safety_metadata(query_safety),
             "sql_execution_status": "succeeded",
             "sql_execution": execution_metadata,
             "answer_synthesis_status": "succeeded",
@@ -312,6 +389,8 @@ def render_sql_generation_prompt(
     database_connection: DatabaseConnection,
     schema: DatabaseSchemaMetadata,
     routines: DatabaseRoutinesMetadata | None,
+    memory_context: str = "none",
+    conversation_context: str = "none",
 ) -> str:
     """Render the SQL generation prompt with compact metadata context."""
 
@@ -322,9 +401,78 @@ def render_sql_generation_prompt(
             "dialect": database_connection.provider_type.value,
             "schema_context": serialize_schema_context(schema),
             "routine_context": serialize_routine_context(routines),
-            "memory_context": "none",
+            "memory_context": memory_context,
+            "conversation_context": conversation_context,
         },
     )
+
+
+def serialize_memory_context(memory_retrieval: QueryMemoryRetrievalResult) -> str:
+    """Serialize approved query memories for SQL generation prompt context."""
+
+    if not memory_retrieval.matches:
+        return "none"
+    return json.dumps(
+        {
+            "examples": [
+                {
+                    "memory_id": str(match.candidate.id),
+                    "similarity_score": match.score,
+                    "is_strong_match": match.score
+                    >= memory_retrieval.strong_similarity,
+                    "question": match.candidate.question,
+                    "approved_sql": match.candidate.sql,
+                    "explanation": match.candidate.generation_metadata_json.get(
+                        "explanation"
+                    ),
+                    "schema_hash": match.candidate.schema_hash,
+                    "schema_hash_matches": match.schema_hash_matches,
+                    "dialect": match.candidate.database_provider_type.value,
+                }
+                for match in memory_retrieval.matches
+            ],
+            "instruction": "Use these as examples only. Generate fresh SQL and validate it.",
+        },
+        sort_keys=True,
+    )
+
+
+def serialize_memory_retrieval_metadata(
+    memory_retrieval: QueryMemoryRetrievalResult,
+) -> dict[str, object]:
+    """Serialize memory retrieval metadata for assistant message storage."""
+
+    return {
+        "status": memory_retrieval.status,
+        "top_k": memory_retrieval.top_k,
+        "min_similarity": memory_retrieval.min_similarity,
+        "strong_similarity": memory_retrieval.strong_similarity,
+        "matched_memory_ids": [
+            str(match.candidate.id) for match in memory_retrieval.matches
+        ],
+        "matches": [
+            {
+                "id": str(match.candidate.id),
+                "score": match.score,
+                "schema_hash": match.candidate.schema_hash,
+                "schema_hash_matches": match.schema_hash_matches,
+            }
+            for match in memory_retrieval.matches
+        ],
+        "fallback_reason": memory_retrieval.fallback_reason,
+    }
+
+
+def serialize_conversation_context_metadata(
+    conversation_context: list[dict[str, object]],
+) -> dict[str, object]:
+    """Serialize conversation-context usage metadata for assistant message storage."""
+
+    return {
+        "status": "used" if conversation_context else "empty",
+        "message_count": len(conversation_context),
+        "max_messages": DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT,
+    }
 
 
 def render_answer_synthesis_prompt(
@@ -486,6 +634,8 @@ def _base_metadata(
     *,
     schema_source: str,
     schema_hash: str | None,
+    routine_source: str,
+    routine_hash: str | None,
 ) -> dict[str, object]:
     return {
         "database_provider_type": database_connection.provider_type.value,
@@ -493,10 +643,39 @@ def _base_metadata(
         "schema_source": schema_source,
         "schema_hash": schema_hash,
         "routine_discovery_status": "failed" if routine_error else "loaded",
+        "routine_source": routine_source,
+        "routine_hash": routine_hash,
         "schema_error": schema_error,
         "routine_error": routine_error,
         "sql_execution_status": "not_started",
     }
+
+
+def _retrieve_memory_context(
+    platform_session: Session | None,
+    database_connection: DatabaseConnection,
+    question: str,
+    settings: Settings,
+    *,
+    schema_hash: str | None,
+) -> QueryMemoryRetrievalResult:
+    if platform_session is None:
+        return QueryMemoryRetrievalResult(
+            status="not_configured",
+            matches=[],
+            top_k=settings.query_memory_top_k,
+            min_similarity=settings.query_memory_min_similarity,
+            strong_similarity=settings.query_memory_strong_similarity,
+            fallback_reason="platform_session_missing",
+        )
+    return retrieve_approved_query_memories(
+        platform_session,
+        database_connection.workspace,
+        database_connection,
+        question,
+        settings,
+        schema_hash=schema_hash,
+    )
 
 
 def _strip_json_fence(content: str) -> str:

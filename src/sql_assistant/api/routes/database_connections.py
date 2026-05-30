@@ -30,6 +30,12 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_schema,
 )
 from sql_assistant.platform.models import DatabaseConnection, User, WorkspaceRole
+from sql_assistant.platform.routine_snapshot_service import (
+    create_database_routine_snapshot,
+    delete_database_routine_snapshots,
+    deserialize_database_routines_metadata,
+    get_latest_database_routine_snapshot,
+)
 from sql_assistant.platform.schema_snapshot_service import (
     create_database_schema_snapshot,
     delete_database_schema_snapshots,
@@ -75,18 +81,30 @@ def to_database_connection_response(connection: DatabaseConnection) -> DatabaseC
 
 def to_database_schema_metadata_response(
     schema: DatabaseSchemaMetadata,
+    *,
+    snapshot_source: str | None = None,
+    schema_hash: str | None = None,
 ) -> DatabaseSchemaMetadataResponse:
     """Convert discovered database schema metadata into a public response model."""
 
-    return DatabaseSchemaMetadataResponse.model_validate(schema, from_attributes=True)
+    response = DatabaseSchemaMetadataResponse.model_validate(schema, from_attributes=True)
+    response.snapshot_source = snapshot_source
+    response.schema_hash = schema_hash
+    return response
 
 
 def to_database_routines_metadata_response(
     routines: DatabaseRoutinesMetadata,
+    *,
+    snapshot_source: str | None = None,
+    routine_hash: str | None = None,
 ) -> DatabaseRoutinesMetadataResponse:
     """Convert discovered database routine metadata into a public response model."""
 
-    return DatabaseRoutinesMetadataResponse.model_validate(routines, from_attributes=True)
+    response = DatabaseRoutinesMetadataResponse.model_validate(routines, from_attributes=True)
+    response.snapshot_source = snapshot_source
+    response.routine_hash = routine_hash
+    return response
 
 
 @router.post(
@@ -218,7 +236,12 @@ def update_database_connection_endpoint(
             status_code=status.HTTP_409_CONFLICT,
             detail="A database connection with this name already exists.",
         ) from error
-    deleted_snapshot_count = delete_database_schema_snapshots(session, workspace, connection)
+    deleted_schema_snapshot_count = delete_database_schema_snapshots(session, workspace, connection)
+    deleted_routine_snapshot_count = delete_database_routine_snapshots(
+        session,
+        workspace,
+        connection,
+    )
 
     create_audit_log(
         session,
@@ -229,7 +252,8 @@ def update_database_connection_endpoint(
             "database_connection_id": str(connection.id),
             "provider_type": connection.provider_type.value,
             "password_updated": payload.password is not None,
-            "schema_snapshots_deleted": deleted_snapshot_count,
+            "schema_snapshots_deleted": deleted_schema_snapshot_count,
+            "routine_snapshots_deleted": deleted_routine_snapshot_count,
         },
     )
     session.commit()
@@ -359,7 +383,9 @@ def discover_database_schema_endpoint(
         snapshot = get_latest_database_schema_snapshot(session, workspace, connection)
     if snapshot is not None:
         return to_database_schema_metadata_response(
-            deserialize_database_schema_metadata(snapshot.schema_json)
+            deserialize_database_schema_metadata(snapshot.schema_json),
+            snapshot_source="snapshot",
+            schema_hash=snapshot.schema_hash,
         )
     if cache_only:
         raise HTTPException(
@@ -388,7 +414,11 @@ def discover_database_schema_endpoint(
         },
     )
     session.commit()
-    return to_database_schema_metadata_response(schema)
+    return to_database_schema_metadata_response(
+        schema,
+        snapshot_source="live",
+        schema_hash=snapshot.schema_hash,
+    )
 
 
 @router.get(
@@ -401,8 +431,10 @@ def discover_database_routines_endpoint(
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
+    refresh: bool = False,
+    cache_only: bool = False,
 ) -> DatabaseRoutinesMetadataResponse:
-    """Discover stored procedure and function metadata for a database connection."""
+    """Return cached routine metadata, optionally refreshing from the database."""
 
     workspace = get_workspace_or_404(session, workspace_id)
     try:
@@ -419,12 +451,28 @@ def discover_database_routines_endpoint(
             detail="Database connection was not found.",
         )
 
+    snapshot = None
+    if not refresh:
+        snapshot = get_latest_database_routine_snapshot(session, workspace, connection)
+    if snapshot is not None:
+        return to_database_routines_metadata_response(
+            deserialize_database_routines_metadata(snapshot.routines_json),
+            snapshot_source="snapshot",
+            routine_hash=snapshot.routine_hash,
+        )
+    if cache_only:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database routine snapshot was not found.",
+        )
+
     routines, error_message = try_discover_database_routines(connection, settings)
     if routines is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=error_message or "Database routine discovery failed.",
         )
+    snapshot = create_database_routine_snapshot(session, workspace, connection, routines)
 
     create_audit_log(
         session,
@@ -433,8 +481,14 @@ def discover_database_routines_endpoint(
         workspace=workspace,
         metadata={
             "database_connection_id": str(connection.id),
+            "routine_snapshot_id": str(snapshot.id),
+            "routine_hash": snapshot.routine_hash,
             "routine_count": len(routines.routines),
         },
     )
     session.commit()
-    return to_database_routines_metadata_response(routines)
+    return to_database_routines_metadata_response(
+        routines,
+        snapshot_source="live",
+        routine_hash=snapshot.routine_hash,
+    )

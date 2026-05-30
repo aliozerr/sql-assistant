@@ -19,6 +19,7 @@ from sql_assistant.platform.models import (
     ChatMessageRole,
     DatabaseConnection,
     QueryMemoryCandidate,
+    QueryMemoryEmbedding,
     User,
     Workspace,
 )
@@ -242,7 +243,11 @@ def test_query_memory_candidate_review_flow(client: TestClient, session: Session
     assert audit_log.metadata_json == {
         "query_memory_candidate_id": str(candidate.id),
         "status": "approved",
+        "embedding_status": "failed",
     }
+    embedding = session.query(QueryMemoryEmbedding).one()
+    assert embedding.query_memory_candidate_id == candidate.id
+    assert embedding.status.value == "failed"
 
 
 def test_query_memory_candidates_require_workspace_access(

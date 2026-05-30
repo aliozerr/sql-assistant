@@ -95,6 +95,10 @@ Expected:
 - The Discover metadata button is compact and does not stretch the toolbar.
 - Schema and routine panels show empty states before discovery.
 - Successful discovery fills table/routine panels.
+- Schema and routine panels show whether metadata came from a fresh or cached
+  snapshot, plus a short hash.
+- Returning to Metadata after reload/login can show cached schema and routine
+  snapshots without rediscovery.
 - Failed discovery shows a visible error message.
 
 ## Audit Logs
@@ -118,8 +122,10 @@ Expected:
 5. Type a question and press Enter.
 6. Type a multi-line question using Shift+Enter.
 7. Confirm assistant responses can show pipeline badges and SQL trace details.
-8. Clear the session messages.
-9. Delete the session.
+8. Open SQL trace details and confirm Phase 4 context cards can show memory,
+   history, and safety summaries when metadata is present.
+9. Clear the session messages.
+10. Delete the session.
 
 Expected:
 
@@ -128,6 +134,9 @@ Expected:
 - If LLM/database setup is incomplete, setup requirements are shown.
 - Enter sends the message; Shift+Enter keeps a new line in the input.
 - Successful responses show structured result metadata when available.
+- SQL trace details expose generated SQL, result preview, approved-memory usage,
+  recent-history usage, and safety warning summaries when backend metadata is
+  present.
 - Clear removes messages from the selected session without deleting the session.
 - Delete removes the session from the list.
 

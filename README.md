@@ -5,8 +5,9 @@ Provider-agnostic LLM data assistant platform.
 SQL Assistant is a secure, multi-tenant backend for a data assistant product. A
 user signs in, creates or selects a workspace, connects provider/database
 configuration under that workspace, and starts workspace-scoped chat sessions.
-The long-term query engine will use SQL validation plus Vanna-style query memory
-so successful question-SQL examples can be reused safely.
+The query engine generates read-only SQL, validates it, executes bounded
+queries, synthesizes answers, and records approved Vanna-style query memories so
+successful question-SQL examples can be reused safely.
 
 ## What Exists Today
 
@@ -17,26 +18,34 @@ so successful question-SQL examples can be reused safely.
 - Workspace creation, listing, and deletion.
 - Workspace role foundation with owner/admin/member role hierarchy.
 - Workspace-scoped chat session creation, listing, lookup, and deletion.
+- Workspace-scoped chat messages, clear-chat support, and SQL question answering.
 - Workspace-scoped encrypted LLM provider connections.
 - Workspace-scoped encrypted database connections.
 - Provider capability endpoint for frontend connection forms.
-- Database connection testing plus schema and stored routine discovery.
+- Database connection testing plus cached schema and stored routine discovery.
+- Read-only SQL generation, validation, bounded execution, and answer
+  synthesis.
+- Query memory candidate capture, manual approval/rejection, embedding storage,
+  and approved-memory retrieval for SQL generation examples.
+- Bounded recent-conversation context for follow-up questions.
+- Deterministic query safety metadata for schema reference checks.
 - Workspace audit log endpoint for owner/admin users.
 - React/Vite frontend for auth, workspace setup, connections, metadata, audit
-  logs, and chat session shell.
+  logs, chat, SQL trace details, and memory review.
 - PostgreSQL-based internal platform database with Alembic migrations.
 - Local Docker Compose setup for PostgreSQL with pgvector support.
 
-Google OAuth, query memory, and the real SQL execution/generation workflow are
-intentionally not implemented yet.
+Google OAuth, automatic memory approval, pgvector-backed retrieval, direct SQL
+reuse, LLM judge gating, and chart generation are intentionally not implemented
+yet.
 
 ## Architecture
 
 There are two different database concepts:
 
 - Internal platform database: PostgreSQL owned by this application. It stores
-  users, workspaces, refresh tokens, chat sessions, audit logs, and future
-  provider/database connection metadata.
+  users, workspaces, refresh tokens, chat sessions, chat messages, audit logs,
+  provider/database connection metadata, metadata snapshots, and query memory.
 - User-connected databases: external databases connected by users later, such as
   PostgreSQL, MySQL, SQL Server, or SQLite. These are separate from the internal
   platform database.
@@ -168,6 +177,15 @@ GET  /workspaces/{workspace_id}/sessions/{chat_session_id}
 DELETE /workspaces/{workspace_id}/sessions/{chat_session_id}
 ```
 
+Chat messages and questions:
+
+```text
+GET    /workspaces/{workspace_id}/sessions/{chat_session_id}/messages
+POST   /workspaces/{workspace_id}/sessions/{chat_session_id}/messages
+DELETE /workspaces/{workspace_id}/sessions/{chat_session_id}/messages
+POST   /workspaces/{workspace_id}/sessions/{chat_session_id}/ask
+```
+
 Capabilities:
 
 ```text
@@ -198,6 +216,13 @@ Audit logs:
 
 ```text
 GET /workspaces/{workspace_id}/audit-logs
+```
+
+Query memory:
+
+```text
+GET   /workspaces/{workspace_id}/query-memory/candidates
+PATCH /workspaces/{workspace_id}/query-memory/candidates/{candidate_id}
 ```
 
 Users create workspaces explicitly after registration/login. A default workspace

@@ -41,6 +41,14 @@ class QueryMemoryCandidateStatus(StrEnum):
     REJECTED = "rejected"
 
 
+class QueryMemoryEmbeddingStatus(StrEnum):
+    """Embedding lifecycle status for approved query memories."""
+
+    PENDING = "pending"
+    EMBEDDED = "embedded"
+    FAILED = "failed"
+
+
 class LLMProviderType(StrEnum):
     """Supported LLM provider families."""
 
@@ -138,6 +146,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
+    query_memory_embeddings: Mapped[list[QueryMemoryEmbedding]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
     audit_logs: Mapped[list[AuditLog]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
@@ -151,6 +163,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     database_schema_snapshots: Mapped[list[DatabaseSchemaSnapshot]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    database_routine_snapshots: Mapped[list[DatabaseRoutineSnapshot]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -372,7 +388,15 @@ class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="database_connection",
         cascade="all, delete-orphan",
     )
+    routine_snapshots: Mapped[list[DatabaseRoutineSnapshot]] = relationship(
+        back_populates="database_connection",
+        cascade="all, delete-orphan",
+    )
     query_memory_candidates: Mapped[list[QueryMemoryCandidate]] = relationship(
+        back_populates="database_connection",
+        cascade="all, delete-orphan",
+    )
+    query_memory_embeddings: Mapped[list[QueryMemoryEmbedding]] = relationship(
         back_populates="database_connection",
         cascade="all, delete-orphan",
     )
@@ -400,6 +424,31 @@ class DatabaseSchemaSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     workspace: Mapped[Workspace] = relationship(back_populates="database_schema_snapshots")
     database_connection: Mapped[DatabaseConnection] = relationship(
         back_populates="schema_snapshots"
+    )
+
+
+class DatabaseRoutineSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Cached routine metadata snapshot for a workspace database connection."""
+
+    __tablename__ = "database_routine_snapshots"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    database_connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    routine_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    routine_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    routines_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="database_routine_snapshots")
+    database_connection: Mapped[DatabaseConnection] = relationship(
+        back_populates="routine_snapshots"
     )
 
 
@@ -486,4 +535,59 @@ class QueryMemoryCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     assistant_message: Mapped[ChatMessage | None] = relationship(
         foreign_keys=[assistant_message_id],
+    )
+    embedding: Mapped[QueryMemoryEmbedding | None] = relationship(
+        back_populates="query_memory_candidate",
+        cascade="all, delete-orphan",
+    )
+
+
+class QueryMemoryEmbedding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Embedding record used to retrieve approved query memories."""
+
+    __tablename__ = "query_memory_embeddings"
+    __table_args__ = (
+        UniqueConstraint(
+            "query_memory_candidate_id",
+            name="uq_query_memory_embeddings_query_memory_candidate_id",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    database_connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    query_memory_candidate_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("query_memory_candidates.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    embedding_text: Mapped[str] = mapped_column(String(12000), nullable=False)
+    embedding_json: Mapped[list[float]] = mapped_column(JSON, default=list, nullable=False)
+    embedding_provider_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    embedding_dimensions: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[QueryMemoryEmbeddingStatus] = mapped_column(
+        Enum(
+            QueryMemoryEmbeddingStatus,
+            name="query_memory_embedding_status",
+            values_callable=enum_values,
+        ),
+        default=QueryMemoryEmbeddingStatus.PENDING,
+        nullable=False,
+    )
+    error_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="query_memory_embeddings")
+    database_connection: Mapped[DatabaseConnection] = relationship(
+        back_populates="query_memory_embeddings"
+    )
+    query_memory_candidate: Mapped[QueryMemoryCandidate] = relationship(
+        back_populates="embedding"
     )

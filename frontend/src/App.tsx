@@ -660,15 +660,23 @@ function Dashboard({
 
     async function loadCachedMetadata(workspace: Workspace, connectionId: string) {
       try {
-        const schema = await withAuthenticatedSession((accessToken) =>
-          discoverDatabaseSchema(accessToken, workspace.id, connectionId, {
-            cacheOnly: true,
-          }),
-        );
+        const [schema, routines] = await Promise.all([
+          withAuthenticatedSession((accessToken) =>
+            discoverDatabaseSchema(accessToken, workspace.id, connectionId, {
+              cacheOnly: true,
+            }),
+          ),
+          withAuthenticatedSession((accessToken) =>
+            discoverDatabaseRoutines(accessToken, workspace.id, connectionId, {
+              cacheOnly: true,
+            }),
+          ),
+        ]);
         if (!isMounted) {
           return;
         }
         setDatabaseSchema(schema);
+        setDatabaseRoutines(routines);
         setMetadataError(null);
       } catch (error) {
         if (!isMounted) {
@@ -1088,7 +1096,9 @@ function Dashboard({
           }),
         ),
         withAuthenticatedSession((accessToken) =>
-          discoverDatabaseRoutines(accessToken, selectedWorkspace.id, metadataConnectionId),
+          discoverDatabaseRoutines(accessToken, selectedWorkspace.id, metadataConnectionId, {
+            refresh: true,
+          }),
         ),
       ]);
       setDatabaseSchema(schema);
@@ -1234,6 +1244,7 @@ function Dashboard({
         response.assistant_message,
       ]);
       setChatMessageDraft("");
+      await refreshAuditLogs(selectedWorkspace);
       if (activeSection === "memory") {
         await refreshQueryMemoryCandidates(selectedWorkspace);
       }

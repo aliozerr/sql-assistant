@@ -118,6 +118,10 @@ workspace/session/connection events. If the SQLite file does not exist or is not
 readable, the metadata endpoint should return a controlled error response rather
 than an application crash.
 
+The schema response should include `snapshot_source` and `schema_hash`. The
+routines response should include `snapshot_source` and `routine_hash`. A second
+request without `refresh=true` should use the cached snapshot when one exists.
+
 ## 7. Ask A Chat Question
 
 This step requires the LLM provider credentials and SQLite database path to be
@@ -132,7 +136,8 @@ curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION
 
 Expected: the response contains both `user_message` and `assistant_message`.
 For successful read-only SQL runs, assistant metadata includes
-`query_pipeline_status`, `sql_generation`, `sql_validation`,
+`query_pipeline_status`, `schema_source`, `schema_hash`, `memory_retrieval`,
+`conversation_context`, `sql_generation`, `sql_validation`, `query_safety`,
 `sql_execution_status`, and `sql_execution`.
 
 ## 8. Review Query Memory Candidates
@@ -163,3 +168,24 @@ curl -s -X PATCH http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/can
 Expected: candidate list returns secretless question, SQL, answer, generation
 metadata, execution metadata, and review metadata. The review PATCH returns the
 updated status and creates a `query_memory_candidate.reviewed` audit event.
+When embedding provider settings are not configured, approval should still
+succeed and the audit metadata may report `embedding_status` as `failed`.
+
+## 9. Phase 4 Metadata Checks
+
+After asking at least one question, fetch messages:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/messages \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: assistant message metadata is secretless and includes:
+
+- `memory_retrieval.status`
+- `conversation_context.status`
+- `query_safety.status`
+- `schema_source` and `schema_hash`
+
+If no approved embedded memory exists, `memory_retrieval.status` should be a
+cold-start value such as `no_embedding`, `no_match`, or `not_configured`.

@@ -1196,6 +1196,25 @@ h3 {
   margin-bottom: 14px;
 }
 
+.metadata-snapshot-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 14px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.metadata-snapshot-meta strong {
+  color: var(--text);
+  font-family:
+    "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+  font-size: 0.76rem;
+  text-transform: none;
+}
+
 .schema-list,
 .routine-list {
   display: grid;
@@ -1805,6 +1824,63 @@ h3 {
 
 .chat-query-trace li strong {
   font-weight: 900;
+}
+
+.chat-trace-insights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.chat-trace-insight {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid #dbe4f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #344258;
+}
+
+.chat-trace-insight strong,
+.chat-trace-insight span,
+.chat-trace-insight small {
+  overflow-wrap: anywhere;
+  color: inherit;
+  font-size: 0.76rem;
+  text-transform: none;
+}
+
+.chat-trace-insight strong {
+  font-weight: 900;
+}
+
+.chat-trace-insight span {
+  font-weight: 800;
+}
+
+.chat-trace-insight small {
+  color: var(--muted);
+  font-weight: 750;
+}
+
+.chat-trace-insight.success {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.chat-trace-insight.warning {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.chat-trace-insight.danger {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b42318;
 }
 
 .memory-toolbar {
