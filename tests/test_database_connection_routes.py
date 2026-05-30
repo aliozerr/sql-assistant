@@ -13,7 +13,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.models import AuditLog, DatabaseSchemaSnapshot
+from sql_assistant.platform.models import AuditLog, DatabaseRoutineSnapshot, DatabaseSchemaSnapshot
 
 
 @pytest.fixture
@@ -219,6 +219,7 @@ def test_update_database_connection_keeps_password_when_password_is_null(
         "provider_type": "postgresql",
         "password_updated": False,
         "schema_snapshots_deleted": 0,
+        "routine_snapshots_deleted": 0,
     }
 
 
@@ -272,6 +273,58 @@ def test_update_database_connection_invalidates_schema_snapshots(
     assert session.query(DatabaseSchemaSnapshot).count() == 0
     audit_log = session.query(AuditLog).filter_by(event_type="database_connection.updated").one()
     assert audit_log.metadata_json["schema_snapshots_deleted"] == 1
+    assert audit_log.metadata_json["routine_snapshots_deleted"] == 0
+
+
+def test_update_database_connection_invalidates_routine_snapshots(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    first_database_path = tmp_path / "first.db"
+    first_database_path.touch()
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(first_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+    routines_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        headers=auth_headers(token),
+    )
+
+    second_database_path = tmp_path / "second.db"
+    second_database_path.touch()
+    update_response = client.patch(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(second_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    cache_only_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        params={"cache_only": "true"},
+        headers=auth_headers(token),
+    )
+
+    assert routines_response.status_code == 200
+    assert update_response.status_code == 200
+    assert cache_only_response.status_code == 404
+    assert session.query(DatabaseRoutineSnapshot).count() == 0
+    audit_log = session.query(AuditLog).filter_by(event_type="database_connection.updated").one()
+    assert audit_log.metadata_json["schema_snapshots_deleted"] == 0
+    assert audit_log.metadata_json["routine_snapshots_deleted"] == 1
 
 
 def test_update_database_connection_rejects_duplicate_name(client: TestClient) -> None:
@@ -664,16 +717,102 @@ def test_discover_database_routines_returns_empty_list_for_sqlite(
     )
 
     assert response.status_code == 200
-    assert response.json() == {"routines": []}
     audit_log = (
         session.query(AuditLog)
         .filter_by(event_type="database_connection.routines_discovered")
         .one()
     )
+    routine_snapshot = session.query(DatabaseRoutineSnapshot).one()
+    assert response.json() == {
+        "routines": [],
+        "snapshot_source": "live",
+        "routine_hash": routine_snapshot.routine_hash,
+    }
     assert audit_log.metadata_json == {
         "database_connection_id": database_connection_id,
+        "routine_snapshot_id": str(routine_snapshot.id),
+        "routine_hash": routine_snapshot.routine_hash,
         "routine_count": 0,
     }
+    assert routine_snapshot.routine_count == 0
+    assert routine_snapshot.routines_json == {"routines": []}
+
+
+def test_discover_database_routines_returns_cached_snapshot_without_refresh(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    first_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        headers=auth_headers(token),
+    )
+    second_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        headers=auth_headers(token),
+    )
+    refresh_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        params={"refresh": "true"},
+        headers=auth_headers(token),
+    )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert refresh_response.status_code == 200
+    assert second_response.json()["routines"] == []
+    assert second_response.json()["snapshot_source"] == "snapshot"
+    assert session.query(DatabaseRoutineSnapshot).count() == 2
+
+
+def test_discover_database_routines_cache_only_returns_404_without_snapshot(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        params={"cache_only": "true"},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Database routine snapshot was not found."
 
 
 def test_discover_database_routines_returns_404_for_missing_connection(

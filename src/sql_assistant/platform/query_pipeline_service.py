@@ -26,6 +26,11 @@ from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     execute_readonly_query,
 )
+from sql_assistant.platform.routine_snapshot_service import (
+    create_database_routine_snapshot,
+    deserialize_database_routines_metadata,
+    get_latest_database_routine_snapshot,
+)
 from sql_assistant.platform.schema_snapshot_service import (
     create_database_schema_snapshot,
     deserialize_database_schema_metadata,
@@ -76,9 +81,13 @@ def run_sql_pipeline_skeleton(
     """Generate, validate, and safely execute bounded read-only SQL."""
 
     schema_source = "live"
+    routine_source = "live"
     schema_hash: str | None = None
+    routine_hash: str | None = None
     schema: DatabaseSchemaMetadata | None = None
+    routines: DatabaseRoutinesMetadata | None = None
     schema_error: str | None = None
+    routine_error: str | None = None
     if platform_session is not None:
         snapshot = get_latest_database_schema_snapshot(
             platform_session,
@@ -89,6 +98,15 @@ def run_sql_pipeline_skeleton(
             schema = deserialize_database_schema_metadata(snapshot.schema_json)
             schema_hash = snapshot.schema_hash
             schema_source = "snapshot"
+        routine_snapshot = get_latest_database_routine_snapshot(
+            platform_session,
+            database_connection.workspace,
+            database_connection,
+        )
+        if routine_snapshot is not None:
+            routines = deserialize_database_routines_metadata(routine_snapshot.routines_json)
+            routine_hash = routine_snapshot.routine_hash
+            routine_source = "snapshot"
 
     if schema is None:
         schema, schema_error = try_discover_database_schema(database_connection, settings)
@@ -101,13 +119,24 @@ def run_sql_pipeline_skeleton(
             )
             schema_hash = snapshot.schema_hash
 
-    routines, routine_error = try_discover_database_routines(database_connection, settings)
+    if routines is None:
+        routines, routine_error = try_discover_database_routines(database_connection, settings)
+        if routines is not None and platform_session is not None:
+            routine_snapshot = create_database_routine_snapshot(
+                platform_session,
+                database_connection.workspace,
+                database_connection,
+                routines,
+            )
+            routine_hash = routine_snapshot.routine_hash
     base_metadata = _base_metadata(
         database_connection,
         schema_error,
         routine_error,
         schema_source=schema_source,
         schema_hash=schema_hash,
+        routine_source=routine_source,
+        routine_hash=routine_hash,
     )
 
     if schema is None:
@@ -122,6 +151,8 @@ def run_sql_pipeline_skeleton(
     schema_context = serialize_schema_context(schema)
     if schema_hash is None:
         base_metadata["schema_hash"] = hash_text(schema_context)
+    if routine_hash is None and routines is not None:
+        base_metadata["routine_hash"] = hash_text(serialize_routine_context(routines))
     prompt = render_sql_generation_prompt(
         question=question,
         database_connection=database_connection,
@@ -486,6 +517,8 @@ def _base_metadata(
     *,
     schema_source: str,
     schema_hash: str | None,
+    routine_source: str,
+    routine_hash: str | None,
 ) -> dict[str, object]:
     return {
         "database_provider_type": database_connection.provider_type.value,
@@ -493,6 +526,8 @@ def _base_metadata(
         "schema_source": schema_source,
         "schema_hash": schema_hash,
         "routine_discovery_status": "failed" if routine_error else "loaded",
+        "routine_source": routine_source,
+        "routine_hash": routine_hash,
         "schema_error": schema_error,
         "routine_error": routine_error,
         "sql_execution_status": "not_started",

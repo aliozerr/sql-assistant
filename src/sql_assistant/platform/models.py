@@ -154,6 +154,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
+    database_routine_snapshots: Mapped[list[DatabaseRoutineSnapshot]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
 
 
 class WorkspaceMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -372,6 +376,10 @@ class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="database_connection",
         cascade="all, delete-orphan",
     )
+    routine_snapshots: Mapped[list[DatabaseRoutineSnapshot]] = relationship(
+        back_populates="database_connection",
+        cascade="all, delete-orphan",
+    )
     query_memory_candidates: Mapped[list[QueryMemoryCandidate]] = relationship(
         back_populates="database_connection",
         cascade="all, delete-orphan",
@@ -400,6 +408,31 @@ class DatabaseSchemaSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     workspace: Mapped[Workspace] = relationship(back_populates="database_schema_snapshots")
     database_connection: Mapped[DatabaseConnection] = relationship(
         back_populates="schema_snapshots"
+    )
+
+
+class DatabaseRoutineSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Cached routine metadata snapshot for a workspace database connection."""
+
+    __tablename__ = "database_routine_snapshots"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    database_connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    routine_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    routine_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    routines_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="database_routine_snapshots")
+    database_connection: Mapped[DatabaseConnection] = relationship(
+        back_populates="routine_snapshots"
     )
 
 

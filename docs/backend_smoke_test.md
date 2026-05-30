@@ -118,6 +118,10 @@ workspace/session/connection events. If the SQLite file does not exist or is not
 readable, the metadata endpoint should return a controlled error response rather
 than an application crash.
 
+The schema response should include `snapshot_source` and `schema_hash`. The
+routines response should include `snapshot_source` and `routine_hash`. A second
+request without `refresh=true` should use the cached snapshot when one exists.
+
 ## 7. Ask A Chat Question
 
 This step requires the LLM provider credentials and SQLite database path to be

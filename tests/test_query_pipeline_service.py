@@ -13,6 +13,9 @@ from sql_assistant.db.base import Base
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult
 from sql_assistant.platform.database_connection_service import create_database_connection
 from sql_assistant.platform.database_metadata_service import (
+    DatabaseRoutineMetadata,
+    DatabaseRoutineParameterMetadata,
+    DatabaseRoutinesMetadata,
     DatabaseSchemaMetadata,
     DatabaseTableMetadata,
 )
@@ -31,6 +34,7 @@ from sql_assistant.platform.query_pipeline_service import (
     render_answer_synthesis_prompt,
     run_sql_pipeline_skeleton,
 )
+from sql_assistant.platform.routine_snapshot_service import create_database_routine_snapshot
 from sql_assistant.platform.schema_snapshot_service import create_database_schema_snapshot
 from sql_assistant.platform.service import create_workspace
 
@@ -201,6 +205,93 @@ def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(
     assert result.metadata["query_pipeline_status"] == "answered"
     assert result.metadata["schema_source"] == "snapshot"
     assert result.metadata["schema_hash"] == snapshot.schema_hash
+
+
+def test_run_sql_pipeline_skeleton_uses_cached_routine_snapshot(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    snapshot = create_database_routine_snapshot(
+        session,
+        workspace,
+        database_connection,
+        routines=DatabaseRoutinesMetadata(
+            routines=[
+                DatabaseRoutineMetadata(
+                    schema_name=None,
+                    name="top_countries",
+                    routine_type="FUNCTION",
+                    return_type="TEXT",
+                    parameters=[
+                        DatabaseRoutineParameterMetadata(
+                            name="limit_count",
+                            data_type="integer",
+                            mode="IN",
+                            ordinal_position=1,
+                        )
+                    ],
+                )
+            ]
+        ),
+    )
+    seen_prompts: list[str] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        """Return deterministic SQL and answer responses for routine snapshot tests."""
+
+        if request.response_format == "json":
+            seen_prompts.append(request.messages[1].content)
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                )
+            )
+        return LLMChatResult(content="TR")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["routine_source"] == "snapshot"
+    assert result.metadata["routine_hash"] == snapshot.routine_hash
+    assert "top_countries" in seen_prompts[0]
 
 
 def test_run_sql_pipeline_skeleton_reports_validation_failure(

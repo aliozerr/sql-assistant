@@ -276,6 +276,8 @@ class DatabaseSchemaMetadataResponse(BaseModel):
     """Database schema metadata returned by schema discovery endpoints."""
 
     tables: list[DatabaseTableMetadataResponse]
+    snapshot_source: str | None = None
+    schema_hash: str | None = None
 
 
 class DatabaseRoutineParameterMetadataResponse(BaseModel):
@@ -301,6 +303,8 @@ class DatabaseRoutinesMetadataResponse(BaseModel):
     """Database routine metadata returned by routine discovery endpoints."""
 
     routines: list[DatabaseRoutineMetadataResponse]
+    snapshot_source: str | None = None
+    routine_hash: str | None = None
 
 
 class ConnectionFieldCapabilityResponse(BaseModel):
