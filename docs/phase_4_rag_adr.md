@@ -51,8 +51,8 @@ EMBEDDING_BASE_URL=
 EMBEDDING_MODEL=text-embedding-3-small
 EMBEDDING_DIMENSIONS=1536
 QUERY_MEMORY_TOP_K=5
-QUERY_MEMORY_MIN_SIMILARITY=0.60
-QUERY_MEMORY_STRONG_SIMILARITY=0.95
+QUERY_MEMORY_MIN_SIMILARITY=0.70
+QUERY_MEMORY_STRONG_SIMILARITY=0.90
 ```
 
 Local/test behavior:
@@ -154,22 +154,37 @@ Schema hash policy:
 
 ## Similarity Thresholds
 
-Use conservative defaults:
+Similarity decisions should use an application-level normalized score in the
+`0.0` to `1.0` range. If the vector backend returns distance, convert it before
+threshold checks. For cosine distance, use:
+
+```text
+similarity = 1 - distance
+```
+
+Use conservative initial defaults:
 
 - `top_k = 5`
-- `min_similarity = 0.60`
-- `strong_similarity = 0.95`
+- `min_similarity = 0.70`
+- `strong_similarity = 0.90`
 
 Behavior:
 
-- `score >= 0.95`: strong example. Include near the top of `memory_context`,
+- `score >= 0.90`: strong example. Include near the top of `memory_context`,
   but still generate fresh SQL and run validation.
-- `0.60 <= score < 0.95`: normal example. Include as few-shot context.
-- `score < 0.60`: exclude from prompt context.
+- `0.70 <= score < 0.90`: normal example. Include as few-shot context.
+- `score < 0.70`: exclude from prompt context.
 - No qualifying match: use `memory_context = none`.
 
 The system should never directly execute prior SQL just because the score is
 high.
+
+Tuning rule:
+
+- If good examples are often missed, lower `min_similarity` toward `0.60`.
+- If wrong examples leak into prompts, raise `min_similarity` toward `0.75` or
+  `0.80`.
+- Lower `strong_similarity` only after observing real high-quality matches.
 
 ## Prompt Placement
 
@@ -202,8 +217,8 @@ Assistant message metadata should include a `memory_retrieval` object:
 {
   "status": "used",
   "top_k": 5,
-  "min_similarity": 0.6,
-  "strong_similarity": 0.95,
+  "min_similarity": 0.7,
+  "strong_similarity": 0.9,
   "matched_memory_ids": ["..."],
   "matches": [
     {
