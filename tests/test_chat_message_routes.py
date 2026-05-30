@@ -1,0 +1,547 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from sql_assistant.api.app import create_app
+from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.db.base import Base
+from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.models import AuditLog, QueryMemoryCandidate
+from sql_assistant.platform.query_pipeline_service import QueryPipelineSkeletonResult
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(
+        app_env="test",
+        jwt_secret_key="test-secret-with-at-least-32-bytes",
+        email_from_address=None,
+        smtp_host=None,
+    )
+
+
+@pytest.fixture
+def client(session: Session, settings: Settings) -> Generator[TestClient]:
+    app = create_app()
+
+    def override_db_session() -> Generator[Session]:
+        yield session
+
+    def override_settings() -> Settings:
+        return settings
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_settings] = override_settings
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def register_and_get_token(client: TestClient, email: str) -> str:
+    """Register a user and return its access token."""
+
+    response = client.post(
+        "/auth/register",
+        json={"email": email, "password": "Correct-password1!"},
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["access_token"])
+
+
+def auth_headers(token: str) -> dict[str, str]:
+    """Return authorization headers for a bearer token."""
+
+    return {"Authorization": f"Bearer {token}"}
+
+
+def create_workspace(client: TestClient, token: str, name: str) -> dict[str, str]:
+    """Create a workspace and return the response body."""
+
+    response = client.post(
+        "/workspaces",
+        json={"name": name},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def create_chat_session(
+    client: TestClient,
+    token: str,
+    workspace_id: str,
+    title: str,
+) -> dict[str, str]:
+    """Create a chat session and return the response body."""
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/sessions",
+        json={"title": title},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def create_chat_message(
+    client: TestClient,
+    token: str,
+    workspace_id: str,
+    chat_session_id: str,
+    content: str,
+) -> dict[str, str]:
+    """Create a chat message and return the response body."""
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/sessions/{chat_session_id}/messages",
+        json={"content": content},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def create_llm_provider_connection(
+    client: TestClient,
+    token: str,
+    workspace_id: str,
+    name: str,
+) -> dict[str, str]:
+    """Create an LLM provider connection and return the response body."""
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/llm-providers",
+        json={
+            "name": name,
+            "provider_type": "openai",
+            "api_key": "secret",
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def create_database_connection(
+    client: TestClient,
+    token: str,
+    workspace_id: str,
+    name: str,
+) -> dict[str, str]:
+    """Create a database connection and return the response body."""
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/database-connections",
+        json={
+            "name": name,
+            "provider_type": "sqlite",
+            "database_name": "/tmp/sql-assistant-test.db",
+        },
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def test_create_chat_message_requires_authentication(client: TestClient) -> None:
+    response = client.post(
+        "/workspaces/00000000-0000-0000-0000-000000000000"
+        "/sessions/00000000-0000-0000-0000-000000000000/messages",
+        json={"content": "Show revenue"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_create_chat_message_returns_user_message(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        json={"content": "  Show revenue by country  "},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["workspace_id"] == workspace["id"]
+    assert body["chat_session_id"] == chat_session["id"]
+    assert body["role"] == "user"
+    assert body["content"] == "Show revenue by country"
+    assert body["metadata"] == {}
+    assert body["created_at"]
+    assert body["updated_at"]
+
+
+def test_create_chat_message_rejects_blank_content(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        json={"content": ""},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_chat_message_rejects_whitespace_content(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        json={"content": "   "},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_chat_message_returns_404_for_other_users_session(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    other_chat_session = create_chat_session(
+        client,
+        second_token,
+        second_workspace["id"],
+        "Other",
+    )
+
+    response = client.post(
+        f"/workspaces/{first_workspace['id']}/sessions/{other_chat_session['id']}/messages",
+        json={"content": "Show revenue"},
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 404
+
+
+def test_list_chat_messages_returns_current_user_session_messages(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    first_chat_session = create_chat_session(
+        client,
+        first_token,
+        first_workspace["id"],
+        "Revenue",
+    )
+    second_chat_session = create_chat_session(
+        client,
+        second_token,
+        second_workspace["id"],
+        "Other",
+    )
+    create_chat_message(
+        client,
+        first_token,
+        first_workspace["id"],
+        first_chat_session["id"],
+        "First",
+    )
+    create_chat_message(
+        client,
+        first_token,
+        first_workspace["id"],
+        first_chat_session["id"],
+        "Second",
+    )
+    create_chat_message(
+        client,
+        second_token,
+        second_workspace["id"],
+        second_chat_session["id"],
+        "Other",
+    )
+
+    response = client.get(
+        f"/workspaces/{first_workspace['id']}/sessions/{first_chat_session['id']}/messages",
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 200
+    assert [message["content"] for message in response.json()] == ["First", "Second"]
+
+
+def test_list_chat_messages_rejects_workspace_non_member(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, first_token, "Ada Analytics")
+    chat_session = create_chat_session(client, first_token, workspace["id"], "Revenue")
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(second_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_clear_chat_messages_deletes_session_messages_and_logs_audit(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    create_chat_message(client, token, workspace["id"], chat_session["id"], "First")
+    create_chat_message(client, token, workspace["id"], chat_session["id"], "Second")
+
+    response = client.delete(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(token),
+    )
+    list_response = client.get(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 204
+    assert list_response.json() == []
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="chat_session.messages_cleared")
+        .one()
+    )
+    assert audit_log.metadata_json == {
+        "chat_session_id": chat_session["id"],
+        "deleted_message_count": 2,
+    }
+
+
+def test_clear_chat_messages_rejects_workspace_non_member(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, first_token, "Ada Analytics")
+    chat_session = create_chat_session(client, first_token, workspace["id"], "Revenue")
+
+    response = client.delete(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(second_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_run_sql_pipeline_skeleton(**_kwargs: object) -> QueryPipelineSkeletonResult:
+        return QueryPipelineSkeletonResult(
+            assistant_content="TR has 120 revenue.",
+            metadata={
+                "query_pipeline_status": "answered",
+                "schema_hash": "schema-hash-123",
+                "sql_generation": {
+                    "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+                    "sql_hash": "sql-hash-123",
+                    "confidence": 0.82,
+                    "explanation": "Aggregates revenue by country.",
+                },
+                "sql_validation": {"is_valid": True, "errors": []},
+                "sql_execution_status": "succeeded",
+                "sql_execution": {
+                    "columns": ["country", "revenue"],
+                    "rows": [{"country": "TR", "revenue": 120}],
+                    "row_count": 1,
+                    "row_limit": 100,
+                    "duration_ms": 12,
+                },
+                "answer_synthesis_status": "succeeded",
+            },
+        )
+
+    monkeypatch.setattr(
+        "sql_assistant.api.routes.chat_messages.run_sql_pipeline_skeleton",
+        fake_run_sql_pipeline_skeleton,
+    )
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(client, token, workspace["id"], "OpenAI")
+    database_connection = create_database_connection(client, token, workspace["id"], "SQLite")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "  Show revenue by country  ",
+            "llm_provider_connection_id": llm_connection["id"],
+            "database_connection_id": database_connection["id"],
+        },
+        headers=auth_headers(token),
+    )
+    list_response = client.get(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["user_message"]["role"] == "user"
+    assert body["user_message"]["content"] == "Show revenue by country"
+    assert body["user_message"]["metadata"] == {
+        "llm_provider_connection_id": llm_connection["id"],
+        "database_connection_id": database_connection["id"],
+        "query_pipeline_status": "pending",
+    }
+    assert body["assistant_message"]["role"] == "assistant"
+    assert body["assistant_message"]["content"] == "TR has 120 revenue."
+    assert body["assistant_message"]["metadata"] == {
+        "llm_provider_connection_id": llm_connection["id"],
+        "database_connection_id": database_connection["id"],
+        "query_pipeline_status": "answered",
+        "schema_hash": "schema-hash-123",
+        "sql_generation": {
+            "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+            "sql_hash": "sql-hash-123",
+            "confidence": 0.82,
+            "explanation": "Aggregates revenue by country.",
+        },
+        "sql_validation": {"is_valid": True, "errors": []},
+        "sql_execution_status": "succeeded",
+        "sql_execution": {
+            "columns": ["country", "revenue"],
+            "rows": [{"country": "TR", "revenue": 120}],
+            "row_count": 1,
+            "row_limit": 100,
+            "duration_ms": 12,
+        },
+        "answer_synthesis_status": "succeeded",
+    }
+    audit_log = session.query(AuditLog).filter_by(event_type="chat_query.completed").one()
+    query_memory_candidate = session.query(QueryMemoryCandidate).one()
+    assert audit_log.metadata_json == {
+        "user_message_id": body["user_message"]["id"],
+        "assistant_message_id": body["assistant_message"]["id"],
+        "llm_provider_connection_id": llm_connection["id"],
+        "database_connection_id": database_connection["id"],
+        "query_pipeline_status": "answered",
+        "generated_sql_hash": "sql-hash-123",
+        "validation_status": True,
+        "execution_status": "succeeded",
+        "duration_ms": 12,
+        "row_count": 1,
+        "query_memory_candidate_id": str(query_memory_candidate.id),
+    }
+    assert query_memory_candidate.question == "Show revenue by country"
+    assert query_memory_candidate.sql_hash == "sql-hash-123"
+    assert query_memory_candidate.schema_hash == "schema-hash-123"
+    assert query_memory_candidate.execution_metadata_json == {
+        "columns": ["country", "revenue"],
+        "row_count": 1,
+        "row_limit": 100,
+        "duration_ms": 12,
+    }
+    assert [message["role"] for message in list_response.json()] == ["user", "assistant"]
+
+
+def test_ask_chat_question_rejects_blank_question(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(client, token, workspace["id"], "OpenAI")
+    database_connection = create_database_connection(client, token, workspace["id"], "SQLite")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "   ",
+            "llm_provider_connection_id": llm_connection["id"],
+            "database_connection_id": database_connection["id"],
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_ask_chat_question_rejects_provider_from_another_workspace(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    chat_session = create_chat_session(client, first_token, first_workspace["id"], "Revenue")
+    other_llm_connection = create_llm_provider_connection(
+        client,
+        second_token,
+        second_workspace["id"],
+        "OpenAI",
+    )
+    database_connection = create_database_connection(
+        client,
+        first_token,
+        first_workspace["id"],
+        "SQLite",
+    )
+
+    response = client.post(
+        f"/workspaces/{first_workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "Show revenue",
+            "llm_provider_connection_id": other_llm_connection["id"],
+            "database_connection_id": database_connection["id"],
+        },
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "LLM provider connection was not found."
+
+
+def test_ask_chat_question_rejects_database_from_another_workspace(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    first_workspace = create_workspace(client, first_token, "Ada Analytics")
+    second_workspace = create_workspace(client, second_token, "Grace Analytics")
+    chat_session = create_chat_session(client, first_token, first_workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(
+        client,
+        first_token,
+        first_workspace["id"],
+        "OpenAI",
+    )
+    other_database_connection = create_database_connection(
+        client,
+        second_token,
+        second_workspace["id"],
+        "SQLite",
+    )
+
+    response = client.post(
+        f"/workspaces/{first_workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "Show revenue",
+            "llm_provider_connection_id": llm_connection["id"],
+            "database_connection_id": other_database_connection["id"],
+        },
+        headers=auth_headers(first_token),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Database connection was not found."

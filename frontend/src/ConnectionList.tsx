@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 
 import type { ConnectionTestResponse } from "./types";
 
@@ -15,6 +15,7 @@ type ConnectionListProps = {
   emptyText: string;
   items: ConnectionListItem[];
   onDelete: (connectionId: string, connectionName: string) => void;
+  onEdit: (connectionId: string) => void;
   onTest: (connectionId: string) => void;
 };
 
@@ -22,6 +23,7 @@ export function ConnectionList({
   emptyText,
   items,
   onDelete,
+  onEdit,
   onTest,
 }: ConnectionListProps) {
   if (items.length === 0) {
@@ -46,15 +48,26 @@ export function ConnectionList({
               >
                 {item.isTesting ? "Testing" : "Test"}
               </button>
-              <button
-                aria-label={`Delete ${item.label}`}
-                className="connection-delete-button"
-                disabled={item.isDeleting}
-                onClick={() => onDelete(item.id, item.label)}
-                type="button"
-              >
-                <Trash2 size={15} />
-              </button>
+              <div className="connection-row-secondary-actions">
+                <button
+                  aria-label={`Edit ${item.label}`}
+                  className="connection-icon-button"
+                  disabled={item.isDeleting}
+                  onClick={() => onEdit(item.id)}
+                  type="button"
+                >
+                  <Pencil size={15} />
+                </button>
+                <button
+                  aria-label={`Delete ${item.label}`}
+                  className="connection-icon-button danger"
+                  disabled={item.isDeleting}
+                  onClick={() => onDelete(item.id, item.label)}
+                  type="button"
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
             </div>
           </div>
           {item.result ? (

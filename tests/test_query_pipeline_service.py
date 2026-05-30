@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from sql_assistant.auth.service import create_user
+from sql_assistant.core.config import Settings
+from sql_assistant.db.base import Base
+from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult
+from sql_assistant.platform.database_connection_service import create_database_connection
+from sql_assistant.platform.database_metadata_service import (
+    DatabaseSchemaMetadata,
+    DatabaseTableMetadata,
+)
+from sql_assistant.platform.llm_provider_service import create_llm_provider_connection
+from sql_assistant.platform.models import (
+    DatabaseProviderType,
+    LLMProviderConnection,
+    LLMProviderType,
+)
+from sql_assistant.platform.query_execution_service import (
+    ReadOnlyQueryExecutionError,
+    execute_readonly_query,
+)
+from sql_assistant.platform.query_pipeline_service import (
+    parse_sql_generation_response,
+    render_answer_synthesis_prompt,
+    run_sql_pipeline_skeleton,
+)
+from sql_assistant.platform.schema_snapshot_service import create_database_schema_snapshot
+from sql_assistant.platform.service import create_workspace
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE orders (
+                    id INTEGER PRIMARY KEY,
+                    country TEXT NOT NULL,
+                    revenue NUMERIC NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text("INSERT INTO orders (country, revenue) VALUES ('TR', 120), ('US', 80)")
+        )
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    seen_requests: list[LLMChatRequest] = []
+
+    def fake_send_chat(
+        connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        assert str(connection.id) == str(llm_connection.id)
+        seen_requests.append(request)
+        if len(seen_requests) == 2:
+            return LLMChatResult(content="TR has 120 total revenue and US has 80 total revenue.")
+        return LLMChatResult(
+            content=(
+                '{"sql":"SELECT country, revenue AS total_revenue FROM orders '
+                'ORDER BY country DESC","confidence":0.91,'
+                '"explanation":"Lists revenue by country."}'
+            )
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="Show revenue by country",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        send_llm_chat=fake_send_chat,
+    )
+
+    sql_generation_request = seen_requests[0]
+    answer_synthesis_request = seen_requests[1]
+    assert "orders" in sql_generation_request.messages[1].content
+    assert "TR" in answer_synthesis_request.messages[1].content
+    assert "total_revenue" in answer_synthesis_request.messages[1].content
+    assert result.assistant_content == "TR has 120 total revenue and US has 80 total revenue."
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert isinstance(result.metadata["schema_hash"], str)
+    assert result.metadata["sql_execution_status"] == "succeeded"
+    assert result.metadata["answer_synthesis_status"] == "succeeded"
+    assert result.metadata["sql_validation"] == {"is_valid": True, "errors": []}
+    execution_metadata = result.metadata["sql_execution"]
+    assert isinstance(execution_metadata, dict)
+    assert execution_metadata["columns"] == ["country", "total_revenue"]
+    assert execution_metadata["rows"] == [
+        {"country": "US", "total_revenue": 80},
+        {"country": "TR", "total_revenue": 120},
+    ]
+    assert execution_metadata["row_count"] == 2
+    assert execution_metadata["row_limit"] == 100
+    assert isinstance(execution_metadata["duration_ms"], int)
+
+
+def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    snapshot = create_database_schema_snapshot(
+        session,
+        workspace,
+        database_connection,
+        schema=DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+    )
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        """Return deterministic SQL and answer responses for snapshot tests."""
+
+        if request.response_format == "json":
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                )
+            )
+        return LLMChatResult(content="TR")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["schema_source"] == "snapshot"
+    assert result.metadata["schema_hash"] == snapshot.schema_hash
+
+
+def test_run_sql_pipeline_skeleton_reports_validation_failure(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY)"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    result = run_sql_pipeline_skeleton(
+        question="Delete old orders",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        send_llm_chat=lambda *_args: LLMChatResult(
+            content='{"sql":"DELETE FROM orders","confidence":0.4,"explanation":"Deletes orders."}'
+        ),
+    )
+
+    assert result.metadata["query_pipeline_status"] == "validation_failed"
+    assert result.metadata["sql_execution_status"] == "not_started"
+    assert result.metadata["sql_validation"] == {
+        "is_valid": False,
+        "errors": ["Only read-only SELECT-style queries are allowed."],
+    }
+
+
+def test_parse_sql_generation_response_accepts_json_fence() -> None:
+    draft = parse_sql_generation_response(
+        """
+        ```json
+        {"sql": null, "confidence": 0.2, "explanation": "Missing customer table."}
+        ```
+        """
+    )
+
+    assert draft.sql is None
+    assert draft.confidence == 0.2
+    assert draft.explanation == "Missing customer table."
+
+
+def test_render_answer_synthesis_prompt_includes_result_and_execution_context() -> None:
+    prompt = render_answer_synthesis_prompt(
+        question="Show revenue by country",
+        sql="SELECT country, revenue FROM orders",
+        execution_metadata={
+            "columns": ["country", "revenue"],
+            "rows": [{"country": "TR", "revenue": 120}],
+            "row_count": 1,
+            "row_limit": 100,
+            "duration_ms": 9,
+        },
+    )
+
+    assert "Show revenue by country" in prompt
+    assert "SELECT country, revenue FROM orders" in prompt
+    assert '"country": "TR"' in prompt
+    assert '"duration_ms": 9' in prompt
+
+
+def test_execute_readonly_query_returns_bounded_rows(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR'), ('US'), ('DE')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    result = execute_readonly_query(
+        database_connection,
+        settings,
+        "SELECT id, country FROM orders ORDER BY id",
+        dialect="sqlite",
+        row_limit=2,
+        timeout_seconds=5,
+    )
+
+    assert result.columns == ["id", "country"]
+    assert result.rows == [{"id": 1, "country": "TR"}, {"id": 2, "country": "US"}]
+    assert result.row_count == 2
+    assert result.row_limit == 2
+
+
+def test_execute_readonly_query_rejects_invalid_sql(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "target.db"
+    target_database_path.touch()
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    with pytest.raises(ReadOnlyQueryExecutionError, match="SQL validation failed"):
+        execute_readonly_query(
+            database_connection,
+            settings,
+            "DELETE FROM orders",
+            dialect="sqlite",
+        )

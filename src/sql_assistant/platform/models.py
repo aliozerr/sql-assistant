@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Enum, Float, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from sql_assistant.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -23,6 +23,22 @@ class WorkspaceRole(StrEnum):
     OWNER = "owner"
     ADMIN = "admin"
     MEMBER = "member"
+
+
+class ChatMessageRole(StrEnum):
+    """Role assigned to a persisted chat message."""
+
+    USER = "user"
+    ASSISTANT = "assistant"
+    SYSTEM = "system"
+
+
+class QueryMemoryCandidateStatus(StrEnum):
+    """Review status for query memory candidates."""
+
+    CANDIDATE = "candidate"
+    APPROVED = "approved"
+    REJECTED = "rejected"
 
 
 class LLMProviderType(StrEnum):
@@ -77,6 +93,13 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    chat_messages: Mapped[list[ChatMessage]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    query_memory_candidates: Mapped[list[QueryMemoryCandidate]] = relationship(
+        back_populates="user",
+    )
     refresh_tokens: Mapped[list[RefreshToken]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
@@ -107,6 +130,14 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
+    chat_messages: Mapped[list[ChatMessage]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    query_memory_candidates: Mapped[list[QueryMemoryCandidate]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
     audit_logs: Mapped[list[AuditLog]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
@@ -116,6 +147,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     database_connections: Mapped[list[DatabaseConnection]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    database_schema_snapshots: Mapped[list[DatabaseSchemaSnapshot]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -170,6 +205,45 @@ class ChatSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     workspace: Mapped[Workspace] = relationship(back_populates="chat_sessions")
     user: Mapped[User] = relationship(back_populates="chat_sessions")
+    messages: Mapped[list[ChatMessage]] = relationship(
+        back_populates="chat_session",
+        cascade="all, delete-orphan",
+    )
+    query_memory_candidates: Mapped[list[QueryMemoryCandidate]] = relationship(
+        back_populates="chat_session",
+    )
+
+
+class ChatMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Persisted message inside a user-owned workspace chat session."""
+
+    __tablename__ = "chat_messages"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    chat_session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    role: Mapped[ChatMessageRole] = mapped_column(
+        Enum(ChatMessageRole, name="chat_message_role", values_callable=enum_values),
+        nullable=False,
+    )
+    content: Mapped[str] = mapped_column(String(12000), nullable=False)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="chat_messages")
+    chat_session: Mapped[ChatSession] = relationship(back_populates="messages")
+    user: Mapped[User] = relationship(back_populates="chat_messages")
 
 
 class RefreshToken(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -294,3 +368,122 @@ class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
 
     workspace: Mapped[Workspace] = relationship(back_populates="database_connections")
+    schema_snapshots: Mapped[list[DatabaseSchemaSnapshot]] = relationship(
+        back_populates="database_connection",
+        cascade="all, delete-orphan",
+    )
+    query_memory_candidates: Mapped[list[QueryMemoryCandidate]] = relationship(
+        back_populates="database_connection",
+        cascade="all, delete-orphan",
+    )
+
+
+class DatabaseSchemaSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Cached schema metadata snapshot for a workspace database connection."""
+
+    __tablename__ = "database_schema_snapshots"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    database_connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    schema_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    table_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    schema_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="database_schema_snapshots")
+    database_connection: Mapped[DatabaseConnection] = relationship(
+        back_populates="schema_snapshots"
+    )
+
+
+class QueryMemoryCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Candidate question-to-SQL memory captured from successful chat queries."""
+
+    __tablename__ = "query_memory_candidates"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    database_connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    chat_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_sessions.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    user_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    assistant_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    status: Mapped[QueryMemoryCandidateStatus] = mapped_column(
+        Enum(
+            QueryMemoryCandidateStatus,
+            name="query_memory_candidate_status",
+            values_callable=enum_values,
+        ),
+        default=QueryMemoryCandidateStatus.CANDIDATE,
+        nullable=False,
+    )
+    question: Mapped[str] = mapped_column(String(12000), nullable=False)
+    sql: Mapped[str] = mapped_column(String(12000), nullable=False)
+    sql_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    answer: Mapped[str] = mapped_column(String(12000), nullable=False)
+    database_provider_type: Mapped[DatabaseProviderType] = mapped_column(
+        Enum(DatabaseProviderType, name="database_provider_type", values_callable=enum_values),
+        nullable=False,
+    )
+    schema_hash: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    generation_metadata_json: Mapped[dict[str, object]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )
+    execution_metadata_json: Mapped[dict[str, object]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )
+    review_metadata_json: Mapped[dict[str, object]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )
+
+    workspace: Mapped[Workspace] = relationship(back_populates="query_memory_candidates")
+    database_connection: Mapped[DatabaseConnection] = relationship(
+        back_populates="query_memory_candidates"
+    )
+    user: Mapped[User | None] = relationship(back_populates="query_memory_candidates")
+    chat_session: Mapped[ChatSession | None] = relationship(
+        back_populates="query_memory_candidates"
+    )
+    user_message: Mapped[ChatMessage | None] = relationship(
+        foreign_keys=[user_message_id],
+    )
+    assistant_message: Mapped[ChatMessage | None] = relationship(
+        foreign_keys=[assistant_message_id],
+    )

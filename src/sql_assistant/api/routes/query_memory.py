@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from sql_assistant.api.routes.workspace_common import (
+    get_workspace_or_404,
+    raise_workspace_forbidden_error,
+)
+from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.audit_service import create_audit_log
+from sql_assistant.platform.database_connection_service import get_database_connection
+from sql_assistant.platform.models import (
+    QueryMemoryCandidate,
+    QueryMemoryCandidateStatus,
+    User,
+    WorkspaceRole,
+)
+from sql_assistant.platform.query_memory_service import (
+    get_query_memory_candidate,
+    list_query_memory_candidates,
+    update_query_memory_candidate_review,
+)
+from sql_assistant.platform.schemas import (
+    QueryMemoryCandidateResponse,
+    QueryMemoryCandidateReviewRequest,
+)
+from sql_assistant.platform.session_service import (
+    WorkspaceAccessError,
+    WorkspaceRoleError,
+    require_workspace_role,
+)
+
+router = APIRouter(prefix="/workspaces", tags=["query memory"])
+
+
+def to_query_memory_candidate_response(
+    candidate: QueryMemoryCandidate,
+) -> QueryMemoryCandidateResponse:
+    """Convert a query memory candidate ORM model into a review response."""
+
+    return QueryMemoryCandidateResponse(
+        id=candidate.id,
+        workspace_id=candidate.workspace_id,
+        database_connection_id=candidate.database_connection_id,
+        user_id=candidate.user_id,
+        chat_session_id=candidate.chat_session_id,
+        user_message_id=candidate.user_message_id,
+        assistant_message_id=candidate.assistant_message_id,
+        status=candidate.status,
+        question=candidate.question,
+        sql=candidate.sql,
+        sql_hash=candidate.sql_hash,
+        answer=candidate.answer,
+        database_provider_type=candidate.database_provider_type,
+        schema_hash=candidate.schema_hash,
+        confidence=candidate.confidence,
+        generation_metadata=candidate.generation_metadata_json,
+        execution_metadata=candidate.execution_metadata_json,
+        review_metadata=candidate.review_metadata_json,
+        created_at=candidate.created_at,
+        updated_at=candidate.updated_at,
+    )
+
+
+@router.get(
+    "/{workspace_id}/query-memory/candidates",
+    response_model=list[QueryMemoryCandidateResponse],
+)
+def list_query_memory_candidates_endpoint(
+    workspace_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    database_connection_id: Annotated[UUID | None, Query()] = None,
+    candidate_status: Annotated[QueryMemoryCandidateStatus | None, Query(alias="status")] = None,
+) -> list[QueryMemoryCandidateResponse]:
+    """List query memory candidates for a workspace review queue."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    database_connection = None
+    if database_connection_id is not None:
+        database_connection = get_database_connection(session, workspace, database_connection_id)
+        if database_connection is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Database connection was not found.",
+            )
+
+    candidates = list_query_memory_candidates(
+        session,
+        workspace,
+        database_connection=database_connection,
+        candidate_status=candidate_status,
+    )
+    return [to_query_memory_candidate_response(candidate) for candidate in candidates]
+
+
+@router.patch(
+    "/{workspace_id}/query-memory/candidates/{candidate_id}",
+    response_model=QueryMemoryCandidateResponse,
+)
+def review_query_memory_candidate_endpoint(
+    workspace_id: UUID,
+    candidate_id: UUID,
+    payload: QueryMemoryCandidateReviewRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> QueryMemoryCandidateResponse:
+    """Approve, reject, or reset a query memory candidate."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    candidate = get_query_memory_candidate(session, workspace, candidate_id)
+    if candidate is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Query memory candidate was not found.",
+        )
+
+    update_query_memory_candidate_review(
+        candidate,
+        reviewer=current_user,
+        status=payload.status,
+        review_note=payload.review_note,
+    )
+    create_audit_log(
+        session,
+        event_type="query_memory_candidate.reviewed",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "query_memory_candidate_id": str(candidate.id),
+            "status": candidate.status.value,
+        },
+    )
+    session.commit()
+    session.refresh(candidate)
+    return to_query_memory_candidate_response(candidate)

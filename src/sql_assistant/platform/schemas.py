@@ -3,9 +3,15 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from sql_assistant.platform.models import DatabaseProviderType, LLMProviderType, WorkspaceRole
+from sql_assistant.platform.models import (
+    ChatMessageRole,
+    DatabaseProviderType,
+    LLMProviderType,
+    QueryMemoryCandidateStatus,
+    WorkspaceRole,
+)
 
 
 class WorkspaceCreateRequest(BaseModel):
@@ -40,6 +46,60 @@ class ChatSessionResponse(BaseModel):
     updated_at: datetime
 
 
+class ChatMessageCreateRequest(BaseModel):
+    """Payload for creating a user message inside a chat session."""
+
+    content: str = Field(min_length=1, max_length=12000)
+
+    @field_validator("content")
+    @classmethod
+    def normalize_content(cls, value: str) -> str:
+        """Normalize message content and reject blank messages."""
+
+        normalized_value = value.strip()
+        if not normalized_value:
+            raise ValueError("Message content cannot be blank.")
+        return normalized_value
+
+
+class ChatMessageResponse(BaseModel):
+    """Chat message fields returned by message endpoints."""
+
+    id: UUID
+    workspace_id: UUID
+    chat_session_id: UUID
+    role: ChatMessageRole
+    content: str
+    metadata: dict[str, object]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChatQuestionRequest(BaseModel):
+    """Payload for asking a question inside a chat session."""
+
+    question: str = Field(min_length=1, max_length=12000)
+    llm_provider_connection_id: UUID
+    database_connection_id: UUID
+
+    @field_validator("question")
+    @classmethod
+    def normalize_question(cls, value: str) -> str:
+        """Normalize question content and reject blank questions."""
+
+        normalized_value = value.strip()
+        if not normalized_value:
+            raise ValueError("Question cannot be blank.")
+        return normalized_value
+
+
+class ChatQuestionResponse(BaseModel):
+    """Placeholder query contract response before the SQL pipeline is wired."""
+
+    user_message: ChatMessageResponse
+    assistant_message: ChatMessageResponse
+
+
 class AuditLogResponse(BaseModel):
     """Audit log fields returned by workspace audit endpoints."""
 
@@ -51,6 +111,38 @@ class AuditLogResponse(BaseModel):
     created_at: datetime
 
 
+class QueryMemoryCandidateReviewRequest(BaseModel):
+    """Payload for reviewing a query memory candidate."""
+
+    status: QueryMemoryCandidateStatus
+    review_note: str | None = Field(default=None, max_length=1000)
+
+
+class QueryMemoryCandidateResponse(BaseModel):
+    """Query memory candidate fields returned for review workflows."""
+
+    id: UUID
+    workspace_id: UUID
+    database_connection_id: UUID
+    user_id: UUID | None
+    chat_session_id: UUID | None
+    user_message_id: UUID | None
+    assistant_message_id: UUID | None
+    status: QueryMemoryCandidateStatus
+    question: str
+    sql: str
+    sql_hash: str
+    answer: str
+    database_provider_type: DatabaseProviderType
+    schema_hash: str | None
+    confidence: float | None
+    generation_metadata: dict[str, object]
+    execution_metadata: dict[str, object]
+    review_metadata: dict[str, object]
+    created_at: datetime
+    updated_at: datetime
+
+
 class LLMProviderConnectionCreateRequest(BaseModel):
     """Payload for creating a workspace-scoped LLM provider connection."""
 
@@ -58,7 +150,17 @@ class LLMProviderConnectionCreateRequest(BaseModel):
     provider_type: LLMProviderType
     api_key: str = Field(min_length=1, max_length=4096)
     base_url: str | None = Field(default=None, max_length=500)
-    default_model: str | None = Field(default=None, max_length=200)
+    default_model: str = Field(min_length=1, max_length=200)
+
+
+class LLMProviderConnectionUpdateRequest(BaseModel):
+    """Payload for updating a workspace-scoped LLM provider connection."""
+
+    name: str = Field(min_length=1, max_length=120)
+    provider_type: LLMProviderType
+    api_key: str | None = Field(default=None, min_length=1, max_length=4096)
+    base_url: str | None = Field(default=None, max_length=500)
+    default_model: str = Field(min_length=1, max_length=200)
 
 
 class LLMProviderConnectionResponse(BaseModel):
@@ -92,6 +194,20 @@ class DatabaseConnectionCreateRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=4096)
+    ssl_mode: str | None = Field(default=None, max_length=80)
+    connection_options: dict[str, object] = Field(default_factory=dict)
+
+
+class DatabaseConnectionUpdateRequest(BaseModel):
+    """Payload for updating a workspace-scoped database connection."""
+
+    name: str = Field(min_length=1, max_length=120)
+    provider_type: DatabaseProviderType
+    database_name: str = Field(min_length=1, max_length=255)
+    host: str | None = Field(default=None, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, min_length=1, max_length=4096)
     ssl_mode: str | None = Field(default=None, max_length=80)
     connection_options: dict[str, object] = Field(default_factory=dict)
 

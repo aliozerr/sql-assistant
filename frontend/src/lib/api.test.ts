@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  askChatQuestion,
   authHeaders,
   buildApiUrl,
+  clearChatMessages,
+  createChatMessage,
   createChatSession,
   createDatabaseConnection,
   createLlmProviderConnection,
@@ -14,13 +17,18 @@ import {
   discoverDatabaseSchema,
   extractApiErrorMessage,
   getChatSession,
+  listChatMessages,
   listChatSessions,
+  listQueryMemoryCandidates,
   listWorkspaceAuditLogs,
   refreshAuth,
+  reviewQueryMemoryCandidate,
   resendEmailVerification,
   listWorkspaces,
   testDatabaseConnection,
   testLlmProviderConnection,
+  updateDatabaseConnection,
+  updateLlmProviderConnection,
   verifyEmail,
 } from "./api";
 
@@ -258,6 +266,161 @@ describe("workspace and connection requests", () => {
     );
   });
 
+  it("lists chat messages with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listChatMessages("token-123", "workspace-1", "session-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/messages",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("clears chat messages with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 204,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await clearChatMessages("token-123", "workspace-1", "session-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/messages",
+      {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("creates chat messages with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "message-1" }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createChatMessage("token-123", "workspace-1", "session-1", "Show revenue");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/messages",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({ content: "Show revenue" }),
+      },
+    );
+  });
+
+  it("asks chat questions with selected provider and database connections", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ user_message: {}, assistant_message: {} }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await askChatQuestion("token-123", "workspace-1", "session-1", {
+      question: "Show revenue",
+      llm_provider_connection_id: "llm-1",
+      database_connection_id: "db-1",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/ask",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          question: "Show revenue",
+          llm_provider_connection_id: "llm-1",
+          database_connection_id: "db-1",
+        }),
+      },
+    );
+  });
+
+  it("lists query memory candidates with filters", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listQueryMemoryCandidates("token-123", "workspace-1", {
+      database_connection_id: "db-1",
+      status: "approved",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/query-memory/candidates?database_connection_id=db-1&status=approved",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("reviews query memory candidates", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "candidate-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await reviewQueryMemoryCandidate("token-123", "workspace-1", "candidate-1", {
+      status: "rejected",
+      review_note: "Not reusable.",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/query-memory/candidates/candidate-1",
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          status: "rejected",
+          review_note: "Not reusable.",
+        }),
+      },
+    );
+  });
+
   it("deletes workspaces with bearer auth", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(null, {
@@ -291,7 +454,7 @@ describe("workspace and connection requests", () => {
       provider_type: "openai",
       api_key: "secret",
       base_url: null,
-      default_model: null,
+      default_model: "gpt-4.1",
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
@@ -307,7 +470,43 @@ describe("workspace and connection requests", () => {
           provider_type: "openai",
           api_key: "secret",
           base_url: null,
-          default_model: null,
+          default_model: "gpt-4.1",
+        }),
+      },
+    );
+  });
+
+  it("updates LLM provider connections with optional secret fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "llm-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateLlmProviderConnection("token-123", "workspace-1", "llm-1", {
+      name: "Groq",
+      provider_type: "groq",
+      api_key: null,
+      base_url: null,
+      default_model: "llama-3.1",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/llm-providers/llm-1",
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          name: "Groq",
+          provider_type: "groq",
+          api_key: null,
+          base_url: null,
+          default_model: "llama-3.1",
         }),
       },
     );
@@ -344,6 +543,41 @@ describe("workspace and connection requests", () => {
           database_name: "analytics",
           host: "localhost",
           port: 5432,
+          connection_options: {},
+        }),
+      },
+    );
+  });
+
+  it("updates database connections with empty connection options", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "db-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateDatabaseConnection("token-123", "workspace-1", "db-1", {
+      name: "Northwind",
+      provider_type: "sqlite",
+      database_name: "docs/northwind.sqlite",
+      password: null,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1",
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          name: "Northwind",
+          provider_type: "sqlite",
+          database_name: "docs/northwind.sqlite",
+          password: null,
           connection_options: {},
         }),
       },
@@ -453,6 +687,31 @@ describe("workspace and connection requests", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/schema",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("discovers database schema with cache options", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ tables: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await discoverDatabaseSchema("token-123", "workspace-1", "db-1", {
+      refresh: true,
+      cacheOnly: true,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/schema?refresh=true&cache_only=true",
       {
         headers: {
           "Content-Type": "application/json",

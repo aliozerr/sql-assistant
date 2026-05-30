@@ -20,6 +20,7 @@ from sql_assistant.platform.llm_provider_service import (
     delete_llm_provider_connection,
     get_llm_provider_connection,
     list_llm_provider_connections,
+    update_llm_provider_connection,
 )
 from sql_assistant.platform.llm_provider_test_service import check_llm_provider_connection
 from sql_assistant.platform.models import LLMProviderConnection, User, WorkspaceRole
@@ -27,6 +28,7 @@ from sql_assistant.platform.schemas import (
     LLMProviderConnectionCreateRequest,
     LLMProviderConnectionResponse,
     LLMProviderConnectionTestResponse,
+    LLMProviderConnectionUpdateRequest,
 )
 from sql_assistant.platform.session_service import (
     WorkspaceAccessError,
@@ -128,6 +130,69 @@ def list_llm_provider_connections_endpoint(
 
     connections = list_llm_provider_connections(session, workspace)
     return [to_llm_provider_connection_response(connection) for connection in connections]
+
+
+@router.patch(
+    "/{workspace_id}/llm-providers/{llm_provider_connection_id}",
+    response_model=LLMProviderConnectionResponse,
+)
+def update_llm_provider_connection_endpoint(
+    workspace_id: UUID,
+    llm_provider_connection_id: UUID,
+    payload: LLMProviderConnectionUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> LLMProviderConnectionResponse:
+    """Update a stored LLM provider connection inside a workspace."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    connection = get_llm_provider_connection(session, workspace, llm_provider_connection_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="LLM provider connection was not found.",
+        )
+
+    try:
+        update_llm_provider_connection(
+            session,
+            connection=connection,
+            workspace=workspace,
+            settings=settings,
+            name=payload.name,
+            provider_type=payload.provider_type,
+            api_key=payload.api_key,
+            base_url=payload.base_url,
+            default_model=payload.default_model,
+        )
+    except DuplicateLLMProviderConnectionNameError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An LLM provider connection with this name already exists.",
+        ) from error
+
+    create_audit_log(
+        session,
+        event_type="llm_provider_connection.updated",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "llm_provider_connection_id": str(connection.id),
+            "provider_type": connection.provider_type.value,
+            "api_key_updated": payload.api_key is not None,
+        },
+    )
+    session.commit()
+    session.refresh(connection)
+    return to_llm_provider_connection_response(connection)
 
 
 @router.delete(

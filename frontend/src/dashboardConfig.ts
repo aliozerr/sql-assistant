@@ -4,6 +4,7 @@ export const dashboardSections = [
   { id: "metadata", label: "Metadata" },
   { id: "audit", label: "Audit logs" },
   { id: "chat", label: "Chat" },
+  { id: "memory", label: "Memory" },
 ] as const;
 
 export type DashboardSectionId = (typeof dashboardSections)[number]["id"];

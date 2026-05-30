@@ -13,7 +13,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.models import AuditLog
+from sql_assistant.platform.models import AuditLog, DatabaseSchemaSnapshot
 
 
 @pytest.fixture
@@ -32,8 +32,11 @@ def session() -> Generator[Session]:
 @pytest.fixture
 def settings() -> Settings:
     return Settings(
+        app_env="test",
         jwt_secret_key="test-secret-with-at-least-32-bytes",
         fernet_key="test-fernet-key",
+        email_from_address=None,
+        smtp_host=None,
     )
 
 
@@ -160,6 +163,151 @@ def test_create_database_connection_rejects_duplicate_name(client: TestClient) -
 
     assert first_response.status_code == 201
     assert duplicate_response.status_code == 409
+
+
+def test_update_database_connection_keeps_password_when_password_is_null(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Production DB",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+            "host": "localhost",
+            "port": 5432,
+            "username": "analytics_user",
+            "password": "db-secret",
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.patch(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}",
+        json={
+            "name": " Reporting   DB ",
+            "provider_type": "postgresql",
+            "database_name": "reporting",
+            "host": "db.internal",
+            "port": 5433,
+            "username": "reporting_user",
+            "password": None,
+            "ssl_mode": "require",
+            "connection_options": {"application_name": "sql-assistant"},
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == database_connection_id
+    assert body["name"] == "Reporting DB"
+    assert body["database_name"] == "reporting"
+    assert body["host"] == "db.internal"
+    assert body["port"] == 5433
+    assert body["username"] == "reporting_user"
+    assert body["ssl_mode"] == "require"
+    assert body["connection_options"] == {"application_name": "sql-assistant"}
+    assert "password" not in body
+    audit_log = session.query(AuditLog).filter_by(event_type="database_connection.updated").one()
+    assert audit_log.metadata_json == {
+        "database_connection_id": database_connection_id,
+        "provider_type": "postgresql",
+        "password_updated": False,
+        "schema_snapshots_deleted": 0,
+    }
+
+
+def test_update_database_connection_invalidates_schema_snapshots(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    first_database_path = tmp_path / "first.db"
+    first_engine = create_engine(f"sqlite:///{first_database_path}")
+    with first_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(first_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+    schema_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+
+    second_database_path = tmp_path / "second.db"
+    second_database_path.touch()
+    update_response = client.patch(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(second_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    cache_only_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        params={"cache_only": "true"},
+        headers=auth_headers(token),
+    )
+
+    assert schema_response.status_code == 200
+    assert update_response.status_code == 200
+    assert cache_only_response.status_code == 404
+    assert session.query(DatabaseSchemaSnapshot).count() == 0
+    audit_log = session.query(AuditLog).filter_by(event_type="database_connection.updated").one()
+    assert audit_log.metadata_json["schema_snapshots_deleted"] == 1
+
+
+def test_update_database_connection_rejects_duplicate_name(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    first_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Production DB",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+        },
+        headers=auth_headers(token),
+    )
+    client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Archive DB",
+            "provider_type": "sqlite",
+            "database_name": ":memory:",
+        },
+        headers=auth_headers(token),
+    )
+
+    response = client.patch(
+        f"/workspaces/{workspace['id']}/database-connections/{first_response.json()['id']}",
+        json={
+            "name": " Archive   DB ",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+            "password": None,
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 409
 
 
 def test_list_database_connections_returns_workspace_connections(client: TestClient) -> None:
@@ -306,8 +454,7 @@ def test_delete_database_connection_returns_404_for_missing_connection(
     workspace = create_workspace(client, token, "Ada Analytics")
 
     response = client.delete(
-        f"/workspaces/{workspace['id']}/database-connections/"
-        "00000000-0000-0000-0000-000000000000",
+        f"/workspaces/{workspace['id']}/database-connections/00000000-0000-0000-0000-000000000000",
         headers=auth_headers(token),
     )
 
@@ -349,14 +496,103 @@ def test_discover_database_schema_returns_table_metadata(
         "email",
     ]
     audit_log = (
-        session.query(AuditLog)
-        .filter_by(event_type="database_connection.schema_discovered")
-        .one()
+        session.query(AuditLog).filter_by(event_type="database_connection.schema_discovered").one()
     )
+    schema_snapshot = session.query(DatabaseSchemaSnapshot).one()
     assert audit_log.metadata_json == {
         "database_connection_id": database_connection_id,
+        "schema_snapshot_id": str(schema_snapshot.id),
+        "schema_hash": schema_snapshot.schema_hash,
         "table_count": 1,
     }
+    assert schema_snapshot.table_count == 1
+    tables = schema_snapshot.schema_json["tables"]
+    assert isinstance(tables, list)
+    first_table = tables[0]
+    assert isinstance(first_table, dict)
+    assert first_table["name"] == "customers"
+
+
+def test_discover_database_schema_returns_cached_snapshot_without_refresh(
+    client: TestClient,
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    first_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY)"))
+    second_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        headers=auth_headers(token),
+    )
+    refresh_response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        params={"refresh": "true"},
+        headers=auth_headers(token),
+    )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert refresh_response.status_code == 200
+    assert [table["name"] for table in second_response.json()["tables"]] == ["customers"]
+    assert [table["name"] for table in refresh_response.json()["tables"]] == [
+        "customers",
+        "orders",
+    ]
+    assert session.query(DatabaseSchemaSnapshot).count() == 2
+
+
+def test_discover_database_schema_cache_only_returns_404_without_snapshot(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)"))
+
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Target SQLite",
+            "provider_type": "sqlite",
+            "database_name": str(target_database_path),
+        },
+        headers=auth_headers(token),
+    )
+    database_connection_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
+        params={"cache_only": "true"},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Database schema snapshot was not found."
 
 
 def test_discover_database_schema_returns_404_for_missing_connection(

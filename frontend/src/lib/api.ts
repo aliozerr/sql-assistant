@@ -1,6 +1,8 @@
 import type {
   AuditLog,
   AuthResponse,
+  ChatMessage,
+  ChatQuestionResponse,
   ChatSession,
   ConnectionTestResponse,
   DatabaseConnection,
@@ -11,6 +13,8 @@ import type {
   LlmProviderConnection,
   LlmProviderType,
   ProviderCapabilities,
+  QueryMemoryCandidate,
+  QueryMemoryCandidateStatus,
   User,
   Workspace,
 } from "../types";
@@ -181,6 +185,109 @@ export function deleteChatSession(
   });
 }
 
+export function listChatMessages(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+): Promise<ChatMessage[]> {
+  return request<ChatMessage[]>(
+    `/workspaces/${workspaceId}/sessions/${chatSessionId}/messages`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function clearChatMessages(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/sessions/${chatSessionId}/messages`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createChatMessage(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+  content: string,
+): Promise<ChatMessage> {
+  return request<ChatMessage>(
+    `/workspaces/${workspaceId}/sessions/${chatSessionId}/messages`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify({ content }),
+    },
+  );
+}
+
+export function askChatQuestion(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+  payload: {
+    question: string;
+    llm_provider_connection_id: string;
+    database_connection_id: string;
+  },
+): Promise<ChatQuestionResponse> {
+  return request<ChatQuestionResponse>(
+    `/workspaces/${workspaceId}/sessions/${chatSessionId}/ask`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function listQueryMemoryCandidates(
+  accessToken: string,
+  workspaceId: string,
+  filters: {
+    database_connection_id?: string;
+    status?: QueryMemoryCandidateStatus;
+  } = {},
+): Promise<QueryMemoryCandidate[]> {
+  const params = new URLSearchParams();
+  if (filters.database_connection_id) {
+    params.set("database_connection_id", filters.database_connection_id);
+  }
+  if (filters.status) {
+    params.set("status", filters.status);
+  }
+  const queryString = params.toString();
+  return request<QueryMemoryCandidate[]>(
+    `/workspaces/${workspaceId}/query-memory/candidates${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function reviewQueryMemoryCandidate(
+  accessToken: string,
+  workspaceId: string,
+  candidateId: string,
+  payload: {
+    status: QueryMemoryCandidateStatus;
+    review_note?: string | null;
+  },
+): Promise<QueryMemoryCandidate> {
+  return request<QueryMemoryCandidate>(
+    `/workspaces/${workspaceId}/query-memory/candidates/${candidateId}`,
+    {
+      method: "PATCH",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
 export function createWorkspace(accessToken: string, name: string): Promise<Workspace> {
   return request<Workspace>("/workspaces", {
     method: "POST",
@@ -217,7 +324,7 @@ export function createLlmProviderConnection(
     provider_type: LlmProviderType;
     api_key: string;
     base_url?: string | null;
-    default_model?: string | null;
+    default_model: string;
   },
 ): Promise<LlmProviderConnection> {
   return request<LlmProviderConnection>(`/workspaces/${workspaceId}/llm-providers`, {
@@ -225,6 +332,28 @@ export function createLlmProviderConnection(
     headers: authHeaders(accessToken),
     body: JSON.stringify(payload),
   });
+}
+
+export function updateLlmProviderConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+  payload: {
+    name: string;
+    provider_type: LlmProviderType;
+    api_key?: string | null;
+    base_url?: string | null;
+    default_model: string;
+  },
+): Promise<LlmProviderConnection> {
+  return request<LlmProviderConnection>(
+    `/workspaces/${workspaceId}/llm-providers/${connectionId}`,
+    {
+      method: "PATCH",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function testLlmProviderConnection(
@@ -282,6 +411,31 @@ export function createDatabaseConnection(
   });
 }
 
+export function updateDatabaseConnection(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+  payload: {
+    name: string;
+    provider_type: DatabaseProviderType;
+    database_name: string;
+    host?: string | null;
+    port?: number | null;
+    username?: string | null;
+    password?: string | null;
+    ssl_mode?: string | null;
+  },
+): Promise<DatabaseConnection> {
+  return request<DatabaseConnection>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}`,
+    {
+      method: "PATCH",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify({ ...payload, connection_options: {} }),
+    },
+  );
+}
+
 export function testDatabaseConnection(
   accessToken: string,
   workspaceId: string,
@@ -311,9 +465,20 @@ export function discoverDatabaseSchema(
   accessToken: string,
   workspaceId: string,
   connectionId: string,
+  options: { refresh?: boolean; cacheOnly?: boolean } = {},
 ): Promise<DatabaseSchemaMetadata> {
+  const params = new URLSearchParams();
+  if (options.refresh) {
+    params.set("refresh", "true");
+  }
+  if (options.cacheOnly) {
+    params.set("cache_only", "true");
+  }
+  const queryString = params.toString();
   return request<DatabaseSchemaMetadata>(
-    `/workspaces/${workspaceId}/database-connections/${connectionId}/schema`,
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/schema${
+      queryString ? `?${queryString}` : ""
+    }`,
     {
       headers: authHeaders(accessToken),
     },

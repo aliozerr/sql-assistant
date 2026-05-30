@@ -32,8 +32,11 @@ def session() -> Generator[Session]:
 @pytest.fixture
 def settings() -> Settings:
     return Settings(
+        app_env="test",
         jwt_secret_key="test-secret-with-at-least-32-bytes",
         fernet_key="test-fernet-key",
+        email_from_address=None,
+        smtp_host=None,
     )
 
 
@@ -88,6 +91,7 @@ def test_create_llm_provider_connection_requires_authentication(client: TestClie
             "name": "OpenAI Production",
             "provider_type": "openai",
             "api_key": "sk-test-secret",
+            "default_model": "gpt-4.1",
         },
     )
 
@@ -129,6 +133,23 @@ def test_create_llm_provider_connection_returns_secretless_response(
     }
 
 
+def test_create_llm_provider_connection_requires_default_model(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI Production",
+            "provider_type": "openai",
+            "api_key": "sk-test-secret",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
 def test_create_llm_provider_connection_rejects_duplicate_name(client: TestClient) -> None:
     token = register_and_get_token(client, "ada@example.com")
     workspace = create_workspace(client, token, "Ada Analytics")
@@ -136,6 +157,7 @@ def test_create_llm_provider_connection_rejects_duplicate_name(client: TestClien
         "name": "OpenAI Production",
         "provider_type": "openai",
         "api_key": "sk-test-secret",
+        "default_model": "gpt-4.1",
     }
 
     first_response = client.post(
@@ -153,6 +175,91 @@ def test_create_llm_provider_connection_rejects_duplicate_name(client: TestClien
     assert duplicate_response.status_code == 409
 
 
+def test_update_llm_provider_connection_keeps_secret_when_api_key_is_null(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI",
+            "provider_type": "openai",
+            "api_key": "sk-test-secret",
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(token),
+    )
+    llm_provider_connection_id = create_response.json()["id"]
+
+    response = client.patch(
+        f"/workspaces/{workspace['id']}/llm-providers/{llm_provider_connection_id}",
+        json={
+            "name": " Groq   Test ",
+            "provider_type": "groq",
+            "api_key": None,
+            "base_url": None,
+            "default_model": "llama-3.3",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == llm_provider_connection_id
+    assert body["name"] == "Groq Test"
+    assert body["provider_type"] == "groq"
+    assert body["default_model"] == "llama-3.3"
+    assert "api_key" not in body
+    audit_log = (
+        session.query(AuditLog).filter_by(event_type="llm_provider_connection.updated").one()
+    )
+    assert audit_log.metadata_json == {
+        "llm_provider_connection_id": llm_provider_connection_id,
+        "provider_type": "groq",
+        "api_key_updated": False,
+    }
+
+
+def test_update_llm_provider_connection_rejects_duplicate_name(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    first_response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI",
+            "provider_type": "openai",
+            "api_key": "first-secret",
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(token),
+    )
+    client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "Groq",
+            "provider_type": "groq",
+            "api_key": "second-secret",
+            "default_model": "llama-3.3",
+        },
+        headers=auth_headers(token),
+    )
+
+    response = client.patch(
+        f"/workspaces/{workspace['id']}/llm-providers/{first_response.json()['id']}",
+        json={
+            "name": " Groq ",
+            "provider_type": "openai",
+            "api_key": None,
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 409
+
+
 def test_list_llm_provider_connections_returns_workspace_connections(
     client: TestClient,
 ) -> None:
@@ -162,12 +269,22 @@ def test_list_llm_provider_connections_returns_workspace_connections(
     second_workspace = create_workspace(client, second_token, "Grace Analytics")
     client.post(
         f"/workspaces/{first_workspace['id']}/llm-providers",
-        json={"name": "OpenAI", "provider_type": "openai", "api_key": "first-secret"},
+        json={
+            "name": "OpenAI",
+            "provider_type": "openai",
+            "api_key": "first-secret",
+            "default_model": "gpt-4.1",
+        },
         headers=auth_headers(first_token),
     )
     client.post(
         f"/workspaces/{second_workspace['id']}/llm-providers",
-        json={"name": "Anthropic", "provider_type": "anthropic", "api_key": "second-secret"},
+        json={
+            "name": "Anthropic",
+            "provider_type": "anthropic",
+            "api_key": "second-secret",
+            "default_model": "claude-sonnet-4-5",
+        },
         headers=auth_headers(second_token),
     )
 
@@ -195,6 +312,7 @@ def test_create_llm_provider_connection_rejects_workspace_non_member(
             "name": "OpenAI Production",
             "provider_type": "openai",
             "api_key": "sk-test-secret",
+            "default_model": "gpt-4.1",
         },
         headers=auth_headers(second_token),
     )
@@ -215,6 +333,7 @@ def test_test_llm_provider_connection_returns_result_and_audit_log(
             "name": "OpenAI",
             "provider_type": "openai",
             "api_key": "sk-test-secret",
+            "default_model": "gpt-4.1",
         },
         headers=auth_headers(token),
     )
@@ -257,8 +376,7 @@ def test_test_llm_provider_connection_returns_404_for_missing_connection(
     workspace = create_workspace(client, token, "Ada Analytics")
 
     response = client.post(
-        f"/workspaces/{workspace['id']}/llm-providers/"
-        "00000000-0000-0000-0000-000000000000/test",
+        f"/workspaces/{workspace['id']}/llm-providers/00000000-0000-0000-0000-000000000000/test",
         headers=auth_headers(token),
     )
 
@@ -277,6 +395,7 @@ def test_delete_llm_provider_connection_removes_connection_and_logs_audit(
             "name": "OpenAI",
             "provider_type": "openai",
             "api_key": "sk-test-secret",
+            "default_model": "gpt-4.1",
         },
         headers=auth_headers(token),
     )
@@ -293,7 +412,9 @@ def test_delete_llm_provider_connection_removes_connection_and_logs_audit(
 
     assert response.status_code == 204
     assert list_response.json() == []
-    audit_log = session.query(AuditLog).filter_by(event_type="llm_provider_connection.deleted").one()
+    audit_log = (
+        session.query(AuditLog).filter_by(event_type="llm_provider_connection.deleted").one()
+    )
     assert audit_log.metadata_json == {
         "llm_provider_connection_id": llm_provider_connection_id,
         "provider_type": "openai",
@@ -307,8 +428,7 @@ def test_delete_llm_provider_connection_returns_404_for_missing_connection(
     workspace = create_workspace(client, token, "Ada Analytics")
 
     response = client.delete(
-        f"/workspaces/{workspace['id']}/llm-providers/"
-        "00000000-0000-0000-0000-000000000000",
+        f"/workspaces/{workspace['id']}/llm-providers/00000000-0000-0000-0000-000000000000",
         headers=auth_headers(token),
     )
 

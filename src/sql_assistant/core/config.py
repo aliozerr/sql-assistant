@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     smtp_username: str | None = None
     smtp_password: str | None = None
     smtp_use_tls: bool = True
+    audit_log_retention_days: int = 180
 
 
 @lru_cache

@@ -1,0 +1,309 @@
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from sql_assistant.api.routes.workspace_common import (
+    get_workspace_or_404,
+    raise_workspace_forbidden_error,
+)
+from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.audit_service import create_audit_log
+from sql_assistant.platform.chat_message_service import (
+    create_chat_message,
+    delete_chat_messages,
+    list_chat_messages,
+)
+from sql_assistant.platform.database_connection_service import get_database_connection
+from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
+from sql_assistant.platform.models import ChatMessage, ChatMessageRole, ChatSession, User, Workspace
+from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
+from sql_assistant.platform.query_pipeline_service import run_sql_pipeline_skeleton
+from sql_assistant.platform.schemas import (
+    ChatMessageCreateRequest,
+    ChatMessageResponse,
+    ChatQuestionRequest,
+    ChatQuestionResponse,
+)
+from sql_assistant.platform.session_service import (
+    WorkspaceAccessError,
+    get_chat_session,
+)
+
+router = APIRouter(prefix="/workspaces", tags=["chat messages"])
+
+
+def to_chat_message_response(message: ChatMessage) -> ChatMessageResponse:
+    """Convert a chat message ORM model into a public response model."""
+
+    return ChatMessageResponse(
+        id=message.id,
+        workspace_id=message.workspace_id,
+        chat_session_id=message.chat_session_id,
+        role=message.role,
+        content=message.content,
+        metadata=message.metadata_json,
+        created_at=message.created_at,
+        updated_at=message.updated_at,
+    )
+
+
+def get_user_chat_session_or_404(
+    session: Session,
+    user: User,
+    workspace_id: UUID,
+    chat_session_id: UUID,
+) -> tuple[Workspace, ChatSession]:
+    """Return a workspace and user-owned chat session or raise an HTTP error."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        chat_session = get_chat_session(session, user, workspace, chat_session_id)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+
+    if chat_session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Chat session was not found.",
+        )
+    return workspace, chat_session
+
+
+def build_chat_query_audit_metadata(
+    *,
+    user_message: ChatMessage,
+    assistant_message: ChatMessage,
+    llm_provider_connection_id: UUID,
+    database_connection_id: UUID,
+    pipeline_metadata: dict[str, object],
+    query_memory_candidate_id: UUID | None = None,
+) -> dict[str, object]:
+    """Build secretless audit metadata for a chat query pipeline run."""
+
+    sql_generation = pipeline_metadata.get("sql_generation")
+    sql_generation_metadata = sql_generation if isinstance(sql_generation, dict) else {}
+    sql_validation = pipeline_metadata.get("sql_validation")
+    sql_validation_metadata = sql_validation if isinstance(sql_validation, dict) else {}
+    sql_execution = pipeline_metadata.get("sql_execution")
+    sql_execution_metadata = sql_execution if isinstance(sql_execution, dict) else {}
+    return {
+        "user_message_id": str(user_message.id),
+        "assistant_message_id": str(assistant_message.id),
+        "llm_provider_connection_id": str(llm_provider_connection_id),
+        "database_connection_id": str(database_connection_id),
+        "query_pipeline_status": pipeline_metadata.get("query_pipeline_status"),
+        "generated_sql_hash": sql_generation_metadata.get("sql_hash"),
+        "validation_status": sql_validation_metadata.get("is_valid"),
+        "execution_status": pipeline_metadata.get("sql_execution_status"),
+        "duration_ms": sql_execution_metadata.get("duration_ms"),
+        "row_count": sql_execution_metadata.get("row_count"),
+        "query_memory_candidate_id": (
+            str(query_memory_candidate_id) if query_memory_candidate_id is not None else None
+        ),
+    }
+
+
+@router.get(
+    "/{workspace_id}/sessions/{chat_session_id}/messages",
+    response_model=list[ChatMessageResponse],
+)
+def list_chat_messages_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> list[ChatMessageResponse]:
+    """List messages inside a user-owned workspace chat session."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    messages = list_chat_messages(session, current_user, workspace, chat_session)
+    return [to_chat_message_response(message) for message in messages]
+
+
+@router.post(
+    "/{workspace_id}/sessions/{chat_session_id}/messages",
+    response_model=ChatMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_chat_message_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    payload: ChatMessageCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> ChatMessageResponse:
+    """Create a user message inside a user-owned workspace chat session."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    message = create_chat_message(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        payload.content,
+    )
+    session.commit()
+    session.refresh(message)
+    return to_chat_message_response(message)
+
+
+@router.delete(
+    "/{workspace_id}/sessions/{chat_session_id}/messages",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def clear_chat_messages_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> None:
+    """Delete all messages inside a user-owned workspace chat session."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    deleted_message_count = delete_chat_messages(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+    )
+    create_audit_log(
+        session,
+        event_type="chat_session.messages_cleared",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "chat_session_id": str(chat_session.id),
+            "deleted_message_count": deleted_message_count,
+        },
+    )
+    session.commit()
+
+
+@router.post(
+    "/{workspace_id}/sessions/{chat_session_id}/ask",
+    response_model=ChatQuestionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def ask_chat_question_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    payload: ChatQuestionRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ChatQuestionResponse:
+    """Persist a user question and non-executing SQL pipeline result."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    llm_connection = get_llm_provider_connection(
+        session,
+        workspace,
+        payload.llm_provider_connection_id,
+    )
+    if llm_connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="LLM provider connection was not found.",
+        )
+
+    database_connection = get_database_connection(
+        session,
+        workspace,
+        payload.database_connection_id,
+    )
+    if database_connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection was not found.",
+        )
+
+    request_metadata: dict[str, object] = {
+        "llm_provider_connection_id": str(llm_connection.id),
+        "database_connection_id": str(database_connection.id),
+        "query_pipeline_status": "pending",
+    }
+    user_message = create_chat_message(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        payload.question,
+        metadata=request_metadata,
+    )
+    pipeline_result = run_sql_pipeline_skeleton(
+        question=payload.question,
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+    )
+    assistant_message = create_chat_message(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        pipeline_result.assistant_content,
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            **request_metadata,
+            **pipeline_result.metadata,
+        },
+    )
+    query_memory_candidate = maybe_create_query_memory_candidate(
+        session,
+        user=current_user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata=pipeline_result.metadata,
+    )
+    create_audit_log(
+        session,
+        event_type="chat_query.completed",
+        user=current_user,
+        workspace=workspace,
+        metadata=build_chat_query_audit_metadata(
+            user_message=user_message,
+            assistant_message=assistant_message,
+            llm_provider_connection_id=llm_connection.id,
+            database_connection_id=database_connection.id,
+            pipeline_metadata=pipeline_result.metadata,
+            query_memory_candidate_id=(
+                query_memory_candidate.id if query_memory_candidate is not None else None
+            ),
+        ),
+    )
+    session.commit()
+    session.refresh(user_message)
+    session.refresh(assistant_message)
+    return ChatQuestionResponse(
+        user_message=to_chat_message_response(user_message),
+        assistant_message=to_chat_message_response(assistant_message),
+    )

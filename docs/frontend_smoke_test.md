@@ -1,8 +1,8 @@
 # Frontend Smoke Test
 
 Use this checklist before opening the frontend foundation PR and after changes
-that touch auth, workspace, connections, metadata, audit logs, or chat session
-UI.
+that touch auth, workspace, connections, metadata, audit logs, chat, or memory
+review UI.
 
 ## Setup
 
@@ -70,14 +70,18 @@ Expected:
    supported.
 4. Confirm Groq and OpenAI-compatible provider options are present.
 5. Create a database connection.
-6. Confirm saved connections show Test and Delete actions.
-7. Run Test on each saved connection.
-8. Delete a saved connection.
+6. Confirm saved connections show Test, Update, and Delete actions.
+7. Confirm Update and Delete sit below Test, with Update first and the two
+   buttons not wider than the Test button.
+8. Run Test on each saved connection.
+9. Edit a saved connection, submit Update and test, and confirm the form resets.
+10. Delete a saved connection.
 
 Expected:
 
 - Connection lists update after create/delete.
 - Test result messages render under the relevant connection.
+- Update/Delete actions stay visually grouped under Test.
 - Secret fields never display saved secrets back to the user.
 
 ## Metadata
@@ -105,19 +109,43 @@ Expected:
 - Metadata renders as field/value rows, not raw JSON blobs.
 - Empty audit logs show a clear empty state.
 
-## Chat Shell
+## Chat
 
 1. Open the Chat section.
 2. Create a chat session.
 3. Select the session from the left list.
-4. Delete the session.
+4. Select an LLM provider and database connection.
+5. Type a question and press Enter.
+6. Type a multi-line question using Shift+Enter.
+7. Confirm assistant responses can show pipeline badges and SQL trace details.
+8. Clear the session messages.
+9. Delete the session.
 
 Expected:
 
 - New sessions appear in the list.
 - Selected session details render on the right.
 - If LLM/database setup is incomplete, setup requirements are shown.
+- Enter sends the message; Shift+Enter keeps a new line in the input.
+- Successful responses show structured result metadata when available.
+- Clear removes messages from the selected session without deleting the session.
 - Delete removes the session from the list.
+
+## Memory Review
+
+1. Open the Memory section after at least one successful chat query.
+2. Filter by database connection.
+3. Filter by candidate, approved, rejected, and all statuses.
+4. Open SQL and answer details for a candidate.
+5. Approve a candidate.
+6. Reject another candidate if available.
+
+Expected:
+
+- Candidate rows show question, SQL hash, schema hash, confidence, row count,
+  and duration.
+- Approved/rejected rows update without a full page reload.
+- Review actions create audit log entries.
 
 ## Automated Checks
 

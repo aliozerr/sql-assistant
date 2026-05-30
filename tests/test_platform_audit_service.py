@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -12,6 +13,7 @@ from sql_assistant.platform.audit_service import (
     create_audit_log,
     list_audit_logs_for_user,
     list_audit_logs_for_workspace,
+    prune_old_audit_logs,
 )
 from sql_assistant.platform.service import create_workspace
 
@@ -60,7 +62,7 @@ def test_list_audit_logs_for_user_returns_user_events(session: Session) -> None:
 
     logs = list_audit_logs_for_user(session, user)
 
-    assert logs == [first_log, second_log]
+    assert logs == [second_log, first_log]
 
 
 def test_list_audit_logs_for_workspace_returns_workspace_events(session: Session) -> None:
@@ -73,4 +75,25 @@ def test_list_audit_logs_for_workspace_returns_workspace_events(session: Session
 
     logs = list_audit_logs_for_workspace(session, workspace)
 
-    assert logs == [first_log, second_log]
+    assert logs == [second_log, first_log]
+
+
+def test_prune_old_audit_logs_removes_expired_events(session: Session) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    now = datetime(2026, 5, 30, tzinfo=UTC)
+    old_log = create_audit_log(session, event_type="old.event", user=user, workspace=workspace)
+    old_log.created_at = now - timedelta(days=181)
+    recent_log = create_audit_log(
+        session,
+        event_type="recent.event",
+        user=user,
+        workspace=workspace,
+    )
+    recent_log.created_at = now - timedelta(days=10)
+    session.flush()
+
+    deleted_count = prune_old_audit_logs(session, retention_days=180, now=now)
+
+    assert deleted_count == 1
+    assert list_audit_logs_for_workspace(session, workspace) == [recent_log]
