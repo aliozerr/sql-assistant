@@ -26,6 +26,10 @@ from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     execute_readonly_query,
 )
+from sql_assistant.platform.query_memory_retrieval_service import (
+    QueryMemoryRetrievalResult,
+    retrieve_approved_query_memories,
+)
 from sql_assistant.platform.routine_snapshot_service import (
     create_database_routine_snapshot,
     deserialize_database_routines_metadata,
@@ -151,13 +155,23 @@ def run_sql_pipeline_skeleton(
     schema_context = serialize_schema_context(schema)
     if schema_hash is None:
         base_metadata["schema_hash"] = hash_text(schema_context)
+        schema_hash = str(base_metadata["schema_hash"])
     if routine_hash is None and routines is not None:
         base_metadata["routine_hash"] = hash_text(serialize_routine_context(routines))
+    memory_retrieval = _retrieve_memory_context(
+        platform_session,
+        database_connection,
+        question,
+        settings,
+        schema_hash=schema_hash,
+    )
+    base_metadata["memory_retrieval"] = serialize_memory_retrieval_metadata(memory_retrieval)
     prompt = render_sql_generation_prompt(
         question=question,
         database_connection=database_connection,
         schema=schema,
         routines=routines,
+        memory_context=serialize_memory_context(memory_retrieval),
     )
 
     try:
@@ -343,6 +357,7 @@ def render_sql_generation_prompt(
     database_connection: DatabaseConnection,
     schema: DatabaseSchemaMetadata,
     routines: DatabaseRoutinesMetadata | None,
+    memory_context: str = "none",
 ) -> str:
     """Render the SQL generation prompt with compact metadata context."""
 
@@ -353,9 +368,65 @@ def render_sql_generation_prompt(
             "dialect": database_connection.provider_type.value,
             "schema_context": serialize_schema_context(schema),
             "routine_context": serialize_routine_context(routines),
-            "memory_context": "none",
+            "memory_context": memory_context,
         },
     )
+
+
+def serialize_memory_context(memory_retrieval: QueryMemoryRetrievalResult) -> str:
+    """Serialize approved query memories for SQL generation prompt context."""
+
+    if not memory_retrieval.matches:
+        return "none"
+    return json.dumps(
+        {
+            "examples": [
+                {
+                    "memory_id": str(match.candidate.id),
+                    "similarity_score": match.score,
+                    "is_strong_match": match.score
+                    >= memory_retrieval.strong_similarity,
+                    "question": match.candidate.question,
+                    "approved_sql": match.candidate.sql,
+                    "explanation": match.candidate.generation_metadata_json.get(
+                        "explanation"
+                    ),
+                    "schema_hash": match.candidate.schema_hash,
+                    "schema_hash_matches": match.schema_hash_matches,
+                    "dialect": match.candidate.database_provider_type.value,
+                }
+                for match in memory_retrieval.matches
+            ],
+            "instruction": "Use these as examples only. Generate fresh SQL and validate it.",
+        },
+        sort_keys=True,
+    )
+
+
+def serialize_memory_retrieval_metadata(
+    memory_retrieval: QueryMemoryRetrievalResult,
+) -> dict[str, object]:
+    """Serialize memory retrieval metadata for assistant message storage."""
+
+    return {
+        "status": memory_retrieval.status,
+        "top_k": memory_retrieval.top_k,
+        "min_similarity": memory_retrieval.min_similarity,
+        "strong_similarity": memory_retrieval.strong_similarity,
+        "matched_memory_ids": [
+            str(match.candidate.id) for match in memory_retrieval.matches
+        ],
+        "matches": [
+            {
+                "id": str(match.candidate.id),
+                "score": match.score,
+                "schema_hash": match.candidate.schema_hash,
+                "schema_hash_matches": match.schema_hash_matches,
+            }
+            for match in memory_retrieval.matches
+        ],
+        "fallback_reason": memory_retrieval.fallback_reason,
+    }
 
 
 def render_answer_synthesis_prompt(
@@ -532,6 +603,33 @@ def _base_metadata(
         "routine_error": routine_error,
         "sql_execution_status": "not_started",
     }
+
+
+def _retrieve_memory_context(
+    platform_session: Session | None,
+    database_connection: DatabaseConnection,
+    question: str,
+    settings: Settings,
+    *,
+    schema_hash: str | None,
+) -> QueryMemoryRetrievalResult:
+    if platform_session is None:
+        return QueryMemoryRetrievalResult(
+            status="not_configured",
+            matches=[],
+            top_k=settings.query_memory_top_k,
+            min_similarity=settings.query_memory_min_similarity,
+            strong_similarity=settings.query_memory_strong_similarity,
+            fallback_reason="platform_session_missing",
+        )
+    return retrieve_approved_query_memories(
+        platform_session,
+        database_connection.workspace,
+        database_connection,
+        question,
+        settings,
+        schema_hash=schema_hash,
+    )
 
 
 def _strip_json_fence(content: str) -> str:

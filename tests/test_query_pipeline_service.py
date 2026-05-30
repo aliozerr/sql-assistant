@@ -11,6 +11,7 @@ from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult
+from sql_assistant.platform.chat_message_service import create_chat_message
 from sql_assistant.platform.database_connection_service import create_database_connection
 from sql_assistant.platform.database_metadata_service import (
     DatabaseRoutineMetadata,
@@ -19,15 +20,23 @@ from sql_assistant.platform.database_metadata_service import (
     DatabaseSchemaMetadata,
     DatabaseTableMetadata,
 )
+from sql_assistant.platform.embedding_service import create_fake_embedding
 from sql_assistant.platform.llm_provider_service import create_llm_provider_connection
 from sql_assistant.platform.models import (
+    ChatMessageRole,
     DatabaseProviderType,
     LLMProviderConnection,
     LLMProviderType,
+    QueryMemoryCandidateStatus,
 )
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     execute_readonly_query,
+)
+from sql_assistant.platform.query_memory_embedding_service import ensure_query_memory_embedding
+from sql_assistant.platform.query_memory_service import (
+    maybe_create_query_memory_candidate,
+    update_query_memory_candidate_review,
 )
 from sql_assistant.platform.query_pipeline_service import (
     parse_sql_generation_response,
@@ -37,6 +46,7 @@ from sql_assistant.platform.query_pipeline_service import (
 from sql_assistant.platform.routine_snapshot_service import create_database_routine_snapshot
 from sql_assistant.platform.schema_snapshot_service import create_database_schema_snapshot
 from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.session_service import create_chat_session
 
 
 @pytest.fixture
@@ -205,6 +215,130 @@ def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(
     assert result.metadata["query_pipeline_status"] == "answered"
     assert result.metadata["schema_source"] == "snapshot"
     assert result.metadata["schema_hash"] == snapshot.schema_hash
+
+
+def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        embedding_provider_type="fake",
+        embedding_dimensions=4,
+    )
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)")
+        )
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    snapshot = create_database_schema_snapshot(
+        session,
+        workspace,
+        database_connection,
+        schema=DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+    )
+    chat_session = create_chat_session(session, user, workspace, "Revenue")
+    user_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Show countries",
+    )
+    assistant_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "TR",
+        role=ChatMessageRole.ASSISTANT,
+    )
+    candidate = maybe_create_query_memory_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "schema_hash": snapshot.schema_hash,
+            "sql_generation": {
+                "sql": "SELECT country FROM orders",
+                "sql_hash": "sql-hash-123",
+                "confidence": 0.91,
+                "explanation": "Lists countries.",
+            },
+            "sql_validation": {"is_valid": True, "errors": []},
+            "sql_execution_status": "succeeded",
+            "sql_execution": {"columns": ["country"], "row_count": 1},
+        },
+    )
+    assert candidate is not None
+    update_query_memory_candidate_review(
+        candidate,
+        reviewer=user,
+        status=QueryMemoryCandidateStatus.APPROVED,
+    )
+    embedding = ensure_query_memory_embedding(session, candidate, settings)
+    assert embedding is not None
+    embedding.embedding_json = create_fake_embedding("Show countries", dimensions=4).embedding
+    seen_prompts: list[str] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        """Return deterministic SQL and answer responses for memory context tests."""
+
+        if request.response_format == "json":
+            seen_prompts.append(request.messages[1].content)
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                )
+            )
+        return LLMChatResult(content="TR")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    memory_retrieval = result.metadata["memory_retrieval"]
+    assert isinstance(memory_retrieval, dict)
+    assert memory_retrieval["status"] == "used"
+    assert memory_retrieval["matched_memory_ids"] == [str(candidate.id)]
+    assert "approved_sql" in seen_prompts[0]
+    assert "SELECT country FROM orders" in seen_prompts[0]
 
 
 def test_run_sql_pipeline_skeleton_uses_cached_routine_snapshot(
