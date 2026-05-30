@@ -2,7 +2,7 @@
 
 Status: accepted for Phase 4 implementation
 
-This ADR defines how approved query memory retrieval should work before adding
+This ADR defines how approved query memory retrieval should work while adding
 embedding storage and prompt retrieval code.
 
 ## Context
@@ -18,7 +18,10 @@ generated.
 
 ## Decision Summary
 
-- Store embeddings in the internal PostgreSQL platform database with `pgvector`.
+- Store embeddings in the internal PostgreSQL platform database. The first
+  storage slice uses a JSON fallback column so approval/review flow can be
+  shipped before vector retrieval; the retrieval slice can migrate to `pgvector`
+  once nearest-neighbor search is implemented.
 - Add a dedicated embedding-provider abstraction instead of assuming every LLM
   provider can produce embeddings.
 - Generate embeddings only for `approved` query memory records.
@@ -65,24 +68,30 @@ Local/test behavior:
 
 ## Vector Store
 
-Use the platform PostgreSQL database with `pgvector`.
+Use the platform PostgreSQL database. Start with JSON-backed embedding storage
+for the approval workflow, then introduce `pgvector` when retrieval needs
+database-side similarity search.
 
 Rationale:
 
-- The project already runs PostgreSQL with pgvector support in Docker Compose.
+- The project already runs PostgreSQL with pgvector support in Docker Compose,
+  so the later vector-search migration can stay inside the platform DB.
 - Keeping vectors inside the platform DB preserves tenant boundaries with the
   same transaction and migration model.
+- JSON fallback storage keeps the initial approval path working even when the
+  extension or SQLAlchemy vector type is not configured yet.
 - A separate vector DB can be introduced later if scale requires it.
 
-The first migration should enable the extension if possible:
+The retrieval migration should enable the extension if possible:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-If `pgvector` is unavailable, the app should fail gracefully:
+If `pgvector` is unavailable when retrieval is added, the app should fail
+gracefully:
 
-- The embedding migration should be documented as requiring pgvector.
+- The retrieval migration should document the pgvector requirement.
 - Runtime retrieval should skip vector search and record a fallback reason.
 - Core chat, SQL generation, validation, and execution must continue to work.
 
@@ -100,7 +109,8 @@ Fields:
 - `database_connection_id`
 - `query_memory_candidate_id`
 - `embedding_text`
-- `embedding`
+- `embedding_json` for the initial storage slice.
+- `embedding` or another vector-typed column when pgvector retrieval is added.
 - `embedding_provider_type`
 - `embedding_model`
 - `embedding_dimensions`

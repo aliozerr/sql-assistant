@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_use_tls: bool = True
     audit_log_retention_days: int = 180
+    embedding_provider_type: str | None = None
+    embedding_api_key: str | None = None
+    embedding_base_url: str | None = None
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = 1536
+    query_memory_top_k: int = 5
+    query_memory_min_similarity: float = 0.70
+    query_memory_strong_similarity: float = 0.90
 
 
 @lru_cache
