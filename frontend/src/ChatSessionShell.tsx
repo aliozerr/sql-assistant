@@ -226,7 +226,7 @@ export function ChatSessionShell({
                         <span>{message.role}</span>
                         <PipelineStatusBadges message={message} />
                         <div className="chat-message-content">
-                          {renderChatMessageContent(message.content)}
+                          {renderChatMessageContent(message)}
                         </div>
                         <QueryTrace message={message} />
                         <small>{new Date(message.created_at).toLocaleString()}</small>
@@ -529,6 +529,31 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
     return null;
   }
 
+  if (result.rows.length === 1 && result.columns.length > 4) {
+    return (
+      <section>
+        <div className="chat-table-scroll">
+          <table className="chat-result-table">
+            <thead>
+              <tr>
+                <th>Column</th>
+                <th>Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.columns.map((column) => (
+                <tr key={column}>
+                  <td>{column}</td>
+                  <td>{formatCellValue(result.rows[0][column])}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section>
       <div className="chat-query-trace-heading">
@@ -626,7 +651,19 @@ function formatCellValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function renderChatMessageContent(content: string): ReactNode[] {
+function renderChatMessageContent(message: ChatMessage): ReactNode[] {
+  const execution = getQueryResultPreview(message.metadata);
+  if (message.role === "assistant" && execution !== null) {
+    const nodes: ReactNode[] = [];
+    const intro = extractAssistantAnswerIntro(message.content);
+    if (intro) {
+      nodes.push(<p key="answer-intro">{intro}</p>);
+    }
+    nodes.push(<QueryResultTable key="answer-result" result={execution} />);
+    return nodes;
+  }
+
+  const content = message.content;
   const lines = content.split(/\r?\n/);
   const nodes: ReactNode[] = [];
   let paragraphLines: string[] = [];
@@ -659,6 +696,25 @@ function renderChatMessageContent(content: string): ReactNode[] {
 
   flushParagraph();
   return nodes.length > 0 ? nodes : [<p key="empty">{content}</p>];
+}
+
+function extractAssistantAnswerIntro(content: string): string {
+  const lines = content.split(/\r?\n/);
+  const introLines: string[] = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (isMarkdownTableStart(lines, index) || isMarkdownListItem(line)) {
+      break;
+    }
+    introLines.push(line);
+  }
+
+  return introLines.join("\n").trim().replace(/\*\*/g, "");
+}
+
+function isMarkdownListItem(line: string): boolean {
+  return /^\s*(?:[-*]\s+|\d+\.\s+)/.test(line);
 }
 
 function isMarkdownTableStart(lines: string[], index: number): boolean {

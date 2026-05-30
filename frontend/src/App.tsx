@@ -1244,6 +1244,7 @@ function Dashboard({
         response.assistant_message,
       ]);
       setChatMessageDraft("");
+      await refreshAuditLogs(selectedWorkspace);
       if (activeSection === "memory") {
         await refreshQueryMemoryCandidates(selectedWorkspace);
       }
