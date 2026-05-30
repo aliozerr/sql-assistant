@@ -187,8 +187,7 @@ Decisions:
 
 Deliverable:
 
-- Short ADR section in this document or a separate `docs/phase_4_rag_adr.md`
-  before implementation.
+- `docs/phase_4_rag_adr.md` defines the accepted Phase 4 retrieval design.
 
 ### Step 5: Embedding Storage For Approved Memories
 
@@ -309,7 +308,8 @@ For the current branch, start here:
 1. Refresh Phase 4 planning docs.
 2. Add routine snapshot foundation.
 3. Add metadata snapshot UX/smoke coverage.
-4. Write the approved-memory retrieval ADR.
+4. Write the approved-memory retrieval ADR. Completed in
+   `docs/phase_4_rag_adr.md`.
 5. Add embedding storage for approved memories.
 6. Add approved memory retrieval into SQL generation.
 7. Add bounded conversational follow-up context.
