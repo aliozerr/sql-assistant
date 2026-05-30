@@ -730,10 +730,13 @@ describe("workspace and connection requests", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await discoverDatabaseRoutines("token-123", "workspace-1", "db-1");
+    await discoverDatabaseRoutines("token-123", "workspace-1", "db-1", {
+      refresh: true,
+      cacheOnly: true,
+    });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/routines",
+      "http://127.0.0.1:8000/workspaces/workspace-1/database-connections/db-1/routines?refresh=true&cache_only=true",
       {
         headers: {
           "Content-Type": "application/json",

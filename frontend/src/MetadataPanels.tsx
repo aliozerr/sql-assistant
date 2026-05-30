@@ -1,5 +1,18 @@
 import type { DatabaseRoutinesMetadata, DatabaseSchemaMetadata } from "./types";
 
+function SnapshotMeta({ hash, source }: { hash: string | null; source: string | null }) {
+  if (!source && !hash) {
+    return null;
+  }
+
+  return (
+    <p className="metadata-snapshot-meta">
+      <span>{source === "snapshot" ? "Cached snapshot" : "Fresh snapshot"}</span>
+      {hash ? <strong>{hash.slice(0, 12)}</strong> : null}
+    </p>
+  );
+}
+
 export function SchemaPanel({ schema }: { schema: DatabaseSchemaMetadata | null }) {
   if (schema === null) {
     return (
@@ -14,6 +27,7 @@ export function SchemaPanel({ schema }: { schema: DatabaseSchemaMetadata | null 
     return (
       <article className="metadata-card">
         <h3>Schema</h3>
+        <SnapshotMeta hash={schema.schema_hash} source={schema.snapshot_source} />
         <p className="empty-state">No tables were discovered.</p>
       </article>
     );
@@ -22,6 +36,7 @@ export function SchemaPanel({ schema }: { schema: DatabaseSchemaMetadata | null 
   return (
     <article className="metadata-card">
       <h3>Schema</h3>
+      <SnapshotMeta hash={schema.schema_hash} source={schema.snapshot_source} />
       <div className="schema-list">
         {schema.tables.map((table) => (
           <details key={table.name} open={schema.tables.length === 1}>
@@ -61,6 +76,7 @@ export function RoutinesPanel({ routines }: { routines: DatabaseRoutinesMetadata
     return (
       <article className="metadata-card">
         <h3>Stored routines</h3>
+        <SnapshotMeta hash={routines.routine_hash} source={routines.snapshot_source} />
         <p className="empty-state">No routines were discovered.</p>
       </article>
     );
@@ -69,6 +85,7 @@ export function RoutinesPanel({ routines }: { routines: DatabaseRoutinesMetadata
   return (
     <article className="metadata-card">
       <h3>Stored routines</h3>
+      <SnapshotMeta hash={routines.routine_hash} source={routines.snapshot_source} />
       <div className="routine-list">
         {routines.routines.map((routine) => (
           <div key={`${routine.schema_name ?? "default"}.${routine.name}`}>

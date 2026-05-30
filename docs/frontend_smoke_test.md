@@ -95,6 +95,10 @@ Expected:
 - The Discover metadata button is compact and does not stretch the toolbar.
 - Schema and routine panels show empty states before discovery.
 - Successful discovery fills table/routine panels.
+- Schema and routine panels show whether metadata came from a fresh or cached
+  snapshot, plus a short hash.
+- Returning to Metadata after reload/login can show cached schema and routine
+  snapshots without rediscovery.
 - Failed discovery shows a visible error message.
 
 ## Audit Logs
