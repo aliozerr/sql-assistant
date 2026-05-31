@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from sql_assistant.platform.models import (
     ChatMessageRole,
@@ -139,8 +140,19 @@ class QueryMemoryCandidateResponse(BaseModel):
     generation_metadata: dict[str, object]
     execution_metadata: dict[str, object]
     review_metadata: dict[str, object]
+    embedding_status: str | None
+    embedding_error_code: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class QueryMemoryEmbeddingBackfillResponse(BaseModel):
+    """Summary returned after retrying query memory embeddings."""
+
+    attempted: int
+    embedded: int
+    failed: int
+    skipped: int
 
 
 class LLMProviderConnectionCreateRequest(BaseModel):
@@ -152,6 +164,14 @@ class LLMProviderConnectionCreateRequest(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     default_model: str = Field(min_length=1, max_length=200)
 
+    @model_validator(mode="after")
+    def require_openai_compatible_base_url(self) -> Self:
+        """Require a base URL for OpenAI-compatible provider connections."""
+
+        if self.provider_type == LLMProviderType.OPENAI_COMPATIBLE and not self.base_url:
+            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+        return self
+
 
 class LLMProviderConnectionUpdateRequest(BaseModel):
     """Payload for updating a workspace-scoped LLM provider connection."""
@@ -161,6 +181,14 @@ class LLMProviderConnectionUpdateRequest(BaseModel):
     api_key: str | None = Field(default=None, min_length=1, max_length=4096)
     base_url: str | None = Field(default=None, max_length=500)
     default_model: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def require_openai_compatible_base_url(self) -> Self:
+        """Require a base URL for OpenAI-compatible provider connections."""
+
+        if self.provider_type == LLMProviderType.OPENAI_COMPATIBLE and not self.base_url:
+            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+        return self
 
 
 class LLMProviderConnectionResponse(BaseModel):
@@ -193,7 +221,7 @@ class DatabaseConnectionCreateRequest(BaseModel):
     host: str | None = Field(default=None, max_length=255)
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = Field(default=None, max_length=255)
-    password: str | None = Field(default=None, max_length=4096)
+    password: str | None = Field(default=None, min_length=1, max_length=4096)
     ssl_mode: str | None = Field(default=None, max_length=80)
     connection_options: dict[str, object] = Field(default_factory=dict)
 

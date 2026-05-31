@@ -18,13 +18,20 @@ safety contract.
 - `docs/backend_smoke_test.md`
 - `docs/frontend_smoke_test.md`
 - `docs/vanna_style_platform_plan.tex`
-- Current backend/frontend state on `feature/schema-memory-foundation`
+- Current backend/frontend state after the Phase 4 merge and initial
+  retrieval-hardening review
 
 The older Vanna plan lists query memory and similarity search as Phase 5. The
 current codebase already completed the first safe slice of that work in Phase 4:
 manual memory review, embedding records, JSON-backed similarity, approved
 memory prompt injection, and trace metadata. Treat this Phase 5 plan as the
 updated implementation plan for the next branch.
+
+The retrieval-hardening review before broad Phase 5 implementation also found
+cross-cutting fixes that should be handled before the pgvector slices:
+read-only SQL validation hardening, LLM provider error normalization, secret
+configuration checks, audit read-path cleanup, and frontend metadata cache
+polish.
 
 ## Current Post-Phase-4 State
 
@@ -36,6 +43,10 @@ Implemented:
 - Query memory candidates for successful query runs.
 - Manual memory review API and frontend Memory review UI.
 - Embedding storage records for approved memories.
+- Embedding health fields on memory candidate responses.
+- Idempotent embedding backfill endpoint for approved memories.
+- Duplicate query memory candidate prevention by workspace, database, question,
+  and SQL hash.
 - Fake deterministic embedding provider for tests.
 - JSON-backed embedding storage and Python-side similarity scoring.
 - Approved-memory retrieval scoped to workspace and database connection.
@@ -45,13 +56,17 @@ Implemented:
   - `query_memory_strong_similarity = 0.90`
 - Bounded recent conversation context for follow-up questions.
 - Deterministic `query_safety` metadata.
+- Public assistant message metadata that hides full generated SQL and result
+  rows while retaining secretless trace summaries.
+- Query execution timeout metadata that reports whether timeout enforcement was
+  applied by the connector.
 - Frontend SQL trace details for memory, history, and safety summaries.
 
 Still intentionally not implemented:
 
 - Real OpenAI-compatible embedding provider calls.
 - Workspace-level embedding provider connection UI.
-- Background/backfill workflow for embeddings.
+- Scheduled background worker infrastructure for embeddings.
 - PostgreSQL `pgvector` storage and nearest-neighbor indexes.
 - Retrieval evaluation metrics and calibration workflow.
 - Automatic memory approval.
@@ -69,7 +84,7 @@ retrieval real, measurable, and operationally safe:
 
 1. Add real embedding provider support while keeping the fake provider for
    tests.
-2. Add embedding retry/backfill for approved memories.
+2. Keep embedding retry/backfill operational and ready for a real provider.
 3. Move retrieval from JSON/Python similarity to PostgreSQL `pgvector`.
 4. Add retrieval observability and calibration data.
 5. Keep manual approval, fresh SQL generation, validation, and bounded execution
@@ -158,14 +173,18 @@ Purpose:
 
 - Make approved memories recover from missing or failed embeddings after config
   is added or provider outages resolve.
+- This base API/service slice already exists after the retrieval-hardening
+  review. Phase 5 should extend it only where real provider or vector storage
+  behavior requires it.
 
 Backend:
 
-- Add service functions to list approved memories with:
+- Maintain service functions to list approved memories with:
   - no embedding record
   - `failed` embedding
   - stale provider/model/dimensions metadata
-- Add an idempotent backfill function that generates embeddings in batches.
+- Maintain the idempotent backfill function that generates embeddings in
+  batches.
 - Record result counts:
   - attempted
   - embedded
@@ -175,10 +194,9 @@ Backend:
 
 Developer UX:
 
-- Prefer a backend service plus a small CLI/command entrypoint if the project
-  already has a command pattern available.
-- If no command pattern exists, start with service-level tests and document the
-  manual invocation path before adding extra framework.
+- The backend endpoint is the current manual invocation path.
+- Add a CLI/command entrypoint only if repeated operational use proves the API
+  flow too awkward.
 
 Tests:
 
@@ -350,7 +368,7 @@ uv run alembic upgrade head
 
 1. Create and review this Phase 5 plan.
 2. Add real embedding provider support.
-3. Add embedding backfill/retry service.
+3. Confirm embedding backfill/retry behavior against the real provider path.
 4. Add pgvector migration/storage.
 5. Add pgvector retrieval service and fallback metadata.
 6. Add retrieval observability and small trace improvements if needed.

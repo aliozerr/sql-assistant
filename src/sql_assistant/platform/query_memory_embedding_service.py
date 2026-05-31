@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,7 +16,18 @@ from sql_assistant.platform.models import (
     QueryMemoryCandidateStatus,
     QueryMemoryEmbedding,
     QueryMemoryEmbeddingStatus,
+    Workspace,
 )
+
+
+@dataclass(frozen=True)
+class QueryMemoryEmbeddingBackfillResult:
+    """Counts produced by a query memory embedding backfill run."""
+
+    attempted: int
+    embedded: int
+    failed: int
+    skipped: int
 
 
 def build_query_memory_embedding_text(candidate: QueryMemoryCandidate) -> str:
@@ -65,6 +79,13 @@ def ensure_query_memory_embedding(
         )
         session.add(embedding)
 
+    if (
+        embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
+        and embedding.embedding_text == embedding_text
+        and embedding.embedding_json
+    ):
+        return embedding
+
     embedding.embedding_text = embedding_text
     try:
         result = create_embedding(settings, embedding_text)
@@ -85,6 +106,54 @@ def ensure_query_memory_embedding(
 
     session.flush()
     return embedding
+
+
+def backfill_query_memory_embeddings(
+    session: Session,
+    workspace: Workspace,
+    settings: Settings,
+    *,
+    database_connection_id: UUID | None = None,
+) -> QueryMemoryEmbeddingBackfillResult:
+    """Retry missing or failed embeddings for approved query memories."""
+
+    statement = select(QueryMemoryCandidate).where(
+        QueryMemoryCandidate.workspace_id == workspace.id,
+        QueryMemoryCandidate.status == QueryMemoryCandidateStatus.APPROVED,
+    )
+    if database_connection_id is not None:
+        statement = statement.where(
+            QueryMemoryCandidate.database_connection_id == database_connection_id
+        )
+
+    candidates = list(session.scalars(statement).all())
+    attempted = 0
+    embedded = 0
+    failed = 0
+    skipped = 0
+    for candidate in candidates:
+        current_embedding = get_query_memory_embedding(session, candidate)
+        if (
+            current_embedding is not None
+            and current_embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
+            and current_embedding.embedding_json
+        ):
+            skipped += 1
+            continue
+
+        attempted += 1
+        embedding = ensure_query_memory_embedding(session, candidate, settings)
+        if embedding is not None and embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED:
+            embedded += 1
+        else:
+            failed += 1
+
+    return QueryMemoryEmbeddingBackfillResult(
+        attempted=attempted,
+        embedded=embedded,
+        failed=failed,
+        skipped=skipped,
+    )
 
 
 def _generation_explanation(candidate: QueryMemoryCandidate) -> str:

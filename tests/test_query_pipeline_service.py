@@ -157,6 +157,8 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     assert execution_metadata["row_count"] == 2
     assert execution_metadata["row_limit"] == 100
     assert isinstance(execution_metadata["duration_ms"], int)
+    assert execution_metadata["timeout_seconds"] == 10
+    assert execution_metadata["timeout_enforced"] is False
 
 
 def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(
@@ -572,6 +574,8 @@ def test_execute_readonly_query_returns_bounded_rows(
     assert result.rows == [{"id": 1, "country": "TR"}, {"id": 2, "country": "US"}]
     assert result.row_count == 2
     assert result.row_limit == 2
+    assert result.timeout_seconds == 5
+    assert result.timeout_enforced is False
 
 
 def test_execute_readonly_query_rejects_invalid_sql(

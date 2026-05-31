@@ -138,14 +138,14 @@ def test_retrieve_approved_query_memories_excludes_unapproved_and_wrong_scope(
         session,
         workspace,
         database_connection,
-        question=question,
+        question="Show revenue by city",
         settings=settings,
     )
     rejected_candidate = _create_approved_memory(
         session,
         workspace,
         database_connection,
-        question=question,
+        question="Show revenue by product",
         settings=settings,
         review_status=QueryMemoryCandidateStatus.REJECTED,
     )

@@ -254,3 +254,65 @@ def test_send_chat_request_raises_for_http_error(
             ),
             client,
         )
+
+
+def test_send_chat_request_raises_for_non_json_response(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, content=b"not-json"),
+        )
+    )
+
+    with pytest.raises(LLMClientError, match="not valid JSON"):
+        send_chat_request(
+            connection,
+            settings,
+            LLMChatRequest(
+                model="gpt-4.1",
+                messages=[LLMMessage(role="user", content="Write SQL")],
+            ),
+            client,
+        )
+
+
+def test_send_chat_request_raises_for_non_object_json_response(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=[]))
+    )
+
+    with pytest.raises(LLMClientError, match="JSON object"):
+        send_chat_request(
+            connection,
+            settings,
+            LLMChatRequest(
+                model="gpt-4.1",
+                messages=[LLMMessage(role="user", content="Write SQL")],
+            ),
+            client,
+        )

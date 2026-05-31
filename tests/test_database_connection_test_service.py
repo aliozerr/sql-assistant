@@ -130,3 +130,29 @@ def test_test_database_connection_returns_failure_for_unsupported_provider(
 
     assert result.is_successful is False
     assert result.message == "Unsupported database provider: mssql"
+
+
+def test_test_database_connection_returns_failure_for_invalid_stored_password(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Production Postgres",
+        provider_type=DatabaseProviderType.POSTGRESQL,
+        database_name="analytics",
+        host="db.example.com",
+        port=5432,
+        username="analytics_user",
+        password="db-secret",
+    )
+    connection.encrypted_password = "not-a-fernet-token"
+
+    result = check_database_connection(connection, settings)
+
+    assert result.is_successful is False
+    assert result.message == "Stored database password could not be decrypted."

@@ -54,6 +54,19 @@ describe("extractApiErrorMessage", () => {
     );
   });
 
+  it("returns structured FastAPI validation messages when available", () => {
+    expect(
+      extractApiErrorMessage({
+        detail: [
+          {
+            loc: ["body", "password"],
+            msg: "String should have at least 1 character",
+          },
+        ],
+      }),
+    ).toBe("String should have at least 1 character");
+  });
+
   it("falls back to a generic message for unknown bodies", () => {
     expect(extractApiErrorMessage({ message: "ignored" })).toBe(
       "Request failed. Please try again.",

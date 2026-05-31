@@ -43,6 +43,14 @@ def maybe_create_query_memory_candidate(
         return None
     if not isinstance(sql_hash, str) or not sql_hash.strip():
         return None
+    if _query_memory_candidate_exists(
+        session,
+        workspace,
+        database_connection,
+        question=user_message.content,
+        sql_hash=sql_hash,
+    ):
+        return None
 
     confidence = sql_generation.get("confidence")
     candidate = QueryMemoryCandidate(
@@ -127,6 +135,23 @@ def update_query_memory_candidate_review(
     return candidate
 
 
+def _query_memory_candidate_exists(
+    session: Session,
+    workspace: Workspace,
+    database_connection: DatabaseConnection,
+    *,
+    question: str,
+    sql_hash: str,
+) -> bool:
+    statement = select(QueryMemoryCandidate.id).where(
+        QueryMemoryCandidate.workspace_id == workspace.id,
+        QueryMemoryCandidate.database_connection_id == database_connection.id,
+        QueryMemoryCandidate.question == question,
+        QueryMemoryCandidate.sql_hash == sql_hash,
+    )
+    return session.scalar(statement) is not None
+
+
 def _metadata_dict(value: object) -> dict[str, object]:
     if isinstance(value, dict):
         return value
@@ -144,4 +169,6 @@ def _safe_execution_metadata(value: object) -> dict[str, object]:
         "row_count": execution_metadata.get("row_count", 0),
         "row_limit": execution_metadata.get("row_limit"),
         "duration_ms": execution_metadata.get("duration_ms"),
+        "timeout_seconds": execution_metadata.get("timeout_seconds"),
+        "timeout_enforced": execution_metadata.get("timeout_enforced"),
     }

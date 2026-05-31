@@ -82,7 +82,7 @@ Expected: response includes LLM providers and database providers.
 LLM_PROVIDER_ID=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/llm-providers \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
-  -d '{"name":"Smoke OpenAI","provider_type":"openai","api_key":"replace-with-api-key"}' \
+  -d '{"name":"Smoke OpenAI","provider_type":"openai","api_key":"replace-with-api-key","default_model":"gpt-4.1-mini"}' \
   | python -c "import sys,json; print(json.load(sys.stdin)['id'])")
 ```
 
@@ -166,10 +166,22 @@ curl -s -X PATCH http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/can
 ```
 
 Expected: candidate list returns secretless question, SQL, answer, generation
-metadata, execution metadata, and review metadata. The review PATCH returns the
+metadata, execution metadata, review metadata, and embedding health fields such
+as `embedding_status` and `embedding_error_code`. The review PATCH returns the
 updated status and creates a `query_memory_candidate.reviewed` audit event.
 When embedding provider settings are not configured, approval should still
 succeed and the audit metadata may report `embedding_status` as `failed`.
+
+Backfill missing or failed approved-memory embeddings:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/embeddings/backfill \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: the response includes `attempted`, `embedded`, `failed`, and `skipped`
+counts. Backfill is idempotent: already embedded records are skipped, and
+provider/configuration failures remain non-blocking.
 
 ## 9. Phase 4 Metadata Checks
 
@@ -186,6 +198,24 @@ Expected: assistant message metadata is secretless and includes:
 - `conversation_context.status`
 - `query_safety.status`
 - `schema_source` and `schema_hash`
+- `sql_execution.timeout_seconds` and `sql_execution.timeout_enforced`, when a
+  query was executed
 
 If no approved embedded memory exists, `memory_retrieval.status` should be a
 cold-start value such as `no_embedding`, `no_match`, or `not_configured`.
+
+## 10. Phase 5 pgvector Readiness
+
+Phase 5 moves approved-memory retrieval toward PostgreSQL `pgvector`. The local
+compose image is expected to support the extension.
+
+```bash
+docker compose exec postgres psql -U postgres -d sql_assistant -c "CREATE EXTENSION IF NOT EXISTS vector;"
+```
+
+```bash
+docker compose exec postgres psql -U postgres -d sql_assistant -c "\dx vector"
+```
+
+Expected: the `vector` extension is listed. If it is unavailable in a runtime
+environment, Phase 5 retrieval should keep a graceful fallback path.

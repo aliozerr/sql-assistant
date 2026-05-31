@@ -42,13 +42,37 @@ export function buildApiUrl(path: string, baseUrl = getApiBaseUrl()): string {
 }
 
 export function extractApiErrorMessage(body: unknown): string {
-  if (
-    typeof body === "object" &&
-    body !== null &&
-    "detail" in body &&
-    typeof body.detail === "string"
-  ) {
-    return body.detail;
+  if (typeof body !== "object" || body === null || !("detail" in body)) {
+    return "Request failed. Please try again.";
+  }
+
+  const detail = body.detail;
+  if (typeof detail === "string") {
+    return detail;
+  }
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => {
+        if (typeof item === "string") {
+          return item;
+        }
+        if (
+          typeof item === "object" &&
+          item !== null &&
+          "msg" in item &&
+          typeof item.msg === "string"
+        ) {
+          return item.msg;
+        }
+        return null;
+      })
+      .filter((message): message is string => message !== null);
+    if (messages.length > 0) {
+      return messages.join(" ");
+    }
+  }
+  if (typeof detail === "object" && detail !== null) {
+    return JSON.stringify(detail);
   }
   return "Request failed. Please try again.";
 }

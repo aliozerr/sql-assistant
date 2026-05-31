@@ -19,6 +19,7 @@ from sql_assistant.platform.models import (
     ChatMessageRole,
     DatabaseConnection,
     QueryMemoryCandidate,
+    QueryMemoryCandidateStatus,
     QueryMemoryEmbedding,
     User,
     Workspace,
@@ -172,6 +173,8 @@ def seed_query_memory_candidate(
                 "row_count": 1,
                 "row_limit": 100,
                 "duration_ms": 12,
+                "timeout_seconds": 10,
+                "timeout_enforced": False,
             },
         },
     )
@@ -207,7 +210,11 @@ def test_query_memory_candidate_review_flow(client: TestClient, session: Session
         "row_count": 1,
         "row_limit": 100,
         "duration_ms": 12,
+        "timeout_seconds": 10,
+        "timeout_enforced": False,
     }
+    assert candidates[0]["embedding_status"] is None
+    assert candidates[0]["embedding_error_code"] is None
 
     approved_empty_response = client.get(
         f"/workspaces/{workspace['id']}/query-memory/candidates?status=approved",
@@ -225,6 +232,8 @@ def test_query_memory_candidate_review_flow(client: TestClient, session: Session
     assert review_response.status_code == 200, review_response.text
     reviewed_candidate = review_response.json()
     assert reviewed_candidate["status"] == "approved"
+    assert reviewed_candidate["embedding_status"] == "failed"
+    assert reviewed_candidate["embedding_error_code"] == "EmbeddingProviderError"
     assert reviewed_candidate["review_metadata"]["review_note"] == "Reusable for country revenue."
     assert reviewed_candidate["review_metadata"]["reviewed_by_user_id"]
     assert reviewed_candidate["review_metadata"]["reviewed_at"]
@@ -248,6 +257,53 @@ def test_query_memory_candidate_review_flow(client: TestClient, session: Session
     embedding = session.query(QueryMemoryEmbedding).one()
     assert embedding.query_memory_candidate_id == candidate.id
     assert embedding.status.value == "failed"
+
+
+def test_query_memory_embedding_backfill_retries_failed_embeddings(
+    client: TestClient,
+    session: Session,
+    settings: Settings,
+) -> None:
+    settings.embedding_provider_type = "fake"
+    settings.embedding_dimensions = 4
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    database_connection = create_database_connection(client, token, workspace["id"])
+    candidate = seed_query_memory_candidate(
+        session,
+        email="ada@example.com",
+        workspace_id=workspace["id"],
+        database_connection_id=database_connection["id"],
+    )
+    candidate.status = QueryMemoryCandidateStatus.APPROVED
+    session.commit()
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/query-memory/embeddings/backfill",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "attempted": 1,
+        "embedded": 1,
+        "failed": 0,
+        "skipped": 0,
+    }
+    embedding = session.query(QueryMemoryEmbedding).one()
+    assert embedding.query_memory_candidate_id == candidate.id
+    assert embedding.status.value == "embedded"
+    audit_log = session.scalar(
+        select(AuditLog).where(AuditLog.event_type == "query_memory_embeddings.backfilled")
+    )
+    assert audit_log is not None
+    assert audit_log.metadata_json == {
+        "database_connection_id": None,
+        "attempted": 1,
+        "embedded": 1,
+        "failed": 0,
+        "skipped": 0,
+    }
 
 
 def test_query_memory_candidates_require_workspace_access(

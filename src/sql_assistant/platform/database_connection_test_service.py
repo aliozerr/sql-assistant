@@ -6,6 +6,7 @@ from sqlalchemy import URL, Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from sql_assistant.core.config import Settings
+from sql_assistant.core.crypto import SecretDecryptionError
 from sql_assistant.platform.database_connection_service import decrypt_database_password
 from sql_assistant.platform.models import DatabaseConnection, DatabaseProviderType
 
@@ -57,6 +58,11 @@ def check_database_connection(
 
     try:
         url = build_sqlalchemy_url(connection, settings)
+    except SecretDecryptionError:
+        return DatabaseConnectionTestResult(
+            is_successful=False,
+            message="Stored database password could not be decrypted.",
+        )
     except ValueError as error:
         return DatabaseConnectionTestResult(is_successful=False, message=str(error))
 

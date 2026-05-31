@@ -109,6 +109,37 @@ def build_chat_query_audit_metadata(
     }
 
 
+def build_public_chat_query_metadata(
+    pipeline_metadata: dict[str, object],
+) -> dict[str, object]:
+    """Build public assistant metadata without raw SQL or result rows."""
+
+    public_metadata = dict(pipeline_metadata)
+    sql_generation = pipeline_metadata.get("sql_generation")
+    if isinstance(sql_generation, dict):
+        public_sql_generation = {
+            "sql_hash": sql_generation.get("sql_hash"),
+            "confidence": sql_generation.get("confidence"),
+            "explanation": sql_generation.get("explanation"),
+        }
+        if sql_generation.get("sql") is None:
+            public_sql_generation["sql"] = None
+        public_metadata["sql_generation"] = public_sql_generation
+
+    sql_execution = pipeline_metadata.get("sql_execution")
+    if isinstance(sql_execution, dict):
+        public_metadata["sql_execution"] = {
+            "columns": sql_execution.get("columns", []),
+            "row_count": sql_execution.get("row_count", 0),
+            "row_limit": sql_execution.get("row_limit"),
+            "duration_ms": sql_execution.get("duration_ms"),
+            "timeout_seconds": sql_execution.get("timeout_seconds"),
+            "timeout_enforced": sql_execution.get("timeout_enforced"),
+        }
+
+    return public_metadata
+
+
 @router.get(
     "/{workspace_id}/sessions/{chat_session_id}/messages",
     response_model=list[ChatMessageResponse],
@@ -279,7 +310,7 @@ def ask_chat_question_endpoint(
         role=ChatMessageRole.ASSISTANT,
         metadata={
             **request_metadata,
-            **pipeline_result.metadata,
+            **build_public_chat_query_metadata(pipeline_result.metadata),
         },
     )
     query_memory_candidate = maybe_create_query_memory_candidate(
