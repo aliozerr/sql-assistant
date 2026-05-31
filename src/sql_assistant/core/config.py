@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -44,6 +45,19 @@ class Settings(BaseSettings):
     query_memory_top_k: int = 5
     query_memory_min_similarity: float = 0.70
     query_memory_strong_similarity: float = 0.90
+
+    @model_validator(mode="after")
+    def require_non_default_secrets_outside_development(self) -> Self:
+        """Reject placeholder secrets outside local development and tests."""
+
+        if self.app_env.lower() in {"local", "development", "test"}:
+            return self
+        placeholder = "change-me-before-use"
+        if self.jwt_secret_key == placeholder or self.fernet_key == placeholder:
+            raise ValueError(
+                "JWT_SECRET_KEY and FERNET_KEY must be configured outside local/test environments."
+            )
+        return self
 
 
 @lru_cache

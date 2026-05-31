@@ -21,11 +21,12 @@ SQL Assistant is a provider-agnostic, database-agnostic data assistant platform.
 Users register/login, create workspaces, connect their own LLM provider and
 database, then ask questions in workspace-scoped chat sessions.
 
-The planned query engine is Vanna-style:
+The current query engine is Vanna-style, with manual approval as the safety
+boundary for reusable memory:
 
-1. Search prior approved/candidate question-SQL memories in a vector store.
-2. Reuse or adapt high-confidence matches.
-3. Ask the LLM to generate SQL when memory is insufficient.
+1. Search prior approved memories with available embeddings.
+2. Use high-confidence matches as examples, not direct executable SQL.
+3. Ask the LLM to generate fresh SQL with schema, memory, and recent-chat context.
 4. Validate SQL before execution.
 5. Execute only against the selected workspace database connection.
 6. Return answer text, query metadata, and later visualization payloads.
@@ -34,10 +35,10 @@ The planned query engine is Vanna-style:
 
 ## Current Branch State
 
-- Active feature branch used during this work: `feature/frontend-foundation`.
-- Latest relevant commit when this handoff was updated: `fb6c35b Isolate email delivery tests from local env`.
-- The branch contains backend foundations, frontend foundation screens, SMTP
-  email verification, and several frontend polish/fix commits.
+- Current active work is retrieval hardening after the Phase 4 merge.
+- Phase 4 delivered schema/routine snapshots, approved-memory retrieval
+  metadata, bounded conversation context, deterministic safety metadata, and
+  frontend trace visibility.
 
 Before continuing on a new machine/session:
 
@@ -74,7 +75,7 @@ Backend:
 - Database schema and stored routine discovery endpoints.
 - Provider capabilities endpoint for frontend forms.
 - Audit log endpoint and formatted frontend audit display.
-- Alembic migrations through `0009_workspace_slug_non_unique`.
+- Alembic migrations through `0014_query_memory_embeddings`.
 
 Frontend:
 
@@ -197,8 +198,8 @@ This deletes local platform data.
 
 The following flow was manually verified locally:
 
-1. Reset Docker Postgres volume and reran migrations through
-   `0009_workspace_slug_non_unique`.
+1. Reset Docker Postgres volume and reran migrations through the latest
+   migration head.
 2. Started backend with `uv run sql-assistant`.
 3. Registered a new account.
 4. Received the verification email through Gmail SMTP.

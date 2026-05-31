@@ -26,7 +26,7 @@ successful question-SQL examples can be reused safely.
 - Read-only SQL generation, validation, bounded execution, and answer
   synthesis.
 - Query memory candidate capture, manual approval/rejection, embedding storage,
-  and approved-memory retrieval for SQL generation examples.
+  embedding backfill, and approved-memory retrieval for SQL generation examples.
 - Bounded recent-conversation context for follow-up questions.
 - Deterministic query safety metadata for schema reference checks.
 - Workspace audit log endpoint for owner/admin users.
@@ -197,6 +197,7 @@ LLM provider connections:
 ```text
 POST /workspaces/{workspace_id}/llm-providers
 GET  /workspaces/{workspace_id}/llm-providers
+PATCH /workspaces/{workspace_id}/llm-providers/{llm_provider_connection_id}
 POST /workspaces/{workspace_id}/llm-providers/{llm_provider_connection_id}/test
 DELETE /workspaces/{workspace_id}/llm-providers/{llm_provider_connection_id}
 ```
@@ -206,6 +207,7 @@ Database connections:
 ```text
 POST /workspaces/{workspace_id}/database-connections
 GET  /workspaces/{workspace_id}/database-connections
+PATCH /workspaces/{workspace_id}/database-connections/{database_connection_id}
 POST /workspaces/{workspace_id}/database-connections/{database_connection_id}/test
 GET  /workspaces/{workspace_id}/database-connections/{database_connection_id}/schema
 GET  /workspaces/{workspace_id}/database-connections/{database_connection_id}/routines
@@ -221,7 +223,8 @@ GET /workspaces/{workspace_id}/audit-logs
 Query memory:
 
 ```text
-GET   /workspaces/{workspace_id}/query-memory/candidates
+GET  /workspaces/{workspace_id}/query-memory/candidates
+POST /workspaces/{workspace_id}/query-memory/embeddings/backfill
 PATCH /workspaces/{workspace_id}/query-memory/candidates/{candidate_id}
 ```
 
@@ -307,7 +310,7 @@ Create an LLM provider connection:
 LLM_PROVIDER_ID=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/llm-providers \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
-  -d '{"name":"OpenAI","provider_type":"openai","api_key":"replace-with-api-key"}' \
+  -d '{"name":"OpenAI","provider_type":"openai","api_key":"replace-with-api-key","default_model":"gpt-4.1-mini"}' \
   | python -c "import sys,json; print(json.load(sys.stdin)['id'])")
 ```
 

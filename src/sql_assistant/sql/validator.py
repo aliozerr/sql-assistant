@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import sqlglot
-from sqlglot import exp
+from sqlglot import expressions as exp
+from sqlglot.errors import ParseError
 
-FORBIDDEN_EXPRESSIONS: tuple[type[exp.Expression], ...] = (
+FORBIDDEN_EXPRESSIONS: tuple[type[Any], ...] = (
     exp.Alter,
     exp.Command,
     exp.Create,
     exp.Delete,
     exp.Drop,
     exp.Insert,
+    exp.Into,
+    exp.Lock,
     exp.Merge,
     exp.Update,
 )
@@ -26,7 +30,7 @@ class SQLValidationResult:
 def validate_readonly_sql(sql: str, *, dialect: str | None = None) -> SQLValidationResult:
     try:
         expressions = sqlglot.parse(sql, read=dialect)
-    except sqlglot.errors.ParseError as exc:
+    except ParseError as exc:
         return SQLValidationResult(is_valid=False, errors=[f"SQL parse failed: {exc}"])
 
     if len(expressions) != 1:

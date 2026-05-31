@@ -150,6 +150,24 @@ def test_create_llm_provider_connection_requires_default_model(client: TestClien
     assert response.status_code == 422
 
 
+def test_create_openai_compatible_provider_requires_base_url(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "Compatible Gateway",
+            "provider_type": "openai_compatible",
+            "api_key": "sk-test-secret",
+            "default_model": "custom-model",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
 def test_create_llm_provider_connection_rejects_duplicate_name(client: TestClient) -> None:
     token = register_and_get_token(client, "ada@example.com")
     workspace = create_workspace(client, token, "Ada Analytics")
@@ -220,6 +238,35 @@ def test_update_llm_provider_connection_keeps_secret_when_api_key_is_null(
         "provider_type": "groq",
         "api_key_updated": False,
     }
+
+
+def test_update_openai_compatible_provider_requires_base_url(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI",
+            "provider_type": "openai",
+            "api_key": "sk-test-secret",
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(token),
+    )
+
+    response = client.patch(
+        f"/workspaces/{workspace['id']}/llm-providers/{create_response.json()['id']}",
+        json={
+            "name": "Compatible Gateway",
+            "provider_type": "openai_compatible",
+            "api_key": None,
+            "base_url": None,
+            "default_model": "custom-model",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
 
 
 def test_update_llm_provider_connection_rejects_duplicate_name(client: TestClient) -> None:

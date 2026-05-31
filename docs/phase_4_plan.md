@@ -13,11 +13,10 @@ stable, more reusable, and ready for safe approved-memory retrieval.
 - `docs/frontend_smoke_test.md`
 - `docs/frontend_backlog.md`
 - `docs/vanna_style_platform_plan.tex`
-- Current backend/frontend state on `feature/schema-memory-foundation`
+- Current backend/frontend state after the Phase 4 merge
 
-`docs/project_handoff.md`, `README.md`, and `docs/frontend_backlog.md` still
-contain some pre-Phase-3 wording. Treat this file as the current working plan
-for Phase 4 until those broader docs are refreshed.
+This file is now a historical Phase 4 completion record. Use
+`docs/phase_5_plan.md` for the active retrieval-hardening roadmap.
 
 ## Current Post-Phase-3 State
 
@@ -50,7 +49,6 @@ Still intentionally not implemented:
 - Embeddings and vector similarity search.
 - Automatic memory approval.
 - Conversational follow-up context.
-- Routine snapshot/cache.
 - Judge/safety scoring beyond deterministic read-only SQL validation.
 - Chart/visualization generation.
 - MCP wrappers around stable backend capabilities.

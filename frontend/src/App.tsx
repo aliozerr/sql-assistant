@@ -207,6 +207,16 @@ function Dashboard({
     databaseConnections.find((connection) => connection.id === selectedChatDatabaseConnectionId) ??
     databaseConnections[0] ??
     null;
+  const selectedMetadataConnection =
+    databaseConnections.find((connection) => connection.id === metadataConnectionId) ?? null;
+  const selectedMetadataCapability = selectedMetadataConnection
+    ? capabilities?.database_providers.find(
+        (provider) => provider.provider_type === selectedMetadataConnection.provider_type,
+      )
+    : null;
+  const canDiscoverSelectedMetadata =
+    selectedMetadataCapability?.supports_schema_discovery === true ||
+    selectedMetadataCapability?.supports_routine_discovery === true;
   const [llmForm, setLlmForm] = useState({
     name: "",
     providerType: "openai" as LlmProviderType,
@@ -659,35 +669,45 @@ function Dashboard({
     let isMounted = true;
 
     async function loadCachedMetadata(workspace: Workspace, connectionId: string) {
-      try {
-        const [schema, routines] = await Promise.all([
-          withAuthenticatedSession((accessToken) =>
-            discoverDatabaseSchema(accessToken, workspace.id, connectionId, {
-              cacheOnly: true,
-            }),
-          ),
-          withAuthenticatedSession((accessToken) =>
-            discoverDatabaseRoutines(accessToken, workspace.id, connectionId, {
-              cacheOnly: true,
-            }),
-          ),
-        ]);
-        if (!isMounted) {
-          return;
-        }
-        setDatabaseSchema(schema);
-        setDatabaseRoutines(routines);
-        setMetadataError(null);
-      } catch (error) {
-        if (!isMounted) {
-          return;
-        }
-        if (error instanceof ApiError && error.status === 404) {
-          return;
-        }
+      const [schemaResult, routinesResult] = await Promise.allSettled([
+        withAuthenticatedSession((accessToken) =>
+          discoverDatabaseSchema(accessToken, workspace.id, connectionId, {
+            cacheOnly: true,
+          }),
+        ),
+        withAuthenticatedSession((accessToken) =>
+          discoverDatabaseRoutines(accessToken, workspace.id, connectionId, {
+            cacheOnly: true,
+          }),
+        ),
+      ]);
+      if (!isMounted) {
+        return;
+      }
+      if (schemaResult.status === "fulfilled") {
+        setDatabaseSchema(schemaResult.value);
+      } else if (!(schemaResult.reason instanceof ApiError && schemaResult.reason.status === 404)) {
         setMetadataError(
-          error instanceof ApiError ? error.message : "Could not load cached metadata.",
+          schemaResult.reason instanceof ApiError
+            ? schemaResult.reason.message
+            : "Could not load cached schema metadata.",
         );
+        return;
+      }
+      if (routinesResult.status === "fulfilled") {
+        setDatabaseRoutines(routinesResult.value);
+      } else if (
+        !(routinesResult.reason instanceof ApiError && routinesResult.reason.status === 404)
+      ) {
+        setMetadataError(
+          routinesResult.reason instanceof ApiError
+            ? routinesResult.reason.message
+            : "Could not load cached routine metadata.",
+        );
+        return;
+      }
+      if (schemaResult.status === "fulfilled" || routinesResult.status === "fulfilled") {
+        setMetadataError(null);
       }
     }
 
@@ -1084,25 +1104,55 @@ function Dashboard({
     if (selectedWorkspace === null || !canManageSelectedWorkspace || !metadataConnectionId) {
       return;
     }
+    const shouldDiscoverSchema = selectedMetadataCapability?.supports_schema_discovery === true;
+    const shouldDiscoverRoutines = selectedMetadataCapability?.supports_routine_discovery === true;
+    if (!shouldDiscoverSchema && !shouldDiscoverRoutines) {
+      setMetadataError("Metadata discovery is not supported for this database provider.");
+      return;
+    }
 
     setMetadataError(null);
     setIsDiscoveringMetadata(true);
 
     try {
-      const [schema, routines] = await Promise.all([
-        withAuthenticatedSession((accessToken) =>
-          discoverDatabaseSchema(accessToken, selectedWorkspace.id, metadataConnectionId, {
-            refresh: true,
-          }),
-        ),
-        withAuthenticatedSession((accessToken) =>
-          discoverDatabaseRoutines(accessToken, selectedWorkspace.id, metadataConnectionId, {
-            refresh: true,
-          }),
-        ),
+      const [schemaResult, routinesResult] = await Promise.allSettled([
+        shouldDiscoverSchema
+          ? withAuthenticatedSession((accessToken) =>
+              discoverDatabaseSchema(accessToken, selectedWorkspace.id, metadataConnectionId, {
+                refresh: true,
+              }),
+            )
+          : Promise.resolve(null),
+        shouldDiscoverRoutines
+          ? withAuthenticatedSession((accessToken) =>
+              discoverDatabaseRoutines(accessToken, selectedWorkspace.id, metadataConnectionId, {
+                refresh: true,
+              }),
+            )
+          : Promise.resolve(null),
       ]);
-      setDatabaseSchema(schema);
-      setDatabaseRoutines(routines);
+      if (schemaResult.status === "fulfilled" && schemaResult.value !== null) {
+        setDatabaseSchema(schemaResult.value);
+      }
+      if (routinesResult.status === "fulfilled" && routinesResult.value !== null) {
+        setDatabaseRoutines(routinesResult.value);
+      }
+      if (schemaResult.status === "rejected") {
+        setMetadataError(
+          schemaResult.reason instanceof ApiError
+            ? schemaResult.reason.message
+            : "Could not discover database metadata.",
+        );
+        return;
+      }
+      if (routinesResult.status === "rejected") {
+        setMetadataError(
+          routinesResult.reason instanceof ApiError
+            ? routinesResult.reason.message
+            : "Could not discover database metadata.",
+        );
+        return;
+      }
       await refreshAuditLogs(selectedWorkspace);
     } catch (error) {
       setMetadataError(
@@ -1825,7 +1875,9 @@ function Dashboard({
                 </label>
             <button
               className="primary-button compact metadata-discover-button"
-              disabled={!metadataConnectionId || isDiscoveringMetadata}
+              disabled={
+                !metadataConnectionId || !canDiscoverSelectedMetadata || isDiscoveringMetadata
+              }
               onClick={() => void handleDiscoverMetadata()}
               type="button"
                 >
@@ -1834,6 +1886,11 @@ function Dashboard({
                 </button>
               </div>
 
+              {selectedMetadataConnection && !canDiscoverSelectedMetadata ? (
+                <p className="form-error">
+                  Metadata discovery is not supported for this database provider.
+                </p>
+              ) : null}
               {metadataError ? <p className="form-error">{metadataError}</p> : null}
 
               <div className="metadata-grid">

@@ -141,7 +141,7 @@ def test_list_workspace_audit_logs_rejects_workspace_non_member(client: TestClie
     assert response.status_code == 403
 
 
-def test_list_workspace_audit_logs_prunes_expired_logs(
+def test_list_workspace_audit_logs_does_not_prune_expired_logs_on_read(
     client: TestClient,
     session: Session,
 ) -> None:
@@ -159,5 +159,8 @@ def test_list_workspace_audit_logs_prunes_expired_logs(
     )
 
     assert response.status_code == 200
-    assert [event["event_type"] for event in response.json()] == ["workspace.created"]
-    assert session.query(AuditLog).filter_by(event_type="old.event").one_or_none() is None
+    assert [event["event_type"] for event in response.json()] == [
+        "workspace.created",
+        "old.event",
+    ]
+    assert session.query(AuditLog).filter_by(event_type="old.event").one_or_none() is not None

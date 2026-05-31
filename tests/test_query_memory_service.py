@@ -92,6 +92,8 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
                 "row_count": 1,
                 "row_limit": 100,
                 "duration_ms": 12,
+                "timeout_seconds": 10,
+                "timeout_enforced": False,
             },
         },
     )
@@ -107,6 +109,8 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
         "row_count": 1,
         "row_limit": 100,
         "duration_ms": 12,
+        "timeout_seconds": 10,
+        "timeout_enforced": False,
     }
     assert "rows" not in candidate.execution_metadata_json
     assert list_query_memory_candidates(session, workspace) == [candidate]
@@ -119,6 +123,30 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
         == []
     )
     assert get_query_memory_candidate(session, workspace, candidate.id) == candidate
+
+    duplicate_candidate = maybe_create_query_memory_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "schema_hash": "schema-hash-123",
+            "sql_generation": {
+                "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+                "sql_hash": "sql-hash-123",
+                "confidence": 0.82,
+                "explanation": "Aggregates revenue by country.",
+            },
+            "sql_validation": {"is_valid": True, "errors": []},
+            "sql_execution_status": "succeeded",
+            "sql_execution": {"columns": [], "row_count": 0},
+        },
+    )
+
+    assert duplicate_candidate is None
 
     reviewed_candidate = update_query_memory_candidate_review(
         candidate,
@@ -152,6 +180,17 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
     assert embedding.embedding_model == "fake-deterministic"
     assert embedding.embedding_dimensions == 4
     assert len(embedding.embedding_json) == 4
+
+    preserved_embedding = ensure_query_memory_embedding(
+        session,
+        candidate,
+        Settings(embedding_provider_type=None),
+    )
+
+    assert preserved_embedding is embedding
+    assert preserved_embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
+    assert preserved_embedding.embedding_json == embedding.embedding_json
+    assert preserved_embedding.error_code is None
 
 
 def test_ensure_query_memory_embedding_records_provider_failure(session: Session) -> None:

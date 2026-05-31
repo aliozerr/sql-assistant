@@ -165,6 +165,24 @@ def test_create_database_connection_rejects_duplicate_name(client: TestClient) -
     assert duplicate_response.status_code == 409
 
 
+def test_create_database_connection_rejects_blank_password(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Production DB",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+            "password": "",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
 def test_update_database_connection_keeps_password_when_password_is_null(
     client: TestClient,
     session: Session,

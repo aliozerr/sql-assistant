@@ -13,3 +13,20 @@ def test_delete_is_rejected() -> None:
 
     assert not result.is_valid
     assert result.errors
+
+
+def test_select_into_is_rejected() -> None:
+    result = validate_readonly_sql(
+        "select * into archived_users from users",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "into" in result.errors[0]
+
+
+def test_select_for_update_is_rejected() -> None:
+    result = validate_readonly_sql("select * from users for update", dialect="postgres")
+
+    assert not result.is_valid
+    assert "lock" in result.errors[0]

@@ -312,6 +312,8 @@ def run_sql_pipeline_skeleton(
         "row_count": execution.row_count,
         "row_limit": execution.row_limit,
         "duration_ms": execution.duration_ms,
+        "timeout_seconds": execution.timeout_seconds,
+        "timeout_enforced": execution.timeout_enforced,
     }
     answer_prompt = render_answer_synthesis_prompt(
         question=question,
@@ -597,6 +599,8 @@ def serialize_execution_context(execution_metadata: dict[str, object]) -> str:
             "row_count": execution_metadata.get("row_count", 0),
             "row_limit": execution_metadata.get("row_limit"),
             "duration_ms": execution_metadata.get("duration_ms"),
+            "timeout_seconds": execution_metadata.get("timeout_seconds"),
+            "timeout_enforced": execution_metadata.get("timeout_enforced"),
         },
         sort_keys=True,
     )

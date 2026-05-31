@@ -26,6 +26,8 @@ class ReadOnlyQueryExecutionResult:
     row_count: int
     duration_ms: int
     row_limit: int
+    timeout_seconds: int
+    timeout_enforced: bool
 
 
 def execute_readonly_query(
@@ -79,6 +81,8 @@ def execute_readonly_query(
         row_count=len(rows),
         duration_ms=duration_ms,
         row_limit=row_limit,
+        timeout_seconds=timeout_seconds,
+        timeout_enforced=_is_statement_timeout_enforced(connection.provider_type),
     )
 
 
@@ -100,6 +104,12 @@ def _configure_readonly_session(
         return
     if provider_type == DatabaseProviderType.MYSQL:
         target_connection.execute(text("SET TRANSACTION READ ONLY"))
+
+
+def _is_statement_timeout_enforced(provider_type: DatabaseProviderType) -> bool:
+    """Return whether the query timeout is enforced as a statement timeout."""
+
+    return provider_type == DatabaseProviderType.POSTGRESQL
 
 
 def _limit_select_sql(sql: str) -> str:

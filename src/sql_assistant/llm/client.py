@@ -56,10 +56,15 @@ def send_chat_request(
         if owns_client:
             http_client.close()
 
-    response_json = cast(dict[str, object], response.json())
+    try:
+        response_json = response.json()
+    except ValueError as error:
+        raise LLMClientError("LLM provider response was not valid JSON.") from error
+    if not isinstance(response_json, dict):
+        raise LLMClientError("LLM provider response was not a JSON object.")
     return LLMChatResult(
         content=_extract_response_content(connection.provider_type, response_json),
-        raw_response=response_json,
+        raw_response=cast(dict[str, object], response_json),
     )
 
 

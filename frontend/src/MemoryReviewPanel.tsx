@@ -130,6 +130,10 @@ export function MemoryReviewPanel({
                 <span>Duration</span>
                 <strong>{formatDuration(candidate.execution_metadata.duration_ms)}</strong>
               </div>
+              <div>
+                <span>Embedding</span>
+                <strong>{formatEmbeddingStatus(candidate)}</strong>
+              </div>
             </div>
 
             <div className="memory-actions">
@@ -169,4 +173,13 @@ function formatMetadataNumber(value: unknown): string {
 
 function formatDuration(value: unknown): string {
   return typeof value === "number" && Number.isFinite(value) ? `${value} ms` : "unknown";
+}
+
+function formatEmbeddingStatus(candidate: QueryMemoryCandidate): string {
+  if (candidate.embedding_status === null) {
+    return "not created";
+  }
+  return candidate.embedding_error_code
+    ? `${candidate.embedding_status} (${candidate.embedding_error_code})`
+    : candidate.embedding_status;
 }

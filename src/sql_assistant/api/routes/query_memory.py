@@ -21,7 +21,10 @@ from sql_assistant.platform.models import (
     User,
     WorkspaceRole,
 )
-from sql_assistant.platform.query_memory_embedding_service import ensure_query_memory_embedding
+from sql_assistant.platform.query_memory_embedding_service import (
+    backfill_query_memory_embeddings,
+    ensure_query_memory_embedding,
+)
 from sql_assistant.platform.query_memory_service import (
     get_query_memory_candidate,
     list_query_memory_candidates,
@@ -30,6 +33,7 @@ from sql_assistant.platform.query_memory_service import (
 from sql_assistant.platform.schemas import (
     QueryMemoryCandidateResponse,
     QueryMemoryCandidateReviewRequest,
+    QueryMemoryEmbeddingBackfillResponse,
 )
 from sql_assistant.platform.session_service import (
     WorkspaceAccessError,
@@ -64,6 +68,12 @@ def to_query_memory_candidate_response(
         generation_metadata=candidate.generation_metadata_json,
         execution_metadata=candidate.execution_metadata_json,
         review_metadata=candidate.review_metadata_json,
+        embedding_status=(
+            candidate.embedding.status.value if candidate.embedding is not None else None
+        ),
+        embedding_error_code=(
+            candidate.embedding.error_code if candidate.embedding is not None else None
+        ),
         created_at=candidate.created_at,
         updated_at=candidate.updated_at,
     )
@@ -106,6 +116,65 @@ def list_query_memory_candidates_endpoint(
         candidate_status=candidate_status,
     )
     return [to_query_memory_candidate_response(candidate) for candidate in candidates]
+
+
+@router.post(
+    "/{workspace_id}/query-memory/embeddings/backfill",
+    response_model=QueryMemoryEmbeddingBackfillResponse,
+)
+def backfill_query_memory_embeddings_endpoint(
+    workspace_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    database_connection_id: Annotated[UUID | None, Query()] = None,
+) -> QueryMemoryEmbeddingBackfillResponse:
+    """Retry missing or failed approved-memory embeddings in a workspace."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    if database_connection_id is not None:
+        database_connection = get_database_connection(session, workspace, database_connection_id)
+        if database_connection is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Database connection was not found.",
+            )
+
+    result = backfill_query_memory_embeddings(
+        session,
+        workspace,
+        settings,
+        database_connection_id=database_connection_id,
+    )
+    create_audit_log(
+        session,
+        event_type="query_memory_embeddings.backfilled",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "database_connection_id": (
+                str(database_connection_id) if database_connection_id is not None else None
+            ),
+            "attempted": result.attempted,
+            "embedded": result.embedded,
+            "failed": result.failed,
+            "skipped": result.skipped,
+        },
+    )
+    session.commit()
+    return QueryMemoryEmbeddingBackfillResponse(
+        attempted=result.attempted,
+        embedded=result.embedded,
+        failed=result.failed,
+        skipped=result.skipped,
+    )
 
 
 @router.patch(

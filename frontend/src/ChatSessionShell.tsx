@@ -437,6 +437,8 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
   const generatedSql = sqlGeneration ? stringMetadata(sqlGeneration, "sql") : null;
   const sqlHash = sqlGeneration ? stringMetadata(sqlGeneration, "sql_hash") : null;
   const confidence = sqlGeneration ? numberMetadata(sqlGeneration, "confidence") : null;
+  const sqlExplanation = sqlGeneration ? stringMetadata(sqlGeneration, "explanation") : null;
+  const hasSqlSummary = sqlHash !== null || confidence !== null || sqlExplanation !== null;
   const validation = objectMetadata(message.metadata, "sql_validation");
   const validationErrors = validation ? stringArrayMetadata(validation, "errors") : [];
   const pipelineErrors = getPipelineErrors(message.metadata);
@@ -455,6 +457,7 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
 
   if (
     !generatedSql &&
+    !hasSqlSummary &&
     validationErrors.length === 0 &&
     pipelineErrors.length === 0 &&
     execution === null &&
@@ -475,22 +478,25 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
         ) : null}
       </summary>
       <div className="chat-query-trace-body">
-        {generatedSql ? (
+        {generatedSql || hasSqlSummary ? (
           <section>
             <div className="chat-query-trace-heading">
-              <strong>Generated SQL</strong>
+              <strong>{generatedSql ? "Generated SQL" : "SQL summary"}</strong>
               <div>
                 {sqlHash ? <small>{sqlHash.slice(0, 12)}</small> : null}
                 {confidence !== null ? (
                   <small>{Math.round(confidence * 100)}% confidence</small>
                 ) : null}
-                <button onClick={copyGeneratedSql} type="button">
-                  <Copy size={14} />
-                  {didCopySql ? "Copied" : "Copy"}
-                </button>
+                {generatedSql ? (
+                  <button onClick={copyGeneratedSql} type="button">
+                    <Copy size={14} />
+                    {didCopySql ? "Copied" : "Copy"}
+                  </button>
+                ) : null}
               </div>
             </div>
-            <pre>{generatedSql}</pre>
+            {generatedSql ? <pre>{generatedSql}</pre> : null}
+            {!generatedSql && sqlExplanation ? <p>{sqlExplanation}</p> : null}
           </section>
         ) : null}
         {pipelineErrors.length > 0 ? (
