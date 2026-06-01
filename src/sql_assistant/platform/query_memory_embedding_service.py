@@ -81,8 +81,7 @@ def ensure_query_memory_embedding(
 
     if (
         embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
-        and embedding.embedding_text == embedding_text
-        and embedding.embedding_json
+        and is_query_memory_embedding_current(embedding, embedding_text, settings)
     ):
         return embedding
 
@@ -136,7 +135,11 @@ def backfill_query_memory_embeddings(
         if (
             current_embedding is not None
             and current_embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
-            and current_embedding.embedding_json
+            and is_query_memory_embedding_current(
+                current_embedding,
+                build_query_memory_embedding_text(candidate),
+                settings,
+            )
         ):
             skipped += 1
             continue
@@ -154,6 +157,28 @@ def backfill_query_memory_embeddings(
         failed=failed,
         skipped=skipped,
     )
+
+
+def is_query_memory_embedding_current(
+    embedding: QueryMemoryEmbedding,
+    embedding_text: str,
+    settings: Settings,
+) -> bool:
+    """Return whether an embedding record matches the current provider config."""
+
+    return (
+        embedding.embedding_text == embedding_text
+        and bool(embedding.embedding_json)
+        and embedding.embedding_provider_type == settings.embedding_provider_type
+        and embedding.embedding_model == _expected_embedding_model(settings)
+        and embedding.embedding_dimensions == settings.embedding_dimensions
+    )
+
+
+def _expected_embedding_model(settings: Settings) -> str:
+    if settings.embedding_provider_type == "fake":
+        return "fake-deterministic"
+    return settings.embedding_model
 
 
 def _generation_explanation(candidate: QueryMemoryCandidate) -> str:

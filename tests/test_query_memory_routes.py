@@ -21,6 +21,7 @@ from sql_assistant.platform.models import (
     QueryMemoryCandidate,
     QueryMemoryCandidateStatus,
     QueryMemoryEmbedding,
+    QueryMemoryEmbeddingStatus,
     User,
     Workspace,
 )
@@ -305,6 +306,56 @@ def test_query_memory_embedding_backfill_retries_failed_embeddings(
         "failed": 0,
         "skipped": 0,
     }
+
+
+def test_query_memory_embedding_backfill_refreshes_stale_embeddings(
+    client: TestClient,
+    session: Session,
+    settings: Settings,
+) -> None:
+    settings.embedding_provider_type = "fake"
+    settings.embedding_dimensions = 4
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    database_connection = create_database_connection(client, token, workspace["id"])
+    candidate = seed_query_memory_candidate(
+        session,
+        email="ada@example.com",
+        workspace_id=workspace["id"],
+        database_connection_id=database_connection["id"],
+    )
+    candidate.status = QueryMemoryCandidateStatus.APPROVED
+    stale_embedding = QueryMemoryEmbedding(
+        workspace_id=UUID(workspace["id"]),
+        database_connection_id=UUID(database_connection["id"]),
+        query_memory_candidate_id=candidate.id,
+        embedding_text="old text",
+        embedding_json=[0.1, 0.2],
+        embedding_provider_type="fake",
+        embedding_model="fake-deterministic",
+        embedding_dimensions=2,
+        status=QueryMemoryEmbeddingStatus.EMBEDDED,
+    )
+    session.add(stale_embedding)
+    session.commit()
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/query-memory/embeddings/backfill",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "attempted": 1,
+        "embedded": 1,
+        "failed": 0,
+        "skipped": 0,
+    }
+    session.refresh(stale_embedding)
+    assert stale_embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
+    assert stale_embedding.embedding_dimensions == 4
+    assert len(stale_embedding.embedding_json) == 4
+    assert stale_embedding.embedding_text != "old text"
 
 
 def test_query_memory_candidates_require_workspace_access(

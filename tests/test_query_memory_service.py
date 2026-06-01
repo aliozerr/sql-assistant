@@ -184,13 +184,26 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
     preserved_embedding = ensure_query_memory_embedding(
         session,
         candidate,
-        Settings(embedding_provider_type=None),
+        Settings(embedding_provider_type="fake", embedding_dimensions=4),
     )
 
     assert preserved_embedding is embedding
     assert preserved_embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
     assert preserved_embedding.embedding_json == embedding.embedding_json
     assert preserved_embedding.error_code is None
+
+    refreshed_embedding = ensure_query_memory_embedding(
+        session,
+        candidate,
+        Settings(embedding_provider_type="fake", embedding_dimensions=6),
+    )
+
+    assert refreshed_embedding is embedding
+    assert refreshed_embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
+    assert refreshed_embedding.embedding_provider_type == "fake"
+    assert refreshed_embedding.embedding_model == "fake-deterministic"
+    assert refreshed_embedding.embedding_dimensions == 6
+    assert len(refreshed_embedding.embedding_json) == 6
 
 
 def test_ensure_query_memory_embedding_records_provider_failure(session: Session) -> None:
