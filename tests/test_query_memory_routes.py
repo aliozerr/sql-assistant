@@ -48,6 +48,7 @@ def settings() -> Settings:
         jwt_secret_key="test-secret-with-at-least-32-bytes",
         email_from_address=None,
         smtp_host=None,
+        embedding_provider_type=None,
     )
 
 
