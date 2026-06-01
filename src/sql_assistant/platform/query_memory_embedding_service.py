@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings
@@ -83,6 +83,7 @@ def ensure_query_memory_embedding(
         embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
         and is_query_memory_embedding_current(embedding, embedding_text, settings)
     ):
+        store_query_memory_embedding_vector(session, embedding)
         return embedding
 
     embedding.embedding_text = embedding_text
@@ -104,6 +105,8 @@ def ensure_query_memory_embedding(
         embedding.error_code = None
 
     session.flush()
+    if embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED:
+        store_query_memory_embedding_vector(session, embedding)
     return embedding
 
 
@@ -140,6 +143,7 @@ def backfill_query_memory_embeddings(
                 build_query_memory_embedding_text(candidate),
                 settings,
             )
+            and is_query_memory_embedding_vector_stored(session, current_embedding)
         ):
             skipped += 1
             continue
@@ -156,6 +160,49 @@ def backfill_query_memory_embeddings(
         embedded=embedded,
         failed=failed,
         skipped=skipped,
+    )
+
+
+def store_query_memory_embedding_vector(
+    session: Session,
+    embedding: QueryMemoryEmbedding,
+) -> None:
+    """Store the embedding in pgvector when the current database supports it."""
+
+    if not _is_postgresql_session(session) or not embedding.embedding_json:
+        return
+
+    session.execute(
+        text(
+            "UPDATE query_memory_embeddings "
+            "SET embedding_vector = CAST(:embedding_vector AS vector) "
+            "WHERE id = :embedding_id"
+        ),
+        {
+            "embedding_vector": _format_pgvector_literal(embedding.embedding_json),
+            "embedding_id": embedding.id,
+        },
+    )
+
+
+def is_query_memory_embedding_vector_stored(
+    session: Session,
+    embedding: QueryMemoryEmbedding,
+) -> bool:
+    """Return whether vector storage is present for an embedding when applicable."""
+
+    if not _is_postgresql_session(session):
+        return True
+
+    return bool(
+        session.scalar(
+            text(
+                "SELECT embedding_vector IS NOT NULL "
+                "FROM query_memory_embeddings "
+                "WHERE id = :embedding_id"
+            ),
+            {"embedding_id": embedding.id},
+        )
     )
 
 
@@ -179,6 +226,15 @@ def _expected_embedding_model(settings: Settings) -> str:
     if settings.embedding_provider_type == "fake":
         return "fake-deterministic"
     return settings.embedding_model
+
+
+def _is_postgresql_session(session: Session) -> bool:
+    bind = session.get_bind()
+    return bind.dialect.name == "postgresql"
+
+
+def _format_pgvector_literal(embedding: list[float]) -> str:
+    return "[" + ",".join(format(float(value), ".12g") for value in embedding) + "]"
 
 
 def _generation_explanation(candidate: QueryMemoryCandidate) -> str:
