@@ -62,13 +62,21 @@ Implemented:
   applied by the connector.
 - Frontend SQL trace details for memory, history, and safety summaries.
 
+Implemented during Phase 5:
+
+- Local HTTP embedding provider calls for OpenAI-compatible local endpoints.
+- Optional OpenAI-compatible managed embedding fallback.
+- Stale embedding refresh when provider/model/dimensions/text change.
+- PostgreSQL `pgvector` storage while keeping JSON compatibility fallback.
+- `pgvector` retrieval for approved memories with JSON/Python fallback.
+- Retrieval backend and top-score visibility in SQL trace metadata/UI.
+- Developer-facing Northwind-style retrieval evaluation fixture.
+
 Still intentionally not implemented:
 
-- Real local or OpenAI-compatible embedding provider calls.
 - Workspace-level embedding provider connection UI.
 - Scheduled background worker infrastructure for embeddings.
-- PostgreSQL `pgvector` storage and nearest-neighbor indexes.
-- Retrieval evaluation metrics and calibration workflow.
+- Retrieval evaluation dashboard or production analytics.
 - Automatic memory approval.
 - Direct SQL reuse from memory.
 - LLM judge gating.

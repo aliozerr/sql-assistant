@@ -26,7 +26,10 @@ successful question-SQL examples can be reused safely.
 - Read-only SQL generation, validation, bounded execution, and answer
   synthesis.
 - Query memory candidate capture, manual approval/rejection, embedding storage,
-  embedding backfill, and approved-memory retrieval for SQL generation examples.
+  embedding backfill, pgvector-backed retrieval, and approved-memory retrieval
+  for SQL generation examples.
+- Platform-managed embedding provider support for fake, local HTTP, and
+  OpenAI-compatible embedding endpoints.
 - Bounded recent-conversation context for follow-up questions.
 - Deterministic query safety metadata for schema reference checks.
 - Workspace audit log endpoint for owner/admin users.
@@ -35,9 +38,8 @@ successful question-SQL examples can be reused safely.
 - PostgreSQL-based internal platform database with Alembic migrations.
 - Local Docker Compose setup for PostgreSQL with pgvector support.
 
-Google OAuth, automatic memory approval, pgvector-backed retrieval, direct SQL
-reuse, LLM judge gating, and chart generation are intentionally not implemented
-yet.
+Google OAuth, automatic memory approval, direct SQL reuse, LLM judge gating, and
+chart generation are intentionally not implemented yet.
 
 ## Architecture
 
@@ -139,6 +141,39 @@ SMTP_USE_TLS=true
 
 For Gmail, `SMTP_PASSWORD` must be a Google App Password, not the normal Google
 account password.
+
+## Embeddings And Retrieval
+
+Query memory embeddings are platform-managed. Ordinary workspace users connect
+LLM providers and databases, but they do not need to configure a separate
+embedding provider.
+
+For local development, the default `.env.example` expects an OpenAI-compatible
+local embedding endpoint such as LM Studio:
+
+```env
+EMBEDDING_PROVIDER_TYPE=local_http
+EMBEDDING_BASE_URL=http://127.0.0.1:1234/v1
+EMBEDDING_MODEL=text-embedding-bge-m3
+EMBEDDING_DIMENSIONS=1024
+QUERY_MEMORY_TOP_K=5
+QUERY_MEMORY_MIN_SIMILARITY=0.70
+QUERY_MEMORY_STRONG_SIMILARITY=0.90
+```
+
+The internal PostgreSQL database stores embeddings in JSON for compatibility
+and in a `pgvector` column for database-side nearest-neighbor retrieval. If the
+vector column or extension is unavailable, retrieval falls back to the JSON
+path and records a fallback reason in assistant metadata.
+
+Run the local retrieval evaluation fixture with:
+
+```bash
+uv run sql-assistant-evaluate-memory --top-k 5
+```
+
+Use the output hit rate, no-match rate, top scores, and per-case matches to
+compare embedding models before changing similarity thresholds.
 
 ## API Overview
 
@@ -384,6 +419,7 @@ uv run alembic upgrade head --sql
 uv run pytest
 uv run ruff check .
 uv run mypy src tests
+uv run sql-assistant-evaluate-memory --top-k 5
 npm --prefix frontend run build
 npm --prefix frontend test
 ```

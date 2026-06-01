@@ -13,6 +13,16 @@ uv run sql-assistant
 
 The API should be available at `http://127.0.0.1:8000`.
 
+If query memory retrieval is being tested, start a local OpenAI-compatible
+embedding service and set:
+
+```env
+EMBEDDING_PROVIDER_TYPE=local_http
+EMBEDDING_BASE_URL=http://127.0.0.1:1234/v1
+EMBEDDING_MODEL=text-embedding-bge-m3
+EMBEDDING_DIMENSIONS=1024
+```
+
 ## 1. Health
 
 ```bash
@@ -195,6 +205,7 @@ curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/mess
 Expected: assistant message metadata is secretless and includes:
 
 - `memory_retrieval.status`
+- `memory_retrieval.backend`
 - `conversation_context.status`
 - `query_safety.status`
 - `schema_source` and `schema_hash`
@@ -204,7 +215,7 @@ Expected: assistant message metadata is secretless and includes:
 If no approved embedded memory exists, `memory_retrieval.status` should be a
 cold-start value such as `no_embedding`, `no_match`, or `not_configured`.
 
-## 10. Phase 5 pgvector Readiness
+## 10. Phase 5 pgvector Retrieval
 
 Phase 5 moves approved-memory retrieval toward PostgreSQL `pgvector`. The local
 compose image is expected to support the extension.
@@ -219,3 +230,26 @@ docker compose exec postgres psql -U postgres -d sql_assistant -c "\dx vector"
 
 Expected: the `vector` extension is listed. If it is unavailable in a runtime
 environment, Phase 5 retrieval should keep a graceful fallback path.
+
+After at least one approved memory has an embedded vector, ask a similar chat
+question and inspect the assistant message metadata:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/messages \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: `memory_retrieval.backend` is `pgvector` when vector retrieval ran, or
+`json_python` with a fallback reason when pgvector was unavailable.
+
+## 11. Retrieval Evaluation Fixture
+
+Run the local Northwind-style retrieval evaluation:
+
+```bash
+uv run sql-assistant-evaluate-memory --top-k 5
+```
+
+Expected: the command prints JSON with provider/model/dimensions, hit rate,
+no-match rate, average top score, and per-case matches. Use it to compare
+embedding models and threshold values before changing defaults.
