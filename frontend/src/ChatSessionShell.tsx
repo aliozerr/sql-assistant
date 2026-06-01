@@ -552,8 +552,11 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
   const memoryRetrieval = objectMetadata(metadata, "memory_retrieval");
   if (memoryRetrieval) {
     const status = stringMetadata(memoryRetrieval, "status");
+    const backend = stringMetadata(memoryRetrieval, "backend");
     const matchedMemoryIds = stringArrayMetadata(memoryRetrieval, "matched_memory_ids");
     const fallbackReason = stringMetadata(memoryRetrieval, "fallback_reason");
+    const matches = rowArrayMetadata(memoryRetrieval, "matches");
+    const topScore = matches.length > 0 ? numberMetadata(matches[0], "score") : null;
     if (status) {
       insights.push({
         label: "Memory",
@@ -562,7 +565,7 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
           status === "used"
             ? `${matchedMemoryIds.length} approved example${matchedMemoryIds.length === 1 ? "" : "s"}`
             : formatStatusValue(status),
-        detail: fallbackReason ? formatStatusValue(fallbackReason) : undefined,
+        detail: formatMemoryRetrievalDetail(backend, topScore, fallbackReason),
       });
     }
   }
@@ -603,6 +606,24 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
   }
 
   return insights;
+}
+
+function formatMemoryRetrievalDetail(
+  backend: string | null,
+  topScore: number | null,
+  fallbackReason: string | null,
+): string | undefined {
+  const parts: string[] = [];
+  if (backend) {
+    parts.push(formatStatusValue(backend));
+  }
+  if (topScore !== null) {
+    parts.push(`${Math.round(topScore * 100)}% top match`);
+  }
+  if (fallbackReason) {
+    parts.push(formatStatusValue(fallbackReason));
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 function getPipelineErrors(metadata: Record<string, unknown>): PipelineBadge[] {
