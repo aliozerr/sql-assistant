@@ -64,7 +64,7 @@ Implemented:
 
 Still intentionally not implemented:
 
-- Real OpenAI-compatible embedding provider calls.
+- Real local or OpenAI-compatible embedding provider calls.
 - Workspace-level embedding provider connection UI.
 - Scheduled background worker infrastructure for embeddings.
 - PostgreSQL `pgvector` storage and nearest-neighbor indexes.
@@ -82,13 +82,124 @@ retrieval foundation.
 The goal is not to make the assistant fully autonomous. Phase 5 should make
 retrieval real, measurable, and operationally safe:
 
-1. Add real embedding provider support while keeping the fake provider for
-   tests.
+1. Add platform-managed real embedding provider support while keeping the fake
+   provider for tests.
 2. Keep embedding retry/backfill operational and ready for a real provider.
 3. Move retrieval from JSON/Python similarity to PostgreSQL `pgvector`.
 4. Add retrieval observability and calibration data.
 5. Keep manual approval, fresh SQL generation, validation, and bounded execution
    as mandatory safeguards.
+
+## Embedding Provider Strategy
+
+Phase 5 should be local-first and platform-managed.
+
+The application should not ask ordinary workspace users to provide a separate
+embedding API key or choose embedding dimensions. Users already manage LLM
+provider credentials and database connections; adding an embedding-provider
+setup step would make the product harder to use and easier to misconfigure.
+
+Instead, embedding should be an operator/admin concern configured at deployment
+time. The backend owns the default embedding provider and uses it for approved
+query memories and incoming question embeddings. Future enterprise/self-hosted
+deployments can expose this through admin settings, but that is not part of
+Phase 5.
+
+Supported provider modes should be:
+
+- `fake`: deterministic provider for tests and local unit coverage.
+- `local_http`: local or self-hosted embedding service reached over HTTP.
+- `openai_compatible`: optional managed fallback for providers exposing an
+  OpenAI-style embeddings API.
+
+Recommended initial config examples:
+
+```env
+EMBEDDING_PROVIDER_TYPE=local_http
+EMBEDDING_BASE_URL=http://embedding-service:8080
+EMBEDDING_MODEL=BAAI/bge-m3
+EMBEDDING_DIMENSIONS=1024
+```
+
+```env
+EMBEDDING_PROVIDER_TYPE=openai_compatible
+EMBEDDING_API_KEY=
+EMBEDDING_BASE_URL=https://api.openai.com/v1
+EMBEDDING_MODEL=text-embedding-3-small
+EMBEDDING_DIMENSIONS=1536
+```
+
+Implementation preference:
+
+- Prefer `local_http` as the first production-oriented path.
+- Keep `openai_compatible` as an optional fallback, not as the only production
+  path.
+- Keep embedding generation outside the main FastAPI process when running local
+  models. A separate service/container avoids loading the model once per API
+  worker and keeps backend startup predictable.
+- Do not store embedding API keys, local service secrets, or raw provider error
+  bodies in database metadata.
+
+## Recommended Local Models
+
+Phase 5 should start with one strong local model and keep a lighter fallback
+documented.
+
+Primary local candidate:
+
+- `BAAI/bge-m3`
+  - Good default for multilingual retrieval.
+  - Better fit for Turkish/English mixed questions than English-only small
+    sentence-transformer models.
+  - Suitable for RAG-style dense retrieval.
+
+Lower-resource fallback:
+
+- `intfloat/multilingual-e5-small`
+  - Smaller and easier to run on modest CPU-only hosts.
+  - Useful when latency or memory is more important than peak retrieval quality.
+
+Managed fallback:
+
+- `text-embedding-3-small`
+  - Cheap managed option when local hosting is not available.
+  - Should be configured by the platform operator, not by ordinary workspace
+    users.
+
+The project should avoid tuning thresholds around a single provider assumption.
+Evaluation fixtures should compare candidate models before changing defaults.
+
+## Local Compute Expectations
+
+Embedding models are much lighter than generative LLMs, but they still affect
+latency and memory usage.
+
+Local development and small demos:
+
+- 2-4 vCPU.
+- 4-8 GB RAM.
+- CPU-only is acceptable for low traffic.
+- Backfill should use small batches.
+
+Small production VM:
+
+- 4 vCPU.
+- 8-16 GB RAM.
+- CPU-only can work for low/medium traffic if the embedding service is separate
+  and batch sizes are controlled.
+- GPU is not mandatory for the first deployment, but latency should be measured.
+
+Higher-throughput production:
+
+- Run embedding as a separate service.
+- Prefer a small GPU such as T4, L4, A10-class hardware, or an equivalent
+  managed embedding endpoint.
+- Batch backfill jobs and rate-limit retries.
+
+The initial live deployment can run local embeddings on the same VM only if
+traffic is modest and the embedding service is isolated from the API process.
+If chat latency becomes unstable, move the embedding service to a separate VM or
+managed provider.
 
 ## Phase 5 Non-Goals
 
@@ -118,7 +229,8 @@ Work:
 - Add this plan.
 - Re-run the Phase 4 verification set.
 - Record the current known deferred decisions:
-  - config-based embedding provider first
+  - platform-managed embedding provider first
+  - local-first embedding service before user-facing provider UI
   - no automatic approval
   - no direct SQL reuse
   - pgvector inside the platform PostgreSQL database
@@ -134,31 +246,30 @@ npm --prefix frontend run build
 uv run alembic upgrade head
 ```
 
-### Step 2: Real Embedding Provider Integration
+### Step 2: Local Embedding Provider Contract
 
 Purpose:
 
-- Replace the fake-only embedding path with a real provider path for approved
-  memory embeddings.
+- Replace the fake-only embedding path with a platform-managed provider contract
+  that can support local models first and managed providers later.
 
 Backend:
 
-- Extend `embedding_service.py` with an OpenAI-compatible embedding adapter.
+- Extend `embedding_service.py` with a `local_http` adapter.
 - Use existing `Settings` fields:
   - `EMBEDDING_PROVIDER_TYPE`
-  - `EMBEDDING_API_KEY`
   - `EMBEDDING_BASE_URL`
   - `EMBEDDING_MODEL`
   - `EMBEDDING_DIMENSIONS`
 - Keep `fake` provider for tests and local deterministic behavior.
 - Add timeout/error handling.
 - Store provider/model/dimensions in `query_memory_embeddings`.
-- Never store API keys or raw provider errors in metadata.
+- Never store raw provider errors in metadata.
 
 Tests:
 
 - Fake provider remains deterministic.
-- OpenAI-compatible request payload is formed correctly with mocked HTTP.
+- Local HTTP request payload is formed correctly with mocked HTTP.
 - Provider errors mark embedding status as `failed`.
 - Missing config remains non-blocking.
 
@@ -166,6 +277,28 @@ Out of scope:
 
 - Frontend UI for embedding provider connections.
 - Per-workspace embedding provider selection.
+
+### Step 2b: Optional OpenAI-Compatible Embedding Adapter
+
+Purpose:
+
+- Support cheap managed embedding providers without making them the only
+  production path.
+
+Backend:
+
+- Add an `openai_compatible` adapter for embeddings.
+- Use `EMBEDDING_API_KEY`, `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, and
+  `EMBEDDING_DIMENSIONS`.
+- Keep API keys deployment-level, not user-facing.
+- Normalize provider failures to secretless error codes.
+
+Tests:
+
+- Request payload is formed correctly with mocked HTTP.
+- Non-JSON or malformed provider responses fail safely.
+- Missing API key/base URL is non-blocking for chat and marks embedding work as
+  failed/not configured.
 
 ### Step 3: Embedding Backfill And Retry Workflow
 
@@ -345,9 +478,11 @@ Purpose:
 
 Docs:
 
-- Update `README.md` with real embedding/pgvector status.
+- Update `README.md` with local embedding, optional managed embedding, and
+  pgvector status.
 - Update backend smoke docs with:
   - embedding config
+  - local embedding service expectations
   - approval/backfill behavior
   - retrieval metadata expectations
 - Update frontend smoke docs only if trace UI changes.
@@ -367,19 +502,70 @@ uv run alembic upgrade head
 ## Recommended Phase 5 Order
 
 1. Create and review this Phase 5 plan.
-2. Add real embedding provider support.
-3. Confirm embedding backfill/retry behavior against the real provider path.
-4. Add pgvector migration/storage.
-5. Add pgvector retrieval service and fallback metadata.
-6. Add retrieval observability and small trace improvements if needed.
-7. Add retrieval evaluation fixtures.
-8. Refresh smoke docs and README.
+2. Add `local_http` embedding provider contract.
+3. Add optional OpenAI-compatible embedding adapter.
+4. Confirm embedding backfill/retry behavior against real provider paths.
+5. Add pgvector migration/storage.
+6. Add pgvector retrieval service and fallback metadata.
+7. Add retrieval observability and small trace improvements if needed.
+8. Add retrieval evaluation fixtures.
+9. Refresh smoke docs and README.
+
+## Recommended PR / Commit Slices
+
+Keep Phase 5 in small reviewable commits:
+
+1. `Document embedding provider strategy`
+   - Local-first/platform-managed decision.
+   - Model candidates and compute expectations.
+   - Revised implementation order.
+
+2. `Add local embedding provider adapter`
+   - `local_http` provider contract.
+   - Mocked HTTP tests.
+   - Secretless error handling.
+
+3. `Add OpenAI-compatible embedding fallback`
+   - Optional managed adapter.
+   - Mocked HTTP tests.
+   - Config/error validation.
+
+4. `Validate embedding backfill with real providers`
+   - Missing/failed/stale retry behavior.
+   - Workspace/database isolation.
+   - Batch/count metadata.
+
+5. `Add pgvector embedding storage`
+   - Alembic migration.
+   - Vector column/table update.
+   - JSON compatibility fallback.
+
+6. `Use pgvector retrieval for approved memories`
+   - Same workspace/database eligibility.
+   - Top-k and threshold filtering.
+   - Runtime fallback metadata.
+
+7. `Expose retrieval observability`
+   - Retrieval backend metadata.
+   - Score/schema-hash trace details.
+   - Minimal frontend trace update if useful.
+
+8. `Add retrieval evaluation fixtures`
+   - Northwind-style examples.
+   - Hit/no-match/score distribution output.
+
+9. `Refresh Phase 5 docs and smoke checks`
+   - README.
+   - Backend smoke.
+   - Phase 5 completion notes.
 
 ## Phase 5 Acceptance Criteria
 
 Phase 5 can be considered complete when:
 
-- Approved memories can be embedded with a real OpenAI-compatible provider.
+- Approved memories can be embedded with a platform-managed local provider.
+- Approved memories can optionally be embedded with an OpenAI-compatible
+  fallback provider.
 - Failed/missing embeddings can be retried or backfilled.
 - Retrieval can use pgvector for same-workspace, same-database approved
   memories.
@@ -393,9 +579,15 @@ Phase 5 can be considered complete when:
 
 ## Risks And Decisions
 
-- **Embedding provider ownership:** Start with backend configuration. A
-  workspace-level embedding provider UI can come later after the retrieval path
-  is proven.
+- **Embedding provider ownership:** Embedding is platform-managed in Phase 5.
+  Ordinary users should not have to connect an embedding API key. A
+  workspace-level or admin UI can come later after the retrieval path is proven.
+- **Local model hosting:** Prefer a separate local embedding service/container.
+  Loading local models directly inside each FastAPI worker risks slow startup
+  and duplicated memory usage.
+- **Model choice:** Start with `BAAI/bge-m3` as the primary local candidate and
+  keep `intfloat/multilingual-e5-small` as a lower-resource fallback. Confirm
+  quality with eval fixtures before tuning thresholds.
 - **pgvector portability:** The local Docker image supports pgvector. Runtime
   fallback should still exist for environments without the extension.
 - **Threshold quality:** Do not tune thresholds by feel. Add eval fixtures before
