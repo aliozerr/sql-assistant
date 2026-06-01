@@ -446,6 +446,7 @@ def serialize_memory_retrieval_metadata(
 
     return {
         "status": memory_retrieval.status,
+        "backend": memory_retrieval.backend,
         "top_k": memory_retrieval.top_k,
         "min_similarity": memory_retrieval.min_similarity,
         "strong_similarity": memory_retrieval.strong_similarity,
@@ -671,6 +672,7 @@ def _retrieve_memory_context(
             min_similarity=settings.query_memory_min_similarity,
             strong_similarity=settings.query_memory_strong_similarity,
             fallback_reason="platform_session_missing",
+            backend="none",
         )
     return retrieve_approved_query_memories(
         platform_session,

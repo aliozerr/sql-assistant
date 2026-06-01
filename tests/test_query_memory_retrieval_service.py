@@ -95,6 +95,7 @@ def test_retrieve_approved_query_memories_returns_threshold_matches(
     )
 
     assert result.status == "used"
+    assert result.backend == "json_python"
     assert result.fallback_reason is None
     assert [match.candidate.id for match in result.matches] == [matching_candidate.id]
     assert result.matches[0].score == 1.0
@@ -182,6 +183,7 @@ def test_retrieve_approved_query_memories_excludes_unapproved_and_wrong_scope(
     )
 
     assert result.status == "used"
+    assert result.backend == "json_python"
     assert [match.candidate.id for match in result.matches] == [approved_candidate.id]
 
 
@@ -214,6 +216,7 @@ def test_retrieve_approved_query_memories_reports_missing_provider(
     )
 
     assert result.status == "not_configured"
+    assert result.backend == "json_python"
     assert result.matches == []
     assert result.fallback_reason == "not_configured"
 
@@ -233,6 +236,7 @@ def test_retrieve_approved_query_memories_reports_no_embedding(
     )
 
     assert result.status == "no_embedding"
+    assert result.backend == "json_python"
     assert result.matches == []
     assert result.fallback_reason == "no_embedding"
 

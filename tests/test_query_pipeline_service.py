@@ -350,6 +350,7 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
     assert isinstance(memory_retrieval, dict)
     assert isinstance(conversation_context, dict)
     assert memory_retrieval["status"] == "used"
+    assert memory_retrieval["backend"] == "json_python"
     assert memory_retrieval["matched_memory_ids"] == [str(candidate.id)]
     assert conversation_context == {
         "status": "used",
