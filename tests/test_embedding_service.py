@@ -94,3 +94,74 @@ def test_create_embedding_normalizes_local_http_provider_errors() -> None:
 
     with pytest.raises(EmbeddingProviderError, match="error response"):
         create_embedding(settings, "Question: revenue", client)
+
+
+def test_create_embedding_uses_openai_compatible_provider() -> None:
+    settings = Settings(
+        embedding_provider_type="openai_compatible",
+        embedding_api_key="embedding-secret",
+        embedding_base_url="https://embedding.example/v1",
+        embedding_model="text-embedding-3-small",
+        embedding_dimensions=4,
+    )
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"embedding": [0, 1, 2, 3]}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    result = create_embedding(settings, "Question: revenue", client)
+
+    assert result.provider_type == "openai_compatible"
+    assert result.model == "text-embedding-3-small"
+    assert result.dimensions == 4
+    assert result.embedding == [0.0, 1.0, 2.0, 3.0]
+    assert requests[0].url == "https://embedding.example/v1/embeddings"
+    assert requests[0].headers["authorization"] == "Bearer embedding-secret"
+    assert requests[0].read() == (
+        b'{"model":"text-embedding-3-small","input":["Question: revenue"]}'
+    )
+
+
+def test_create_embedding_requires_openai_compatible_api_key() -> None:
+    settings = Settings(
+        embedding_provider_type="openai_compatible",
+        embedding_api_key=None,
+        embedding_base_url="https://embedding.example/v1",
+        embedding_model="text-embedding-3-small",
+        embedding_dimensions=4,
+    )
+
+    with pytest.raises(EmbeddingProviderError, match="API key"):
+        create_embedding(settings, "Question: revenue")
+
+
+def test_create_embedding_requires_openai_compatible_base_url() -> None:
+    settings = Settings(
+        embedding_provider_type="openai_compatible",
+        embedding_api_key="embedding-secret",
+        embedding_base_url=None,
+        embedding_model="text-embedding-3-small",
+        embedding_dimensions=4,
+    )
+
+    with pytest.raises(EmbeddingProviderError, match="base URL"):
+        create_embedding(settings, "Question: revenue")
+
+
+def test_create_embedding_normalizes_openai_compatible_malformed_response() -> None:
+    settings = Settings(
+        embedding_provider_type="openai_compatible",
+        embedding_api_key="embedding-secret",
+        embedding_base_url="https://embedding.example/v1",
+        embedding_model="text-embedding-3-small",
+        embedding_dimensions=4,
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=b"not-json"))
+    )
+
+    with pytest.raises(EmbeddingProviderError, match="not valid JSON"):
+        create_embedding(settings, "Question: revenue", client)

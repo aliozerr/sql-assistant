@@ -36,6 +36,8 @@ def create_embedding(
         return create_fake_embedding(text, dimensions=settings.embedding_dimensions)
     if provider_type == "local_http":
         return create_local_http_embedding(settings, text, client=client)
+    if provider_type == "openai_compatible":
+        return create_openai_compatible_embedding(settings, text, client=client)
     raise EmbeddingProviderError("Embedding provider is not supported yet.")
 
 
@@ -69,15 +71,55 @@ def create_local_http_embedding(
 
     if not settings.embedding_base_url:
         raise EmbeddingProviderError("Embedding base URL is not configured.")
+    return _create_openai_style_embedding(
+        settings,
+        text,
+        provider_type="local_http",
+        base_url=settings.embedding_base_url,
+        api_key=settings.embedding_api_key,
+        client=client,
+    )
+
+
+def create_openai_compatible_embedding(
+    settings: Settings,
+    text: str,
+    client: httpx.Client | None = None,
+) -> EmbeddingResult:
+    """Create an embedding through a managed OpenAI-compatible endpoint."""
+
+    if not settings.embedding_base_url:
+        raise EmbeddingProviderError("Embedding base URL is not configured.")
+    if not settings.embedding_api_key:
+        raise EmbeddingProviderError("Embedding API key is not configured.")
+    return _create_openai_style_embedding(
+        settings,
+        text,
+        provider_type="openai_compatible",
+        base_url=settings.embedding_base_url,
+        api_key=settings.embedding_api_key,
+        client=client,
+    )
+
+
+def _create_openai_style_embedding(
+    settings: Settings,
+    text: str,
+    *,
+    provider_type: str,
+    base_url: str,
+    api_key: str | None,
+    client: httpx.Client | None,
+) -> EmbeddingResult:
     if settings.embedding_dimensions <= 0:
         raise EmbeddingProviderError("Embedding dimensions must be positive.")
 
     owns_client = client is None
     http_client = client or httpx.Client(timeout=30.0)
-    url = f"{settings.embedding_base_url.rstrip('/')}/embeddings"
+    url = f"{base_url.rstrip('/')}/embeddings"
     headers = {"Content-Type": "application/json"}
-    if settings.embedding_api_key:
-        headers["Authorization"] = f"Bearer {settings.embedding_api_key}"
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
 
     try:
         response = http_client.post(
@@ -102,7 +144,7 @@ def create_local_http_embedding(
         raise EmbeddingProviderError("Embedding provider returned unexpected dimensions.")
     return EmbeddingResult(
         embedding=embedding,
-        provider_type="local_http",
+        provider_type=provider_type,
         model=settings.embedding_model,
         dimensions=len(embedding),
     )
