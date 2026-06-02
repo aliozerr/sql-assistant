@@ -24,6 +24,7 @@ type PipelineBadgeTone = "neutral" | "success" | "warning" | "danger";
 type PipelineBadge = {
   label: string;
   detail?: string;
+  notes?: string[];
   tone: PipelineBadgeTone;
   value: string;
 };
@@ -560,6 +561,13 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
                   <strong>{insight.label}</strong>
                   <span>{insight.value}</span>
                   {insight.detail ? <small>{insight.detail}</small> : null}
+                  {insight.notes && insight.notes.length > 0 ? (
+                    <ul>
+                      {insight.notes.map((note) => (
+                        <li key={note}>{note}</li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -675,6 +683,7 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
           warnings.length > 0
             ? `${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
             : undefined,
+        notes: warnings,
       });
     }
   }
@@ -699,6 +708,7 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
                 warnings.length === 1 ? "" : "s"
               }`
             : formatStatusValue(mode ?? "deterministic"),
+        notes: warnings,
       });
     }
   }

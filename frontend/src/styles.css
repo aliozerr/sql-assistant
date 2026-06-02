@@ -1913,6 +1913,20 @@ h3 {
   font-weight: 750;
 }
 
+.chat-trace-insight ul {
+  display: grid;
+  gap: 3px;
+  margin: 2px 0 0;
+  padding-left: 14px;
+  color: inherit;
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.chat-trace-insight li {
+  overflow-wrap: anywhere;
+}
+
 .chat-trace-insight.success {
   border-color: #bbf7d0;
   background: #f0fdf4;
