@@ -134,6 +134,10 @@ export function MemoryReviewPanel({
                 <span>Embedding</span>
                 <strong>{formatEmbeddingStatus(candidate)}</strong>
               </div>
+              <div>
+                <span>Feedback</span>
+                <strong>{formatFeedbackSummary(candidate.feedback_summary)}</strong>
+              </div>
             </div>
 
             <div className="memory-actions">
@@ -180,4 +184,17 @@ function formatEmbeddingStatus(candidate: QueryMemoryCandidate): string {
     return "not created";
   }
   return candidate.embedding_error_code ? `${candidate.embedding_status} (needs refresh)` : candidate.embedding_status;
+}
+
+function formatFeedbackSummary(summary: Record<string, unknown>): string {
+  const total = typeof summary.total === "number" ? summary.total : 0;
+  if (total === 0) {
+    return "none";
+  }
+
+  const positive = typeof summary.positive === "number" ? summary.positive : 0;
+  const negative = typeof summary.negative === "number" ? summary.negative : 0;
+  const latestRating =
+    typeof summary.latest_rating === "string" ? summary.latest_rating : "mixed";
+  return `${latestRating} (${positive}+ / ${negative}-)`;
 }

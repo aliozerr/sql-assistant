@@ -106,6 +106,7 @@ export type QueryMemoryCandidate = {
   generation_metadata: Record<string, unknown>;
   execution_metadata: Record<string, unknown>;
   review_metadata: Record<string, unknown>;
+  feedback_summary: Record<string, unknown>;
   embedding_status: string | null;
   embedding_error_code: string | null;
   created_at: string;

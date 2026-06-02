@@ -173,6 +173,7 @@ class QueryMemoryCandidateResponse(BaseModel):
     generation_metadata: dict[str, object]
     execution_metadata: dict[str, object]
     review_metadata: dict[str, object]
+    feedback_summary: dict[str, object]
     embedding_status: str | None
     embedding_error_code: str | None
     created_at: datetime

@@ -13,9 +13,11 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.chat_message_feedback_service import upsert_chat_message_feedback
 from sql_assistant.platform.chat_message_service import create_chat_message
 from sql_assistant.platform.models import (
     AuditLog,
+    ChatMessageFeedbackRating,
     ChatMessageRole,
     DatabaseConnection,
     QueryMemoryCandidate,
@@ -195,6 +197,19 @@ def test_query_memory_candidate_review_flow(client: TestClient, session: Session
         workspace_id=workspace["id"],
         database_connection_id=database_connection["id"],
     )
+    assert candidate.user is not None
+    assert candidate.chat_session is not None
+    assert candidate.assistant_message is not None
+    upsert_chat_message_feedback(
+        session,
+        candidate.user,
+        candidate.workspace,
+        candidate.chat_session,
+        candidate.assistant_message,
+        rating=ChatMessageFeedbackRating.POSITIVE,
+        reason="correct",
+    )
+    session.commit()
 
     list_response = client.get(
         f"/workspaces/{workspace['id']}/query-memory/candidates",
@@ -217,6 +232,14 @@ def test_query_memory_candidate_review_flow(client: TestClient, session: Session
     }
     assert candidates[0]["embedding_status"] is None
     assert candidates[0]["embedding_error_code"] is None
+    assert candidates[0]["feedback_summary"] == {
+        "total": 1,
+        "positive": 1,
+        "negative": 0,
+        "neutral": 0,
+        "latest_rating": "positive",
+        "latest_reason": "correct",
+    }
 
     approved_empty_response = client.get(
         f"/workspaces/{workspace['id']}/query-memory/candidates?status=approved",
