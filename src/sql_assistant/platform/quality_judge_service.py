@@ -61,7 +61,11 @@ def evaluate_deterministic_quality(
         question_sql_alignment=question_sql_alignment,
         result_answer_alignment=result_answer_alignment,
         memory_usage_alignment=memory_usage_alignment,
-        score=_quality_score(status),
+        score=_quality_score(
+            question_sql_alignment,
+            result_answer_alignment,
+            memory_usage_alignment,
+        ),
         warnings=warnings,
         error_code=_error_code(status, execution_status, answer_synthesis_status),
     )
@@ -168,13 +172,21 @@ def _overall_status(*signals: str) -> str:
     return "not_run"
 
 
-def _quality_score(status: str) -> float | None:
-    if status == "passed":
-        return 0.9
-    if status == "warning":
+def _quality_score(*signals: str) -> float | None:
+    signal_scores = [_signal_score(signal) for signal in signals]
+    applicable_scores = [score for score in signal_scores if score is not None]
+    if not applicable_scores:
+        return None
+    return round(sum(applicable_scores) / len(applicable_scores), 2)
+
+
+def _signal_score(signal: str) -> float | None:
+    if signal == "passed":
+        return 1.0
+    if signal == "warning":
         return 0.6
-    if status == "failed":
-        return 0.2
+    if signal == "failed":
+        return 0.0
     return None
 
 

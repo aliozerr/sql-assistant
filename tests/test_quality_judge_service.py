@@ -35,7 +35,7 @@ def test_evaluate_deterministic_quality_passes_successful_answer() -> None:
         "question_sql_alignment": "passed",
         "result_answer_alignment": "passed",
         "memory_usage_alignment": "not_run",
-        "score": 0.9,
+        "score": 1.0,
         "warnings": [],
         "error_code": None,
     }
@@ -61,7 +61,7 @@ def test_evaluate_deterministic_quality_warns_for_empty_result() -> None:
 
     assert result.status == "warning"
     assert result.result_answer_alignment == "warning"
-    assert result.score == 0.6
+    assert result.score == 0.8
     assert result.warnings == ["SQL execution returned no rows."]
 
 
@@ -85,6 +85,7 @@ def test_evaluate_deterministic_quality_fails_invalid_sql() -> None:
     assert result.status == "failed"
     assert result.question_sql_alignment == "failed"
     assert result.result_answer_alignment == "not_run"
+    assert result.score == 0.0
     assert result.error_code == "quality_check_failed"
     assert result.warnings == [
         "Generated SQL failed read-only validation.",

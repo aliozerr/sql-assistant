@@ -154,7 +154,7 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         "question_sql_alignment": "passed",
         "result_answer_alignment": "passed",
         "memory_usage_alignment": "not_run",
-        "score": 0.9,
+        "score": 1.0,
         "warnings": [],
         "error_code": None,
     }
@@ -722,7 +722,7 @@ def test_run_sql_pipeline_skeleton_reports_validation_failure(
         "question_sql_alignment": "failed",
         "result_answer_alignment": "not_run",
         "memory_usage_alignment": "not_run",
-        "score": 0.2,
+        "score": 0.0,
         "warnings": [
             "Generated SQL failed read-only validation.",
             "SQL execution did not start.",
