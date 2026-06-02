@@ -86,6 +86,10 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
             },
             "sql_validation": {"is_valid": True, "errors": []},
             "sql_execution_status": "succeeded",
+            "quality_judge": {
+                "status": "passed",
+                "score": 0.9,
+            },
             "sql_execution": {
                 "columns": ["country", "revenue"],
                 "rows": [{"country": "TR", "revenue": 120}],
@@ -104,6 +108,17 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
     assert candidate.sql_hash == "sql-hash-123"
     assert candidate.schema_hash == "schema-hash-123"
     assert candidate.confidence == 0.82
+    assert candidate.review_metadata_json["recommendation"] == {
+        "recommendation": "needs_review",
+        "score": 0.99,
+        "reasons": [
+            "pipeline_answered",
+            "execution_succeeded",
+            "validation_passed",
+            "quality_passed",
+            "positive_feedback_missing",
+        ],
+    }
     assert candidate.execution_metadata_json == {
         "columns": ["country", "revenue"],
         "row_count": 1,
@@ -158,6 +173,17 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
     assert reviewed_candidate.status == QueryMemoryCandidateStatus.APPROVED
     assert reviewed_candidate.review_metadata_json["reviewed_by_user_id"] == str(user.id)
     assert reviewed_candidate.review_metadata_json["review_note"] == "Looks reusable."
+    assert reviewed_candidate.review_metadata_json["recommendation"] == {
+        "recommendation": "needs_review",
+        "score": 0.99,
+        "reasons": [
+            "pipeline_answered",
+            "execution_succeeded",
+            "validation_passed",
+            "quality_passed",
+            "positive_feedback_missing",
+        ],
+    }
     assert "reviewed_at" in reviewed_candidate.review_metadata_json
     assert (
         list_query_memory_candidates(

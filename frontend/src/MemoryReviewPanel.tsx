@@ -138,6 +138,10 @@ export function MemoryReviewPanel({
                 <span>Feedback</span>
                 <strong>{formatFeedbackSummary(candidate.feedback_summary)}</strong>
               </div>
+              <div>
+                <span>Recommendation</span>
+                <strong>{formatReviewRecommendation(candidate.review_metadata)}</strong>
+              </div>
             </div>
 
             <div className="memory-actions">
@@ -197,4 +201,23 @@ function formatFeedbackSummary(summary: Record<string, unknown>): string {
   const latestRating =
     typeof summary.latest_rating === "string" ? summary.latest_rating : "mixed";
   return `${latestRating} (${positive}+ / ${negative}-)`;
+}
+
+function formatReviewRecommendation(metadata: Record<string, unknown>): string {
+  const recommendation =
+    typeof metadata.recommendation === "object" &&
+    metadata.recommendation !== null &&
+    !Array.isArray(metadata.recommendation)
+      ? (metadata.recommendation as Record<string, unknown>)
+      : null;
+  if (recommendation === null) {
+    return "none";
+  }
+
+  const label =
+    typeof recommendation.recommendation === "string"
+      ? recommendation.recommendation.replaceAll("_", " ")
+      : "needs review";
+  const score = typeof recommendation.score === "number" ? recommendation.score : null;
+  return score === null ? label : `${label} (${Math.round(score * 100)}%)`;
 }

@@ -14,6 +14,10 @@ from sql_assistant.platform.models import (
     User,
     Workspace,
 )
+from sql_assistant.platform.query_memory_recommendation_service import (
+    compute_query_memory_review_recommendation,
+    serialize_query_memory_review_recommendation,
+)
 
 
 def maybe_create_query_memory_candidate(
@@ -53,6 +57,9 @@ def maybe_create_query_memory_candidate(
         return None
 
     confidence = sql_generation.get("confidence")
+    recommendation = compute_query_memory_review_recommendation(
+        pipeline_metadata=pipeline_metadata,
+    )
     candidate = QueryMemoryCandidate(
         workspace=workspace,
         database_connection=database_connection,
@@ -74,6 +81,9 @@ def maybe_create_query_memory_candidate(
             "explanation": sql_generation.get("explanation"),
         },
         execution_metadata_json=_safe_execution_metadata(pipeline_metadata.get("sql_execution")),
+        review_metadata_json={
+            "recommendation": serialize_query_memory_review_recommendation(recommendation),
+        },
     )
     session.add(candidate)
     session.flush()
@@ -127,7 +137,9 @@ def update_query_memory_candidate_review(
     """Update review status and metadata for a query memory candidate."""
 
     candidate.status = status
+    recommendation = _metadata_dict(candidate.review_metadata_json.get("recommendation"))
     candidate.review_metadata_json = {
+        "recommendation": recommendation,
         "reviewed_by_user_id": str(reviewer.id),
         "reviewed_at": datetime.now(UTC).isoformat(),
         "review_note": review_note,
