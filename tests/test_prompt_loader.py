@@ -6,7 +6,8 @@ from sql_assistant.prompts import PromptName, load_prompt, render_prompt
 def test_load_prompt_reads_known_prompt_template() -> None:
     prompt = load_prompt(PromptName.SQL_GENERATION)
 
-    assert "You are a SQL generation assistant." in prompt
+    assert "You are a careful SQL generation assistant" in prompt
+    assert "Confidence rubric" in prompt
     assert "{question}" in prompt
 
 

@@ -161,10 +161,19 @@ QUERY_MEMORY_MIN_SIMILARITY=0.70
 QUERY_MEMORY_STRONG_SIMILARITY=0.90
 ```
 
+The hard-coded defaults in `src/sql_assistant/core/config.py` are fallback
+values, not the recommended local model. Keep `.env` aligned with the embedding
+service you are actually serving. For LM Studio with `text-embedding-bge-m3`,
+use `EMBEDDING_MODEL=text-embedding-bge-m3` and
+`EMBEDDING_DIMENSIONS=1024`; otherwise the backend will reject provider
+responses with an unexpected-dimensions error.
+
 The internal PostgreSQL database stores embeddings in JSON for compatibility
 and in a `pgvector` column for database-side nearest-neighbor retrieval. If the
 vector column or extension is unavailable, retrieval falls back to the JSON
-path and records a fallback reason in assistant metadata.
+path and records a fallback reason in assistant metadata. Vector ANN indexing is
+deferred until embedding dimensions are fixed per deployment; pgvector cannot
+index the current dimensionless `vector` column.
 
 Run the local retrieval evaluation fixture with:
 
@@ -172,8 +181,10 @@ Run the local retrieval evaluation fixture with:
 uv run sql-assistant-evaluate-memory --top-k 5
 ```
 
-Use the output hit rate, no-match rate, top scores, and per-case matches to
-compare embedding models before changing similarity thresholds.
+Use the output hit rate, no-match rate, strong-hit rate, top scores, and
+per-case matches to compare embedding models before changing similarity
+thresholds. The built-in fixture uses paraphrased probe questions so results are
+less optimistic than exact self-matches.
 
 ## API Overview
 

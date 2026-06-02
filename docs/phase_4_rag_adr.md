@@ -158,9 +158,11 @@ Excluded:
 Schema hash policy:
 
 - Same `schema_hash`: eligible normally.
-- Different `schema_hash`: do not exclude automatically in the first
-  implementation, but mark it in retrieval metadata and treat it as a warning.
-- Later judge/safety work can downgrade or reject mismatched schema examples.
+- Different `schema_hash`: keep the match in retrieval metadata for
+  observability, but exclude it from `memory_context` prompt injection. This
+  prevents stale examples from steering SQL generation after a schema change.
+- Later judge/safety work can use the mismatch metadata for more nuanced
+  downgrade or repair behavior.
 
 ## Similarity Thresholds
 
@@ -181,7 +183,8 @@ Use conservative initial defaults:
 Behavior:
 
 - `score >= 0.90`: strong example. Include near the top of `memory_context`,
-  but still generate fresh SQL and run validation.
+  when the schema hash is compatible, but still generate fresh SQL and run
+  validation.
 - `0.70 <= score < 0.90`: normal example. Include as few-shot context.
 - `score < 0.70`: exclude from prompt context.
 - No qualifying match: use `memory_context = none`.

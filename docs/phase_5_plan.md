@@ -70,7 +70,20 @@ Implemented during Phase 5:
 - PostgreSQL `pgvector` storage while keeping JSON compatibility fallback.
 - `pgvector` retrieval for approved memories with JSON/Python fallback.
 - Retrieval backend and top-score visibility in SQL trace metadata/UI.
-- Developer-facing Northwind-style retrieval evaluation fixture.
+- Developer-facing Northwind-style retrieval evaluation fixture with
+  paraphrased probe questions and strong-hit metrics.
+- Runtime hardening from the pre-merge judge review:
+  - embedding config value/range validation
+  - boolean embedding value rejection
+  - stale embedding preservation when refresh providers fail
+  - pgvector empty-result fallback to JSON/Python retrieval
+  - non-blocking retrieval failure handling in the chat pipeline
+  - schema-mismatched memories excluded from prompt context while retained in
+    metadata
+  - public frontend trace/error display without raw provider/internal error
+    codes
+  - pgvector index decision documented as deferred until vector dimensions are
+    fixed per deployment
 
 Still intentionally not implemented:
 
@@ -367,7 +380,9 @@ Backend:
   - workspace id
   - database connection id
   - candidate id
-  - vector index when data volume justifies it
+  - vector index after embedding dimensions are fixed per deployment; the
+    current generic `vector` column intentionally stays unindexed because
+    pgvector cannot build ANN indexes on dimensionless vectors
 - Record a fallback reason if pgvector is unavailable in a runtime environment.
 
 Tests:
@@ -375,6 +390,8 @@ Tests:
 - Alembic upgrade/downgrade works on the project PostgreSQL image.
 - Existing approved memory embedding rows survive migration.
 - Retrieval can skip vector search gracefully if vector storage is unavailable.
+- Vector indexing remains deferred until the project chooses a fixed embedding
+  dimension or introduces dimension-specific vector columns.
 
 Out of scope:
 
@@ -462,8 +479,11 @@ Work:
 - Measure:
   - hit rate
   - no-match rate
+  - strong-hit rate
   - wrong-match/manual inspection rate
   - score distribution
+- Use paraphrased `probe_question` inputs rather than only exact candidate
+  questions, so the fixture is less self-matching and less optimistic.
 - Keep this developer-facing at first.
 - Use results to adjust `min_similarity` and `strong_similarity` only after
   evidence.
@@ -472,7 +492,8 @@ Tests/Checks:
 
 - Eval command or script can run locally without real provider calls when using
   fake embeddings.
-- Documentation explains how to run the eval and interpret output.
+- Documentation explains how to run the eval and interpret hit/no-match,
+  strong-hit, and score distribution output.
 
 Out of scope:
 
@@ -516,7 +537,8 @@ uv run alembic upgrade head
 5. Add pgvector migration/storage.
 6. Add pgvector retrieval service and fallback metadata.
 7. Add retrieval observability and small trace improvements if needed.
-8. Add retrieval evaluation fixtures.
+8. Add retrieval evaluation fixtures with paraphrased probes and strong-hit
+   reporting.
 9. Refresh smoke docs and README.
 
 ## Recommended PR / Commit Slices
@@ -560,7 +582,7 @@ Keep Phase 5 in small reviewable commits:
 
 8. `Add retrieval evaluation fixtures`
    - Northwind-style examples.
-   - Hit/no-match/score distribution output.
+   - Hit/no-match/strong-hit/score distribution output.
 
 9. `Refresh Phase 5 docs and smoke checks`
    - README.
@@ -580,6 +602,10 @@ Phase 5 can be considered complete when:
 - Retrieval falls back gracefully when embedding/vector infrastructure is
   missing.
 - Assistant metadata clearly reports retrieval status and selected matches.
+- Schema-mismatched memory matches are visible in metadata but are not injected
+  into SQL generation prompts.
+- Retrieval evaluation reports hit rate, no-match rate, strong-hit rate, and
+  per-case scores.
 - SQL generation still produces fresh SQL and always runs validation plus
   bounded execution.
 - Manual approval remains the only approval path.

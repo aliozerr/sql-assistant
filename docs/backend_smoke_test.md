@@ -231,6 +231,16 @@ docker compose exec postgres psql -U postgres -d sql_assistant -c "\dx vector"
 Expected: the `vector` extension is listed. If it is unavailable in a runtime
 environment, Phase 5 retrieval should keep a graceful fallback path.
 
+The Phase 5 vector storage migration should also be at head:
+
+```bash
+uv run alembic current
+```
+
+Expected: the current revision is `0015_embedding_vectors`. ANN vector indexing
+is intentionally deferred while the app supports configurable embedding
+dimensions.
+
 After at least one approved memory has an embedded vector, ask a similar chat
 question and inspect the assistant message metadata:
 
@@ -251,5 +261,6 @@ uv run sql-assistant-evaluate-memory --top-k 5
 ```
 
 Expected: the command prints JSON with provider/model/dimensions, hit rate,
-no-match rate, average top score, and per-case matches. Use it to compare
-embedding models and threshold values before changing defaults.
+no-match rate, strong-hit rate, average top score, and per-case matches. The
+built-in cases use paraphrased probe questions, so treat low scores as a real
+calibration signal rather than a test bug.
