@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from sql_assistant.platform.models import (
+    ChatMessageFeedbackRating,
     ChatMessageRole,
     DatabaseProviderType,
     LLMProviderType,
@@ -99,6 +100,38 @@ class ChatQuestionResponse(BaseModel):
 
     user_message: ChatMessageResponse
     assistant_message: ChatMessageResponse
+
+
+class ChatMessageFeedbackUpsertRequest(BaseModel):
+    """Payload for creating or updating feedback for an assistant message."""
+
+    rating: ChatMessageFeedbackRating
+    reason: str | None = Field(default=None, max_length=120)
+    metadata: dict[str, object] = Field(default_factory=dict)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str | None:
+        """Normalize optional feedback reason text."""
+
+        if value is None:
+            return None
+        normalized_value = value.strip()
+        return normalized_value or None
+
+
+class ChatMessageFeedbackResponse(BaseModel):
+    """Feedback fields returned by chat message feedback endpoints."""
+
+    id: UUID
+    workspace_id: UUID
+    chat_session_id: UUID
+    chat_message_id: UUID
+    rating: ChatMessageFeedbackRating
+    reason: str | None
+    metadata: dict[str, object]
+    created_at: datetime
+    updated_at: datetime
 
 
 class AuditLogResponse(BaseModel):
