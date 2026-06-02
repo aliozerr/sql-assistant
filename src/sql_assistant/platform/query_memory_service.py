@@ -57,6 +57,7 @@ def maybe_create_query_memory_candidate(
         return None
 
     confidence = sql_generation.get("confidence")
+    quality_judge = _metadata_dict(pipeline_metadata.get("quality_judge"))
     recommendation = compute_query_memory_review_recommendation(
         pipeline_metadata=pipeline_metadata,
     )
@@ -83,11 +84,36 @@ def maybe_create_query_memory_candidate(
         execution_metadata_json=_safe_execution_metadata(pipeline_metadata.get("sql_execution")),
         review_metadata_json={
             "recommendation": serialize_query_memory_review_recommendation(recommendation),
+            "quality_judge": quality_judge,
         },
     )
     session.add(candidate)
     session.flush()
     return candidate
+
+
+def build_query_memory_review_metadata(
+    candidate: QueryMemoryCandidate,
+    *,
+    feedback_summary: dict[str, object],
+) -> dict[str, object]:
+    """Return feedback-aware review metadata without changing candidate status."""
+
+    review_metadata = _metadata_dict(candidate.review_metadata_json)
+    quality_judge = _metadata_dict(review_metadata.get("quality_judge"))
+    recommendation = compute_query_memory_review_recommendation(
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "sql_execution_status": "succeeded",
+            "sql_validation": {"is_valid": True},
+            "quality_judge": quality_judge,
+        },
+        feedback_summary=feedback_summary,
+    )
+    return {
+        **review_metadata,
+        "recommendation": serialize_query_memory_review_recommendation(recommendation),
+    }
 
 
 def list_query_memory_candidates(
@@ -137,9 +163,12 @@ def update_query_memory_candidate_review(
     """Update review status and metadata for a query memory candidate."""
 
     candidate.status = status
-    recommendation = _metadata_dict(candidate.review_metadata_json.get("recommendation"))
+    review_metadata = _metadata_dict(candidate.review_metadata_json)
+    recommendation = _metadata_dict(review_metadata.get("recommendation"))
+    quality_judge = _metadata_dict(review_metadata.get("quality_judge"))
     candidate.review_metadata_json = {
         "recommendation": recommendation,
+        "quality_judge": quality_judge,
         "reviewed_by_user_id": str(reviewer.id),
         "reviewed_at": datetime.now(UTC).isoformat(),
         "review_note": review_note,

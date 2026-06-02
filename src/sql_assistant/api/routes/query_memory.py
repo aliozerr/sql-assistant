@@ -27,6 +27,7 @@ from sql_assistant.platform.query_memory_embedding_service import (
     ensure_query_memory_embedding,
 )
 from sql_assistant.platform.query_memory_service import (
+    build_query_memory_review_metadata,
     get_query_memory_candidate,
     list_query_memory_candidates,
     update_query_memory_candidate_review,
@@ -50,6 +51,7 @@ def to_query_memory_candidate_response(
 ) -> QueryMemoryCandidateResponse:
     """Convert a query memory candidate ORM model into a review response."""
 
+    feedback_summary = build_query_memory_feedback_summary(candidate)
     return QueryMemoryCandidateResponse(
         id=candidate.id,
         workspace_id=candidate.workspace_id,
@@ -68,8 +70,11 @@ def to_query_memory_candidate_response(
         confidence=candidate.confidence,
         generation_metadata=candidate.generation_metadata_json,
         execution_metadata=candidate.execution_metadata_json,
-        review_metadata=candidate.review_metadata_json,
-        feedback_summary=build_query_memory_feedback_summary(candidate),
+        review_metadata=build_query_memory_review_metadata(
+            candidate,
+            feedback_summary=feedback_summary,
+        ),
+        feedback_summary=feedback_summary,
         embedding_status=(
             candidate.embedding.status.value if candidate.embedding is not None else None
         ),

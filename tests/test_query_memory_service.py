@@ -119,6 +119,10 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
             "positive_feedback_missing",
         ],
     }
+    assert candidate.review_metadata_json["quality_judge"] == {
+        "status": "passed",
+        "score": 0.9,
+    }
     assert candidate.execution_metadata_json == {
         "columns": ["country", "revenue"],
         "row_count": 1,
@@ -183,6 +187,10 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
             "quality_passed",
             "positive_feedback_missing",
         ],
+    }
+    assert reviewed_candidate.review_metadata_json["quality_judge"] == {
+        "status": "passed",
+        "score": 0.9,
     }
     assert "reviewed_at" in reviewed_candidate.review_metadata_json
     assert (
