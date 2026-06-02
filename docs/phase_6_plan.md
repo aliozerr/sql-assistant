@@ -1,0 +1,533 @@
+# Phase 6 Plan
+
+This document defines the Phase 6 scope after the Phase 5 embedding and
+pgvector retrieval branch.
+
+Phase 5 made approved-memory retrieval real and measurable: platform-managed
+embedding providers, pgvector storage, database-side nearest-neighbor retrieval,
+retrieval trace visibility, and a developer-facing evaluation fixture are now
+in place. Phase 6 should add quality and feedback signals around generated SQL,
+answers, and reusable memory without weakening the existing safety contract.
+
+## Source Documents Reviewed
+
+- `README.md`
+- `docs/project_handoff.md`
+- `docs/frontend_backlog.md`
+- `docs/phase_4_plan.md`
+- `docs/phase_4_rag_adr.md`
+- `docs/phase_5_plan.md`
+- `docs/backend_smoke_test.md`
+- `docs/frontend_smoke_test.md`
+- `docs/vanna_style_platform_plan.tex`
+- Current backend/frontend state after Phase 5 retrieval work
+
+The older Vanna plan names Phase 6 as the judge and feedback layer. The current
+codebase already has deterministic `query_safety` metadata and manual memory
+review, so Phase 6 should build on those foundations rather than replacing
+them with a broad autonomous approval system.
+
+## Current Post-Phase-5 State
+
+Implemented:
+
+- Working `/ask` SQL query loop with schema/routine context, approved-memory
+  retrieval, bounded recent conversation context, read-only validation,
+  bounded execution, answer synthesis, and assistant metadata.
+- Query memory candidate capture for successful query runs.
+- Manual candidate review UI and API for candidate/approved/rejected states.
+- Platform-managed embedding provider support:
+  - `fake`
+  - `local_http`
+  - `openai_compatible`
+- Stale/missing/failed embedding refresh and backfill.
+- PostgreSQL `pgvector` storage with JSON compatibility fallback.
+- Approved-memory retrieval through pgvector with JSON/Python fallback.
+- Retrieval backend and top-match visibility in SQL trace metadata/UI.
+- Developer-facing retrieval evaluation fixture.
+- Deterministic query-safety metadata for table/column/dialect checks.
+- Audit log retention and secretless audit metadata.
+
+Still intentionally not implemented:
+
+- User feedback capture for answers or query memories.
+- LLM judge for question/SQL/result/answer alignment.
+- Automatic candidate-to-approved promotion.
+- Direct SQL reuse from memory.
+- Negative memory or rejected-memory retrieval signals.
+- Visualization/chart spec generation.
+- MCP wrappers.
+
+## Phase 6 Goal
+
+Add trustworthy quality signals before any future automation.
+
+Phase 6 should answer these questions:
+
+1. Did the generated SQL appear aligned with the user question?
+2. Did the result shape look compatible with the requested answer?
+3. Did answer synthesis stay grounded in the SQL result?
+4. Did the user say the answer was useful or wrong?
+5. Should a candidate remain a candidate, be rejected, or become eligible for
+   human approval?
+
+The goal is not to auto-approve everything. The goal is to collect structured,
+auditable signals that make later automation safer.
+
+## Phase 6 Non-Goals
+
+Do not include these in Phase 6 unless the team explicitly re-scopes the phase:
+
+- Fully automatic approval as the default path.
+- Direct SQL reuse or direct execution of stored memory SQL.
+- Blocking every chat answer on an LLM judge.
+- Chart generation or deterministic visualization rendering.
+- MCP server implementation.
+- Broad frontend redesign.
+
+These should remain later-phase work after judge and feedback quality are
+measured.
+
+## Quality Signal Strategy
+
+Phase 6 should use layered checks:
+
+1. Deterministic checks first.
+   - Already existing SQL validation and query safety stay mandatory.
+   - Extend result-shape checks where they are cheap and reliable.
+
+2. Optional LLM judge second.
+   - Judge output should be metadata, not a blocking gate at first.
+   - Judge failure should not crash chat.
+   - Judge prompts must never include secrets or full unbounded result rows.
+
+3. User feedback third.
+   - Capture explicit user feedback such as useful/not useful.
+   - Treat feedback as a signal for review, not instant approval.
+   - Preserve workspace/session/user isolation.
+
+4. Review workflow remains the final authority.
+   - Manual approval stays the default safe boundary.
+   - Automatic approval can be reconsidered only after enough judge and feedback
+     evidence exists.
+
+## Judge Metadata Model
+
+Assistant message metadata should gain a `quality_judge` object when judge work
+has run:
+
+```json
+{
+  "status": "passed",
+  "mode": "deterministic",
+  "question_sql_alignment": "passed",
+  "result_answer_alignment": "not_run",
+  "memory_usage_alignment": "passed",
+  "score": 0.86,
+  "warnings": [],
+  "error_code": null
+}
+```
+
+Allowed statuses:
+
+- `not_run`
+- `passed`
+- `warning`
+- `failed`
+- `error`
+
+Allowed modes:
+
+- `deterministic`
+- `llm`
+- `combined`
+
+Do not store:
+
+- provider API keys
+- raw provider error bodies
+- full result rows
+- database credentials
+- private user identifiers beyond existing scoped ids
+
+## Feedback Model
+
+Phase 6 should add explicit user feedback records instead of hiding feedback in
+message metadata only.
+
+Proposed entity: `ChatMessageFeedback`
+
+Fields:
+
+- `id`
+- `workspace_id`
+- `chat_session_id`
+- `chat_message_id`
+- `user_id`
+- `rating`: `positive`, `negative`, `neutral`
+- `reason`: optional short enum or free text
+- `metadata_json`
+- timestamps
+
+Recommended initial feedback reasons:
+
+- `correct`
+- `incorrect_sql`
+- `incorrect_answer`
+- `wrong_data`
+- `not_useful`
+- `saved_for_review`
+
+Feedback should be workspace-scoped, auditable, and updateable by the same user
+or workspace admins depending on the product decision.
+
+## Memory Policy For Phase 6
+
+Candidate and approved memory behavior should remain conservative:
+
+- Candidate memories are still created only after successful safe execution.
+- Approved memories are still manually approved.
+- Negative feedback should not delete memory automatically.
+- Negative feedback should mark candidates or approved memories for review.
+- Rejected memories should remain excluded from positive prompt context.
+
+Future automation can use:
+
+- deterministic safety status
+- judge score
+- execution success
+- user feedback
+- repeated successful use
+- schema hash stability
+- no negative feedback
+
+But Phase 6 should only prepare these signals. It should not make automatic
+approval the default behavior.
+
+## Phase 6 Implementation Steps
+
+### Step 1: Phase 6 Baseline And Docs
+
+Purpose:
+
+- Align the team on the judge/feedback scope.
+- Confirm Phase 5 retrieval is clean before quality automation begins.
+
+Work:
+
+- Add this plan.
+- Re-run Phase 5 verification.
+- Confirm approved memories still enter SQL generation only as examples.
+- Confirm retrieval metadata is visible and secretless.
+
+Verification:
+
+```bash
+uv run pytest
+uv run ruff check src tests
+uv run mypy src tests
+npm --prefix frontend test
+npm --prefix frontend run build
+uv run alembic upgrade head
+uv run sql-assistant-evaluate-memory --top-k 5
+```
+
+### Step 2: Deterministic Result-Shape Checks
+
+Purpose:
+
+- Add cheap non-LLM quality checks before introducing judge calls.
+
+Backend:
+
+- Extend `query_safety` or add a small `quality_judge` service for deterministic
+  checks.
+- Check whether generated SQL referenced known tables/columns.
+- Check whether execution returned columns.
+- Check empty result behavior.
+- Check whether requested limit/order hints are reflected where detectable.
+- Record warnings without blocking successful answers.
+
+Tests:
+
+- Missing result columns produce a warning.
+- Empty result is recorded as a warning, not a failure.
+- Existing valid query pipeline behavior remains unchanged.
+- Metadata remains secretless.
+
+Out of scope:
+
+- LLM judge.
+- Automatic approval.
+
+### Step 3: User Feedback API
+
+Purpose:
+
+- Capture explicit user feedback on assistant messages.
+
+Backend:
+
+- Add feedback model and migration.
+- Add schemas for create/update/list feedback.
+- Add endpoints:
+  - `POST /workspaces/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback`
+  - `GET /workspaces/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback`
+- Enforce workspace/session/message/user access.
+- Add audit events for feedback creation/update.
+
+Tests:
+
+- Users can feedback their workspace messages.
+- Cross-workspace access is rejected.
+- Feedback metadata does not expose secrets.
+- Updating feedback is idempotent or clearly constrained.
+
+Out of scope:
+
+- UI polish beyond a minimal control.
+- Automatic memory approval based on feedback.
+
+### Step 4: Frontend Feedback Controls
+
+Purpose:
+
+- Let users mark answers as useful or not useful.
+
+Frontend:
+
+- Add compact feedback controls on assistant messages.
+- Use icons/buttons with clear states.
+- Show pending/saved/error states.
+- Avoid crowding the chat message body.
+
+Tests:
+
+- API client tests for feedback endpoints.
+- Component/UI tests if existing test structure supports it.
+- Build and frontend tests.
+
+Out of scope:
+
+- Full feedback analytics dashboard.
+
+### Step 5: Feedback-Aware Memory Review
+
+Purpose:
+
+- Surface feedback signals where memory review decisions happen.
+
+Backend:
+
+- Add feedback summary fields to query memory candidate responses:
+  - positive count
+  - negative count
+  - latest feedback rating
+  - has negative feedback
+- Keep raw feedback text limited and scoped.
+
+Frontend:
+
+- Show compact feedback summary in the Memory review panel.
+- Highlight candidates with negative feedback as review-risk.
+
+Tests:
+
+- Candidate responses include scoped feedback summaries.
+- Memory review UI renders summaries without raw JSON blobs.
+
+Out of scope:
+
+- Automatic status transitions.
+
+### Step 6: Optional LLM Judge Contract
+
+Purpose:
+
+- Add a provider-backed judge path that can evaluate generated SQL and answers
+  without blocking chat by default.
+
+Backend:
+
+- Add `answer_judge.md` or `quality_judge.md` prompt.
+- Reuse the selected LLM provider or add a deployment-level judge provider
+  setting after deciding the operational model.
+- Judge inputs:
+  - user question
+  - generated SQL
+  - schema summary
+  - execution columns
+  - small result sample or aggregate summary
+  - final answer
+  - memory examples used
+- Judge output:
+  - score
+  - status
+  - warnings
+  - short explanation
+- Store secretless `quality_judge` metadata.
+
+Tests:
+
+- Judge response parsing.
+- Malformed judge response becomes non-blocking `error` metadata.
+- Judge provider failure does not fail chat.
+- Prompt does not include full result rows.
+
+Out of scope:
+
+- Blocking chat on judge result.
+- Auto-approval from judge score alone.
+
+### Step 7: Candidate Review Rules Foundation
+
+Purpose:
+
+- Prepare later automation while keeping manual approval.
+
+Backend:
+
+- Add a service that computes a candidate review recommendation:
+  - `approve_candidate`
+  - `needs_review`
+  - `reject_candidate`
+- Inputs:
+  - validation status
+  - execution status
+  - query safety status
+  - quality judge status/score
+  - feedback summary
+  - schema hash match
+  - retrieval confidence
+- Store recommendation in candidate review metadata.
+
+Frontend:
+
+- Show recommendation as a non-authoritative label in Memory review.
+
+Tests:
+
+- Negative feedback prevents approve recommendation.
+- Low judge score produces needs-review or reject recommendation.
+- Recommendation never changes status automatically.
+
+Out of scope:
+
+- Automatic approval.
+
+### Step 8: Phase 6 Docs And Smoke Refresh
+
+Purpose:
+
+- Keep operational docs aligned with feedback and judge behavior.
+
+Docs:
+
+- Update README with feedback and judge metadata.
+- Update backend smoke with feedback API checks.
+- Update frontend smoke with feedback controls.
+- Update Phase 6 completion notes.
+
+Verification:
+
+```bash
+uv run pytest
+uv run ruff check src tests
+uv run mypy src tests
+npm --prefix frontend test
+npm --prefix frontend run build
+uv run alembic upgrade head
+```
+
+## Recommended Phase 6 Order
+
+1. Add and review this Phase 6 plan.
+2. Add deterministic result-shape quality checks.
+3. Add user feedback model, API, and audit events.
+4. Add compact frontend feedback controls.
+5. Add feedback summaries to memory review.
+6. Add optional LLM judge contract and metadata.
+7. Add candidate review recommendation service.
+8. Refresh smoke docs and README.
+
+## Recommended PR / Commit Slices
+
+Keep Phase 6 in small reviewable commits:
+
+1. `Document Phase 6 judge and feedback plan`
+   - Scope, non-goals, and implementation order.
+
+2. `Add deterministic quality checks`
+   - Result-shape warnings.
+   - Secretless `quality_judge` metadata foundation.
+
+3. `Add chat message feedback model`
+   - Migration.
+   - Service and schemas.
+   - Route tests.
+
+4. `Add feedback controls to chat`
+   - API client functions.
+   - Assistant-message feedback UI.
+   - Frontend tests/build.
+
+5. `Show feedback signals in memory review`
+   - Candidate response summaries.
+   - Memory review panel labels.
+
+6. `Add optional answer judge contract`
+   - Prompt.
+   - Parser.
+   - Non-blocking metadata.
+
+7. `Add memory review recommendations`
+   - Recommendation service.
+   - Review metadata.
+   - Tests.
+
+8. `Refresh Phase 6 docs and smoke checks`
+   - README.
+   - Backend smoke.
+   - Frontend smoke.
+
+## Phase 6 Acceptance Criteria
+
+Phase 6 can be considered complete when:
+
+- The system records deterministic quality metadata for query answers.
+- Users can mark assistant answers as useful or not useful.
+- Feedback is workspace/session/message scoped.
+- Feedback creates secretless audit events.
+- Memory review can show feedback summaries.
+- Optional LLM judge metadata can be recorded without blocking chat.
+- Judge/provider failures do not break `/ask`.
+- Candidate review recommendations exist but do not auto-change status.
+- Manual approval remains the only approval path.
+- Approved memories remain examples only; generated SQL still goes through
+  validation and bounded execution.
+- Backend and frontend verification passes.
+
+## Risks And Decisions
+
+- **Automation pressure:** Do not turn judge or feedback into automatic approval
+  too early. Use Phase 6 to collect evidence first.
+- **Judge cost and latency:** LLM judge should be optional and non-blocking at
+  first. If it slows chat too much, move it behind a background workflow later.
+- **False confidence:** A judge score is not proof. Store warnings and scores,
+  but keep manual review as the authority.
+- **Feedback abuse:** Negative feedback should flag review risk, not
+  immediately delete or reject memory.
+- **Privacy:** Do not store full result rows or raw provider error bodies in
+  judge/feedback metadata.
+- **UI clutter:** Feedback controls should be compact. Chat should remain a
+  working assistant, not a form-heavy review tool.
+
+## Deferred Beyond Phase 6
+
+- Automatic memory approval.
+- Direct SQL reuse/adaptation for very high-similarity examples.
+- Production quality analytics dashboard.
+- Chart spec generation and deterministic chart rendering.
+- MCP server wrapper over stable backend capabilities.
+- Admin-level judge/feedback analytics.

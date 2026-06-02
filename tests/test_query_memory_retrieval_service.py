@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+import sql_assistant.platform.query_memory_retrieval_service as retrieval_service
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
@@ -95,6 +96,7 @@ def test_retrieve_approved_query_memories_returns_threshold_matches(
     )
 
     assert result.status == "used"
+    assert result.backend == "json_python"
     assert result.fallback_reason is None
     assert [match.candidate.id for match in result.matches] == [matching_candidate.id]
     assert result.matches[0].score == 1.0
@@ -182,6 +184,7 @@ def test_retrieve_approved_query_memories_excludes_unapproved_and_wrong_scope(
     )
 
     assert result.status == "used"
+    assert result.backend == "json_python"
     assert [match.candidate.id for match in result.matches] == [approved_candidate.id]
 
 
@@ -214,6 +217,7 @@ def test_retrieve_approved_query_memories_reports_missing_provider(
     )
 
     assert result.status == "not_configured"
+    assert result.backend == "json_python"
     assert result.matches == []
     assert result.fallback_reason == "not_configured"
 
@@ -233,8 +237,48 @@ def test_retrieve_approved_query_memories_reports_no_embedding(
     )
 
     assert result.status == "no_embedding"
+    assert result.backend == "json_python"
     assert result.matches == []
     assert result.fallback_reason == "no_embedding"
+
+
+def test_retrieve_approved_query_memories_falls_back_when_pgvector_has_no_rows(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        embedding_provider_type="fake",
+        embedding_dimensions=4,
+    )
+    workspace, database_connection = _create_workspace_and_database(session, settings)
+    question = "Show revenue by country"
+    candidate = _create_approved_memory(
+        session,
+        workspace,
+        database_connection,
+        question=question,
+        settings=settings,
+    )
+    query_vector = create_fake_embedding(question, dimensions=4).embedding
+    assert candidate.embedding is not None
+    candidate.embedding.embedding_json = query_vector
+
+    monkeypatch.setattr(retrieval_service, "_is_postgresql_session", lambda _: True)
+    monkeypatch.setattr(retrieval_service, "_retrieve_with_pgvector", lambda *_args: None)
+
+    result = retrieve_approved_query_memories(
+        session,
+        workspace,
+        database_connection,
+        question,
+        settings,
+    )
+
+    assert result.status == "used"
+    assert result.backend == "json_python"
+    assert result.fallback_reason == "pgvector_unavailable"
+    assert [match.candidate.id for match in result.matches] == [candidate.id]
 
 
 def _create_workspace_and_database(

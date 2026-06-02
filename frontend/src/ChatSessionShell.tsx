@@ -552,8 +552,11 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
   const memoryRetrieval = objectMetadata(metadata, "memory_retrieval");
   if (memoryRetrieval) {
     const status = stringMetadata(memoryRetrieval, "status");
+    const backend = stringMetadata(memoryRetrieval, "backend");
     const matchedMemoryIds = stringArrayMetadata(memoryRetrieval, "matched_memory_ids");
     const fallbackReason = stringMetadata(memoryRetrieval, "fallback_reason");
+    const matches = rowArrayMetadata(memoryRetrieval, "matches");
+    const topScore = matches.length > 0 ? numberMetadata(matches[0], "score") : null;
     if (status) {
       insights.push({
         label: "Memory",
@@ -562,7 +565,7 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
           status === "used"
             ? `${matchedMemoryIds.length} approved example${matchedMemoryIds.length === 1 ? "" : "s"}`
             : formatStatusValue(status),
-        detail: fallbackReason ? formatStatusValue(fallbackReason) : undefined,
+        detail: formatMemoryRetrievalDetail(backend, topScore, fallbackReason),
       });
     }
   }
@@ -605,17 +608,35 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
   return insights;
 }
 
+function formatMemoryRetrievalDetail(
+  backend: string | null,
+  topScore: number | null,
+  fallbackReason: string | null,
+): string | undefined {
+  const parts: string[] = [];
+  if (backend) {
+    parts.push(formatStatusValue(backend));
+  }
+  if (topScore !== null) {
+    parts.push(`${Math.round(topScore * 100)}% top match`);
+  }
+  if (fallbackReason) {
+    parts.push(formatStatusValue(fallbackReason));
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
 function getPipelineErrors(metadata: Record<string, unknown>): PipelineBadge[] {
   const errorKeys = [
-    ["LLM", "llm_error"],
-    ["Parse", "parse_error"],
-    ["Execution", "sql_execution_error"],
-    ["Answer", "answer_synthesis_error"],
+    ["LLM", "llm_error", "The assistant provider could not complete the request."],
+    ["Parse", "parse_error", "The assistant response could not be processed."],
+    ["Execution", "sql_execution_error", "The generated query could not be executed."],
+    ["Answer", "answer_synthesis_error", "The final answer could not be generated."],
   ] as const;
 
-  return errorKeys.flatMap(([label, key]) => {
+  return errorKeys.flatMap(([label, key, publicMessage]) => {
     const value = stringMetadata(metadata, key);
-    return value ? [{ label, tone: "danger" as const, value }] : [];
+    return value ? [{ label, tone: "danger" as const, value: publicMessage }] : [];
   });
 }
 
@@ -743,7 +764,7 @@ function formatCellValue(value: unknown): string {
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
     return String(value);
   }
-  return JSON.stringify(value);
+  return "Structured value";
 }
 
 function renderChatMessageContent(message: ChatMessage): ReactNode[] {
@@ -765,7 +786,7 @@ function renderChatMessageContent(message: ChatMessage): ReactNode[] {
   let index = 0;
 
   function flushParagraph(): void {
-    const text = paragraphLines.join("\n").trim();
+    const text = normalizeAssistantMarkdown(paragraphLines.join("\n").trim());
     if (text) {
       nodes.push(<p key={`p-${nodes.length}`}>{text}</p>);
     }
@@ -805,7 +826,15 @@ function extractAssistantAnswerIntro(content: string): string {
     introLines.push(line);
   }
 
-  return introLines.join("\n").trim().replace(/\*\*/g, "");
+  return normalizeAssistantMarkdown(introLines.join("\n").trim());
+}
+
+function normalizeAssistantMarkdown(content: string): string {
+  return content
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .trim();
 }
 
 function isMarkdownListItem(line: string): boolean {

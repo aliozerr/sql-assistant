@@ -124,8 +124,11 @@ Expected:
 7. Confirm assistant responses can show pipeline badges and SQL trace details.
 8. Open SQL trace details and confirm Phase 4 context cards can show memory,
    history, and safety summaries when metadata is present.
-9. Clear the session messages.
-10. Delete the session.
+9. Confirm the Memory trace detail can show the retrieval backend, such as
+   `Pgvector` or `Json Python`, plus the top match score when approved-memory
+   metadata is present.
+10. Clear the session messages.
+11. Delete the session.
 
 Expected:
 
@@ -135,8 +138,8 @@ Expected:
 - Enter sends the message; Shift+Enter keeps a new line in the input.
 - Successful responses show structured result metadata when available.
 - SQL trace details expose generated SQL, result preview, approved-memory usage,
-  recent-history usage, and safety warning summaries when backend metadata is
-  present.
+  retrieval backend, top memory score, recent-history usage, and safety warning
+  summaries when backend metadata is present.
 - Clear removes messages from the selected session without deleting the session.
 - Delete removes the session from the list.
 

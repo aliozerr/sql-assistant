@@ -22,6 +22,7 @@ dependencies = [
 
 [project.scripts]
 sql-assistant = "sql_assistant.main:main"
+sql-assistant-evaluate-memory = "sql_assistant.evaluation.query_memory:main"
 
 [build-system]
 requires = ["uv_build>=0.9.4,<0.10.0"]
