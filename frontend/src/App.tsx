@@ -49,6 +49,7 @@ import {
   testLlmProviderConnection,
   updateDatabaseConnection,
   updateLlmProviderConnection,
+  upsertChatMessageFeedback,
 } from "./lib/api";
 import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./lib/authStorage";
 import { canManageWorkspace, getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
@@ -56,6 +57,7 @@ import type {
   AuthSession,
   AuditLog,
   ChatMessage,
+  ChatMessageFeedbackRating,
   ChatSession,
   ConnectionTestResponse,
   DatabaseConnection,
@@ -175,6 +177,7 @@ function Dashboard({
   const [isLoadingChatMessages, setIsLoadingChatMessages] = useState(false);
   const [isCreatingChatMessage, setIsCreatingChatMessage] = useState(false);
   const [isClearingChatMessages, setIsClearingChatMessages] = useState(false);
+  const [feedbackingChatMessageIds, setFeedbackingChatMessageIds] = useState<string[]>([]);
   const [selectedChatLlmConnectionId, setSelectedChatLlmConnectionId] = useState("");
   const [selectedChatDatabaseConnectionId, setSelectedChatDatabaseConnectionId] = useState("");
   const [activeSection, setActiveSection] = useState<DashboardSectionId>(
@@ -1307,6 +1310,63 @@ function Dashboard({
     }
   }
 
+  async function handleChatMessageFeedback(
+    message: ChatMessage,
+    rating: ChatMessageFeedbackRating,
+  ): Promise<void> {
+    if (
+      selectedWorkspace === null ||
+      selectedChatSession === null ||
+      message.role !== "assistant"
+    ) {
+      return;
+    }
+
+    setChatMessageError(null);
+    setFeedbackingChatMessageIds((currentIds) => [...currentIds, message.id]);
+
+    try {
+      const feedback = await withAuthenticatedSession((accessToken) =>
+        upsertChatMessageFeedback(
+          accessToken,
+          selectedWorkspace.id,
+          selectedChatSession.id,
+          message.id,
+          {
+            rating,
+            reason: rating === "positive" ? "correct" : "not_useful",
+          },
+        ),
+      );
+      setChatMessages((currentMessages) =>
+        currentMessages.map((currentMessage) =>
+          currentMessage.id === message.id
+            ? {
+                ...currentMessage,
+                metadata: {
+                  ...currentMessage.metadata,
+                  user_feedback: {
+                    feedback_id: feedback.id,
+                    rating: feedback.rating,
+                    reason: feedback.reason,
+                  },
+                },
+              }
+            : currentMessage,
+        ),
+      );
+      await refreshAuditLogs(selectedWorkspace);
+    } catch (error) {
+      setChatMessageError(
+        error instanceof ApiError ? error.message : "Could not record feedback.",
+      );
+    } finally {
+      setFeedbackingChatMessageIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== message.id),
+      );
+    }
+  }
+
   async function handleReviewQueryMemoryCandidate(
     candidate: QueryMemoryCandidate,
     status: QueryMemoryCandidateStatus,
@@ -1936,6 +1996,7 @@ function Dashboard({
               chatSetupRequirements={chatSetupRequirements}
               databaseConnections={databaseConnections}
               deletingChatSessionIds={deletingChatSessionIds}
+              feedbackingChatMessageIds={feedbackingChatMessageIds}
               isChatReady={isChatReady}
               isClearingChatMessages={isClearingChatMessages}
               isCreatingChatMessage={isCreatingChatMessage}
@@ -1945,6 +2006,9 @@ function Dashboard({
               llmConnections={llmConnections}
               messageError={chatMessageError}
               onChatMessageDraftChange={setChatMessageDraft}
+              onChatMessageFeedback={(message, rating) =>
+                void handleChatMessageFeedback(message, rating)
+              }
               onClearChatMessages={() => void handleClearChatMessages()}
               onCreateChatMessage={handleCreateChatMessage}
               onChatSessionTitleChange={setChatSessionTitle}

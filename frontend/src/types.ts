@@ -66,6 +66,20 @@ export type ChatMessage = {
   updated_at: string;
 };
 
+export type ChatMessageFeedbackRating = "positive" | "negative" | "neutral";
+
+export type ChatMessageFeedback = {
+  id: string;
+  workspace_id: string;
+  chat_session_id: string;
+  chat_message_id: string;
+  rating: ChatMessageFeedbackRating;
+  reason: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
 export type ChatQuestionResponse = {
   user_message: ChatMessage;
   assistant_message: ChatMessage;

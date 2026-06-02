@@ -29,6 +29,7 @@ import {
   testLlmProviderConnection,
   updateDatabaseConnection,
   updateLlmProviderConnection,
+  upsertChatMessageFeedback,
   verifyEmail,
 } from "./api";
 
@@ -380,6 +381,37 @@ describe("workspace and connection requests", () => {
           question: "Show revenue",
           llm_provider_connection_id: "llm-1",
           database_connection_id: "db-1",
+        }),
+      },
+    );
+  });
+
+  it("upserts chat message feedback", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "feedback-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await upsertChatMessageFeedback("token-123", "workspace-1", "session-1", "message-1", {
+      rating: "positive",
+      reason: "correct",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/sessions/session-1/messages/message-1/feedback",
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({
+          rating: "positive",
+          reason: "correct",
+          metadata: {},
         }),
       },
     );

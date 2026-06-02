@@ -1,6 +1,8 @@
 import type {
   AuditLog,
   AuthResponse,
+  ChatMessageFeedback,
+  ChatMessageFeedbackRating,
   ChatMessage,
   ChatQuestionResponse,
   ChatSession,
@@ -262,6 +264,31 @@ export function askChatQuestion(
       method: "POST",
       headers: authHeaders(accessToken),
       body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function upsertChatMessageFeedback(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+  messageId: string,
+  payload: {
+    rating: ChatMessageFeedbackRating;
+    reason?: string | null;
+    metadata?: Record<string, unknown>;
+  },
+): Promise<ChatMessageFeedback> {
+  return request<ChatMessageFeedback>(
+    `/workspaces/${workspaceId}/sessions/${chatSessionId}/messages/${messageId}/feedback`,
+    {
+      method: "PUT",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify({
+        rating: payload.rating,
+        reason: payload.reason ?? null,
+        metadata: payload.metadata ?? {},
+      }),
     },
   );
 }

@@ -1,8 +1,23 @@
-import { CheckCircle2, Copy, MessageSquareText, Plus, Send, Trash2 } from "lucide-react";
+import {
+  CheckCircle2,
+  Copy,
+  MessageSquareText,
+  Plus,
+  Send,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
-import type { ChatMessage, ChatSession, DatabaseConnection, LlmProviderConnection } from "./types";
+import type {
+  ChatMessage,
+  ChatMessageFeedbackRating,
+  ChatSession,
+  DatabaseConnection,
+  LlmProviderConnection,
+} from "./types";
 
 type PipelineBadgeTone = "neutral" | "success" | "warning" | "danger";
 
@@ -36,6 +51,7 @@ type ChatSessionShellProps = {
   chatSetupRequirements: ChatSetupRequirement[];
   databaseConnections: DatabaseConnection[];
   deletingChatSessionIds: string[];
+  feedbackingChatMessageIds: string[];
   isChatReady: boolean;
   isCreatingChatSession: boolean;
   isCreatingChatMessage: boolean;
@@ -45,6 +61,7 @@ type ChatSessionShellProps = {
   llmConnections: LlmProviderConnection[];
   messageError: string | null;
   onChatMessageDraftChange: (message: string) => void;
+  onChatMessageFeedback: (message: ChatMessage, rating: ChatMessageFeedbackRating) => void;
   onClearChatMessages: () => void;
   onChatSessionTitleChange: (title: string) => void;
   onCreateChatMessage: (event: FormEvent<HTMLFormElement>) => void;
@@ -67,6 +84,7 @@ export function ChatSessionShell({
   chatSetupRequirements,
   databaseConnections,
   deletingChatSessionIds,
+  feedbackingChatMessageIds,
   isChatReady,
   isClearingChatMessages,
   isCreatingChatMessage,
@@ -76,6 +94,7 @@ export function ChatSessionShell({
   llmConnections,
   messageError,
   onChatMessageDraftChange,
+  onChatMessageFeedback,
   onClearChatMessages,
   onCreateChatMessage,
   onChatSessionTitleChange,
@@ -230,6 +249,11 @@ export function ChatSessionShell({
                           {renderChatMessageContent(message)}
                         </div>
                         <QueryTrace message={message} />
+                        <ChatMessageFeedbackControls
+                          isSaving={feedbackingChatMessageIds.includes(message.id)}
+                          message={message}
+                          onFeedback={onChatMessageFeedback}
+                        />
                         <small>{new Date(message.created_at).toLocaleString()}</small>
                       </article>
                     ))}
@@ -545,6 +569,57 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
       </div>
     </details>
   );
+}
+
+function ChatMessageFeedbackControls({
+  isSaving,
+  message,
+  onFeedback,
+}: {
+  isSaving: boolean;
+  message: ChatMessage;
+  onFeedback: (message: ChatMessage, rating: ChatMessageFeedbackRating) => void;
+}): ReactNode {
+  if (message.role !== "assistant") {
+    return null;
+  }
+
+  const selectedRating = getCurrentUserFeedbackRating(message.metadata);
+  return (
+    <div className="chat-feedback-actions" aria-label="Answer feedback">
+      <button
+        aria-pressed={selectedRating === "positive"}
+        className={selectedRating === "positive" ? "active" : ""}
+        disabled={isSaving}
+        onClick={() => onFeedback(message, "positive")}
+        type="button"
+      >
+        <ThumbsUp size={14} />
+        Useful
+      </button>
+      <button
+        aria-pressed={selectedRating === "negative"}
+        className={selectedRating === "negative" ? "active danger" : "danger"}
+        disabled={isSaving}
+        onClick={() => onFeedback(message, "negative")}
+        type="button"
+      >
+        <ThumbsDown size={14} />
+        Not useful
+      </button>
+      {isSaving ? <small>Saving</small> : null}
+    </div>
+  );
+}
+
+function getCurrentUserFeedbackRating(
+  metadata: Record<string, unknown>,
+): ChatMessageFeedbackRating | null {
+  const feedback = objectMetadata(metadata, "user_feedback");
+  const rating = feedback ? stringMetadata(feedback, "rating") : null;
+  return rating === "positive" || rating === "negative" || rating === "neutral"
+    ? rating
+    : null;
 }
 
 function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineBadge[] {
