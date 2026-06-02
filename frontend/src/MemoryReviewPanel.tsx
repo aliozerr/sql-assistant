@@ -179,7 +179,5 @@ function formatEmbeddingStatus(candidate: QueryMemoryCandidate): string {
   if (candidate.embedding_status === null) {
     return "not created";
   }
-  return candidate.embedding_error_code
-    ? `${candidate.embedding_status} (${candidate.embedding_error_code})`
-    : candidate.embedding_status;
+  return candidate.embedding_error_code ? `${candidate.embedding_status} (needs refresh)` : candidate.embedding_status;
 }

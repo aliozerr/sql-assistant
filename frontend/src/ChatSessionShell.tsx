@@ -628,15 +628,15 @@ function formatMemoryRetrievalDetail(
 
 function getPipelineErrors(metadata: Record<string, unknown>): PipelineBadge[] {
   const errorKeys = [
-    ["LLM", "llm_error"],
-    ["Parse", "parse_error"],
-    ["Execution", "sql_execution_error"],
-    ["Answer", "answer_synthesis_error"],
+    ["LLM", "llm_error", "The assistant provider could not complete the request."],
+    ["Parse", "parse_error", "The assistant response could not be processed."],
+    ["Execution", "sql_execution_error", "The generated query could not be executed."],
+    ["Answer", "answer_synthesis_error", "The final answer could not be generated."],
   ] as const;
 
-  return errorKeys.flatMap(([label, key]) => {
+  return errorKeys.flatMap(([label, key, publicMessage]) => {
     const value = stringMetadata(metadata, key);
-    return value ? [{ label, tone: "danger" as const, value }] : [];
+    return value ? [{ label, tone: "danger" as const, value: publicMessage }] : [];
   });
 }
 
@@ -764,7 +764,7 @@ function formatCellValue(value: unknown): string {
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
     return String(value);
   }
-  return JSON.stringify(value);
+  return "Structured value";
 }
 
 function renderChatMessageContent(message: ChatMessage): ReactNode[] {
@@ -786,7 +786,7 @@ function renderChatMessageContent(message: ChatMessage): ReactNode[] {
   let index = 0;
 
   function flushParagraph(): void {
-    const text = paragraphLines.join("\n").trim();
+    const text = normalizeAssistantMarkdown(paragraphLines.join("\n").trim());
     if (text) {
       nodes.push(<p key={`p-${nodes.length}`}>{text}</p>);
     }
@@ -826,7 +826,15 @@ function extractAssistantAnswerIntro(content: string): string {
     introLines.push(line);
   }
 
-  return introLines.join("\n").trim().replace(/\*\*/g, "");
+  return normalizeAssistantMarkdown(introLines.join("\n").trim());
+}
+
+function normalizeAssistantMarkdown(content: string): string {
+  return content
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .trim();
 }
 
 function isMarkdownListItem(line: string): boolean {

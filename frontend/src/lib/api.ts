@@ -71,9 +71,6 @@ export function extractApiErrorMessage(body: unknown): string {
       return messages.join(" ");
     }
   }
-  if (typeof detail === "object" && detail !== null) {
-    return JSON.stringify(detail);
-  }
   return "Request failed. Please try again.";
 }
 

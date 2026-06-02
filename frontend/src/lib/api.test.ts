@@ -72,6 +72,12 @@ describe("extractApiErrorMessage", () => {
       "Request failed. Please try again.",
     );
   });
+
+  it("does not expose object details directly", () => {
+    expect(extractApiErrorMessage({ detail: { error: "InternalError" } })).toBe(
+      "Request failed. Please try again.",
+    );
+  });
 });
 
 describe("authHeaders", () => {
