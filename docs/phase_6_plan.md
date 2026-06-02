@@ -50,7 +50,6 @@ Implemented:
 
 Still intentionally not implemented:
 
-- User feedback capture for answers or query memories.
 - LLM judge for question/SQL/result/answer alignment.
 - Automatic candidate-to-approved promotion.
 - Direct SQL reuse from memory.
@@ -81,6 +80,8 @@ Do not include these in Phase 6 unless the team explicitly re-scopes the phase:
 - Fully automatic approval as the default path.
 - Direct SQL reuse or direct execution of stored memory SQL.
 - Blocking every chat answer on an LLM judge.
+- LLM-based answer judging in this phase. Keep this deferred until the
+  deterministic quality and feedback loop has been observed in real use.
 - Chart generation or deterministic visualization rendering.
 - MCP server implementation.
 - Broad frontend redesign.
@@ -96,10 +97,10 @@ Phase 6 should use layered checks:
    - Already existing SQL validation and query safety stay mandatory.
    - Extend result-shape checks where they are cheap and reliable.
 
-2. Optional LLM judge second.
-   - Judge output should be metadata, not a blocking gate at first.
-   - Judge failure should not crash chat.
-   - Judge prompts must never include secrets or full unbounded result rows.
+2. Optional LLM judge later.
+   - Phase 6 keeps the judge deterministic.
+   - LLM judging remains a later phase/slice after the feedback loop is proven.
+   - Any future judge must be metadata-only and non-blocking at first.
 
 3. User feedback third.
    - Capture explicit user feedback such as useful/not useful.
@@ -140,8 +141,8 @@ Allowed statuses:
 Allowed modes:
 
 - `deterministic`
-- `llm`
-- `combined`
+- `llm` (reserved for a later phase)
+- `combined` (reserved for a later phase)
 
 Do not store:
 
@@ -181,6 +182,11 @@ Recommended initial feedback reasons:
 
 Feedback should be workspace-scoped, auditable, and updateable by the same user
 or workspace admins depending on the product decision.
+
+Implemented endpoint shape:
+
+- `GET /workspaces/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback`
+- `PUT /workspaces/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback`
 
 ## Memory Policy For Phase 6
 
@@ -345,14 +351,16 @@ Out of scope:
 
 Purpose:
 
-- Add a provider-backed judge path that can evaluate generated SQL and answers
-  without blocking chat by default.
+- Document the future provider-backed judge path without implementing it in
+  Phase 6.
 
 Backend:
 
-- Add `answer_judge.md` or `quality_judge.md` prompt.
-- Reuse the selected LLM provider or add a deployment-level judge provider
-  setting after deciding the operational model.
+- Deferred for a later phase after deterministic quality and user feedback are
+  observed.
+- Future work can add `answer_judge.md` or `quality_judge.md` after deciding
+  whether the selected LLM provider or a deployment-level judge provider should
+  be used.
 - Judge inputs:
   - user question
   - generated SQL
@@ -370,10 +378,9 @@ Backend:
 
 Tests:
 
-- Judge response parsing.
-- Malformed judge response becomes non-blocking `error` metadata.
-- Judge provider failure does not fail chat.
-- Prompt does not include full result rows.
+- Not applicable in Phase 6.
+- Future judge tests must cover response parsing, non-blocking failures, and
+  prompt/result-row bounds.
 
 Out of scope:
 
@@ -447,7 +454,8 @@ uv run alembic upgrade head
 3. Add user feedback model, API, and audit events.
 4. Add compact frontend feedback controls.
 5. Add feedback summaries to memory review.
-6. Add optional LLM judge contract and metadata.
+6. Defer optional LLM judge contract until the user provides the desired judge
+   prompt and evaluation policy.
 7. Add candidate review recommendation service.
 8. Refresh smoke docs and README.
 
@@ -476,10 +484,9 @@ Keep Phase 6 in small reviewable commits:
    - Candidate response summaries.
    - Memory review panel labels.
 
-6. `Add optional answer judge contract`
-   - Prompt.
-   - Parser.
-   - Non-blocking metadata.
+6. `Defer optional answer judge contract`
+   - Keep LLM judge as a later phase decision.
+   - Preserve deterministic `quality_judge` metadata as the Phase 6 signal.
 
 7. `Add memory review recommendations`
    - Recommendation service.
@@ -500,20 +507,41 @@ Phase 6 can be considered complete when:
 - Feedback is workspace/session/message scoped.
 - Feedback creates secretless audit events.
 - Memory review can show feedback summaries.
-- Optional LLM judge metadata can be recorded without blocking chat.
-- Judge/provider failures do not break `/ask`.
+- Memory review can show feedback-aware, non-authoritative recommendations.
+- LLM judge is explicitly deferred and not required for Phase 6 completion.
 - Candidate review recommendations exist but do not auto-change status.
 - Manual approval remains the only approval path.
 - Approved memories remain examples only; generated SQL still goes through
   validation and bounded execution.
 - Backend and frontend verification passes.
 
+## Phase 6 Completion Notes
+
+Implemented in this branch:
+
+- Deterministic `quality_judge` metadata for generated SQL/result/answer
+  pipeline runs.
+- Signal-based quality scoring rather than a fixed score per overall status.
+- Chat message feedback records with scoped GET/PUT API, audit events, and
+  compact frontend controls.
+- Memory review feedback summaries.
+- Feedback-aware memory review recommendations that remain advisory only.
+- SQL trace generated-SQL display, warning details, and no duplicate result
+  preview inside trace.
+
+Deferred beyond Phase 6:
+
+- LLM-based answer judge.
+- Any automatic candidate approval based on quality/recommendation/feedback.
+- Direct SQL reuse from approved memory.
+
 ## Risks And Decisions
 
 - **Automation pressure:** Do not turn judge or feedback into automatic approval
   too early. Use Phase 6 to collect evidence first.
-- **Judge cost and latency:** LLM judge should be optional and non-blocking at
-  first. If it slows chat too much, move it behind a background workflow later.
+- **Judge cost and latency:** LLM judge remains deferred. When added later, it
+  should be optional and non-blocking at first. If it slows chat too much, move
+  it behind a background workflow.
 - **False confidence:** A judge score is not proof. Store warnings and scores,
   but keep manual review as the authority.
 - **Feedback abuse:** Negative feedback should flag review risk, not

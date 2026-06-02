@@ -28,6 +28,10 @@ successful question-SQL examples can be reused safely.
 - Query memory candidate capture, manual approval/rejection, embedding storage,
   embedding backfill, pgvector-backed retrieval, and approved-memory retrieval
   for SQL generation examples.
+- Deterministic answer quality metadata, SQL safety warnings, and user feedback
+  capture for assistant answers.
+- Feedback-aware memory review recommendations that guide manual approval
+  without changing candidate status automatically.
 - Platform-managed embedding provider support for fake, local HTTP, and
   OpenAI-compatible embedding endpoints.
 - Bounded recent-conversation context for follow-up questions.
@@ -38,8 +42,9 @@ successful question-SQL examples can be reused safely.
 - PostgreSQL-based internal platform database with Alembic migrations.
 - Local Docker Compose setup for PostgreSQL with pgvector support.
 
-Google OAuth, automatic memory approval, direct SQL reuse, LLM judge gating, and
-chart generation are intentionally not implemented yet.
+Google OAuth, automatic memory approval, direct SQL reuse, LLM judge gating,
+LLM-based answer judging, and chart generation are intentionally not
+implemented yet.
 
 ## Architecture
 
@@ -230,6 +235,8 @@ GET    /workspaces/{workspace_id}/sessions/{chat_session_id}/messages
 POST   /workspaces/{workspace_id}/sessions/{chat_session_id}/messages
 DELETE /workspaces/{workspace_id}/sessions/{chat_session_id}/messages
 POST   /workspaces/{workspace_id}/sessions/{chat_session_id}/ask
+GET    /workspaces/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback
+PUT    /workspaces/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback
 ```
 
 Capabilities:

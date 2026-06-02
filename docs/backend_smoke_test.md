@@ -148,7 +148,34 @@ Expected: the response contains both `user_message` and `assistant_message`.
 For successful read-only SQL runs, assistant metadata includes
 `query_pipeline_status`, `schema_source`, `schema_hash`, `memory_retrieval`,
 `conversation_context`, `sql_generation`, `sql_validation`, `query_safety`,
-`sql_execution_status`, and `sql_execution`.
+`quality_judge`, `sql_execution_status`, and `sql_execution`.
+
+Capture the assistant message id:
+
+```bash
+ASSISTANT_MESSAGE_ID=$(curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/messages \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  | python -c "import sys,json; data=json.load(sys.stdin); assistants=[m for m in data if m['role']=='assistant']; print(assistants[-1]['id'] if assistants else '')")
+```
+
+Record useful feedback:
+
+```bash
+curl -s -X PUT http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/messages/$ASSISTANT_MESSAGE_ID/feedback \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"rating":"positive","reason":"correct"}'
+```
+
+Fetch feedback:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/messages/$ASSISTANT_MESSAGE_ID/feedback \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: feedback is scoped to the assistant message, returns the selected
+rating/reason, and creates a `chat_message.feedback_recorded` audit event.
 
 ## 8. Review Query Memory Candidates
 
@@ -176,9 +203,12 @@ curl -s -X PATCH http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/can
 ```
 
 Expected: candidate list returns secretless question, SQL, answer, generation
-metadata, execution metadata, review metadata, and embedding health fields such
-as `embedding_status` and `embedding_error_code`. The review PATCH returns the
-updated status and creates a `query_memory_candidate.reviewed` audit event.
+metadata, execution metadata, feedback summary, review metadata with advisory
+recommendation, and embedding health fields such as `embedding_status` and
+`embedding_error_code`. Positive feedback can make the advisory recommendation
+move toward `approve_candidate`, but the review PATCH is still required for any
+status change. The review PATCH returns the updated status and creates a
+`query_memory_candidate.reviewed` audit event.
 When embedding provider settings are not configured, approval should still
 succeed and the audit metadata may report `embedding_status` as `failed`.
 
@@ -208,6 +238,10 @@ Expected: assistant message metadata is secretless and includes:
 - `memory_retrieval.backend`
 - `conversation_context.status`
 - `query_safety.status`
+- `query_safety.warnings`
+- `quality_judge.status`
+- `quality_judge.score`
+- `quality_judge.warnings`
 - `schema_source` and `schema_hash`
 - `sql_execution.timeout_seconds` and `sql_execution.timeout_enforced`, when a
   query was executed
