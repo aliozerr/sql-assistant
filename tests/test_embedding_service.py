@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from typing import Any, cast
+
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from sql_assistant.core.config import Settings
 from sql_assistant.platform.embedding_service import (
@@ -25,6 +28,11 @@ def test_create_embedding_uses_fake_provider() -> None:
 def test_create_embedding_requires_provider_configuration() -> None:
     with pytest.raises(EmbeddingProviderError):
         create_embedding(Settings(embedding_provider_type=None), "Question: revenue")
+
+
+def test_settings_rejects_unsupported_embedding_provider() -> None:
+    with pytest.raises(ValidationError):
+        Settings(embedding_provider_type=cast(Any, "unsupported"))
 
 
 def test_create_embedding_uses_local_http_provider() -> None:
@@ -78,6 +86,26 @@ def test_create_embedding_rejects_local_http_dimension_mismatch() -> None:
     )
 
     with pytest.raises(EmbeddingProviderError, match="unexpected dimensions"):
+        create_embedding(settings, "Question: revenue", client)
+
+
+def test_create_embedding_rejects_boolean_embedding_values() -> None:
+    settings = Settings(
+        embedding_provider_type="local_http",
+        embedding_base_url="http://embedding.local/v1",
+        embedding_model="text-embedding-bge-m3",
+        embedding_dimensions=4,
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={"data": [{"embedding": [0.1, True, 0.3, 0.4]}]},
+            )
+        )
+    )
+
+    with pytest.raises(EmbeddingProviderError, match="non-numeric"):
         create_embedding(settings, "Question: revenue", client)
 
 

@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+import sql_assistant.platform.query_pipeline_service as query_pipeline_service
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
@@ -363,6 +364,206 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
     assert "recent_messages" in seen_prompts[0]
 
 
+def test_run_sql_pipeline_skeleton_excludes_schema_mismatch_memory_from_prompt(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        embedding_provider_type="fake",
+        embedding_dimensions=4,
+    )
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    create_database_schema_snapshot(
+        session,
+        workspace,
+        database_connection,
+        schema=DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+    )
+    chat_session = create_chat_session(session, user, workspace, "Revenue")
+    user_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Show old countries",
+    )
+    assistant_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Old answer",
+        role=ChatMessageRole.ASSISTANT,
+    )
+    candidate = maybe_create_query_memory_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "schema_hash": "old-schema-hash",
+            "sql_generation": {
+                "sql": "SELECT old_country FROM old_orders",
+                "sql_hash": "sql-hash-old",
+                "confidence": 0.91,
+                "explanation": "Old schema query.",
+            },
+            "sql_validation": {"is_valid": True, "errors": []},
+            "sql_execution_status": "succeeded",
+            "sql_execution": {"columns": ["old_country"], "row_count": 1},
+        },
+    )
+    assert candidate is not None
+    update_query_memory_candidate_review(
+        candidate,
+        reviewer=user,
+        status=QueryMemoryCandidateStatus.APPROVED,
+    )
+    embedding = ensure_query_memory_embedding(session, candidate, settings)
+    assert embedding is not None
+    embedding.embedding_json = create_fake_embedding("Show countries", dimensions=4).embedding
+    seen_prompts: list[str] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if request.response_format == "json":
+            seen_prompts.append(request.messages[1].content)
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                )
+            )
+        return LLMChatResult(content="TR")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    memory_retrieval = result.metadata["memory_retrieval"]
+    assert isinstance(memory_retrieval, dict)
+    assert memory_retrieval["matched_memory_ids"] == [str(candidate.id)]
+    assert memory_retrieval["matches"] == [
+        {
+            "id": str(candidate.id),
+            "score": 1.0,
+            "schema_hash": "old-schema-hash",
+            "schema_hash_matches": False,
+        }
+    ]
+    assert "SELECT old_country FROM old_orders" not in seen_prompts[0]
+    assert "Relevant memory examples:" in seen_prompts[0]
+    assert "none\n\nRecent conversation context:" in seen_prompts[0]
+
+
+def test_run_sql_pipeline_skeleton_keeps_running_when_memory_retrieval_fails(
+    tmp_path: Path,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    def raise_retrieval_error(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("retrieval backend unavailable")
+
+    monkeypatch.setattr(
+        query_pipeline_service,
+        "retrieve_approved_query_memories",
+        raise_retrieval_error,
+    )
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if request.response_format == "json":
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                )
+            )
+        return LLMChatResult(content="TR")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    memory_retrieval = result.metadata["memory_retrieval"]
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert isinstance(memory_retrieval, dict)
+    assert memory_retrieval["status"] == "failed"
+    assert memory_retrieval["backend"] == "none"
+    assert memory_retrieval["fallback_reason"] == "retrieval_failed"
+
+
 def test_run_sql_pipeline_skeleton_uses_cached_routine_snapshot(
     tmp_path: Path,
     session: Session,
@@ -538,6 +739,8 @@ def test_render_answer_synthesis_prompt_includes_result_and_execution_context() 
     assert "SELECT country, revenue FROM orders" in prompt
     assert '"country": "TR"' in prompt
     assert '"duration_ms": 9' in prompt
+    assert "Do not output markdown tables" in prompt
+    assert "Do not use bullet lists" in prompt
 
 
 def test_execute_readonly_query_returns_bounded_rows(

@@ -222,12 +222,7 @@ def _retrieve_with_pgvector(
         return None
 
     if not rows:
-        return _empty_result(
-            settings,
-            status="no_embedding",
-            fallback_reason="no_vector_embedding",
-            backend="pgvector",
-        )
+        return None
 
     candidate_ids = [row["query_memory_candidate_id"] for row in rows]
     candidates = {

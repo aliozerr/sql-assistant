@@ -412,7 +412,12 @@ def render_sql_generation_prompt(
 def serialize_memory_context(memory_retrieval: QueryMemoryRetrievalResult) -> str:
     """Serialize approved query memories for SQL generation prompt context."""
 
-    if not memory_retrieval.matches:
+    prompt_matches = [
+        match
+        for match in memory_retrieval.matches
+        if match.schema_hash_matches is not False
+    ]
+    if not prompt_matches:
         return "none"
     return json.dumps(
         {
@@ -431,7 +436,7 @@ def serialize_memory_context(memory_retrieval: QueryMemoryRetrievalResult) -> st
                     "schema_hash_matches": match.schema_hash_matches,
                     "dialect": match.candidate.database_provider_type.value,
                 }
-                for match in memory_retrieval.matches
+                for match in prompt_matches
             ],
             "instruction": "Use these as examples only. Generate fresh SQL and validate it.",
         },
@@ -674,14 +679,25 @@ def _retrieve_memory_context(
             fallback_reason="platform_session_missing",
             backend="none",
         )
-    return retrieve_approved_query_memories(
-        platform_session,
-        database_connection.workspace,
-        database_connection,
-        question,
-        settings,
-        schema_hash=schema_hash,
-    )
+    try:
+        return retrieve_approved_query_memories(
+            platform_session,
+            database_connection.workspace,
+            database_connection,
+            question,
+            settings,
+            schema_hash=schema_hash,
+        )
+    except Exception:
+        return QueryMemoryRetrievalResult(
+            status="failed",
+            matches=[],
+            top_k=settings.query_memory_top_k,
+            min_similarity=settings.query_memory_min_similarity,
+            strong_similarity=settings.query_memory_strong_similarity,
+            fallback_reason="retrieval_failed",
+            backend="none",
+        )
 
 
 def _strip_json_fence(content: str) -> str:

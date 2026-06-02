@@ -272,6 +272,89 @@ def test_ensure_query_memory_embedding_records_provider_failure(session: Session
     assert embedding.error_code == "EmbeddingProviderError"
 
 
+def test_ensure_query_memory_embedding_preserves_existing_embedding_on_refresh_failure(
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    chat_session = create_chat_session(session, user, workspace, "Revenue")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Northwind",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name="northwind.sqlite",
+    )
+    user_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Show revenue by country",
+    )
+    assistant_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "TR has 120 revenue.",
+        role=ChatMessageRole.ASSISTANT,
+    )
+    candidate = maybe_create_query_memory_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "sql_generation": {
+                "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+                "sql_hash": "sql-hash-123",
+                "confidence": 0.82,
+                "explanation": "Aggregates revenue by country.",
+            },
+            "sql_validation": {"is_valid": True, "errors": []},
+            "sql_execution_status": "succeeded",
+            "sql_execution": {"columns": [], "row_count": 0},
+        },
+    )
+    assert candidate is not None
+    update_query_memory_candidate_review(
+        candidate,
+        reviewer=user,
+        status=QueryMemoryCandidateStatus.APPROVED,
+    )
+
+    embedding = ensure_query_memory_embedding(
+        session,
+        candidate,
+        Settings(embedding_provider_type="fake", embedding_dimensions=4),
+    )
+    assert embedding is not None
+    original_text = embedding.embedding_text
+    original_json = list(embedding.embedding_json)
+    original_model = embedding.embedding_model
+
+    candidate.generation_metadata_json = {"explanation": "Updated explanation."}
+    preserved_embedding = ensure_query_memory_embedding(
+        session,
+        candidate,
+        Settings(embedding_provider_type="local_http", embedding_dimensions=4),
+    )
+
+    assert preserved_embedding is embedding
+    assert preserved_embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
+    assert preserved_embedding.embedding_text == original_text
+    assert preserved_embedding.embedding_json == original_json
+    assert preserved_embedding.embedding_provider_type == "fake"
+    assert preserved_embedding.embedding_model == original_model
+    assert preserved_embedding.error_code == "EmbeddingProviderError"
+
+
 def test_maybe_create_query_memory_candidate_skips_unsuccessful_query(
     session: Session,
 ) -> None:

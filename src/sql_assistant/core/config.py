@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+EmbeddingProviderType = Literal["fake", "local_http", "openai_compatible"]
 
 
 class Settings(BaseSettings):
@@ -37,14 +39,14 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_use_tls: bool = True
     audit_log_retention_days: int = 180
-    embedding_provider_type: str | None = None
+    embedding_provider_type: EmbeddingProviderType | None = None
     embedding_api_key: str | None = None
     embedding_base_url: str | None = None
     embedding_model: str = "text-embedding-3-small"
-    embedding_dimensions: int = 1536
-    query_memory_top_k: int = 5
-    query_memory_min_similarity: float = 0.70
-    query_memory_strong_similarity: float = 0.90
+    embedding_dimensions: int = Field(default=1536, gt=0)
+    query_memory_top_k: int = Field(default=5, gt=0)
+    query_memory_min_similarity: float = Field(default=0.70, ge=0.0, le=1.0)
+    query_memory_strong_similarity: float = Field(default=0.90, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def require_non_default_secrets_outside_development(self) -> Self:

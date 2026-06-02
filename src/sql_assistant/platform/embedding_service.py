@@ -165,7 +165,7 @@ def _extract_openai_compatible_embedding(response_json: object) -> list[float]:
 
     embedding: list[float] = []
     for value in raw_embedding:
-        if not isinstance(value, int | float):
+        if isinstance(value, bool) or not isinstance(value, int | float):
             raise EmbeddingProviderError("Embedding provider returned a non-numeric value.")
         embedding.append(float(value))
     return embedding

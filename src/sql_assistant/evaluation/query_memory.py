@@ -20,6 +20,7 @@ class QueryMemoryEvaluationExample:
     explanation: str
     dialect: str = "sqlite"
     schema_hash: str = "northwind"
+    probe_question: str | None = None
     expected_match_id: str | None = None
 
 
@@ -40,6 +41,7 @@ class QueryMemoryEvaluationCaseResult:
     expected_match_id: str
     status: str
     top_score: float | None
+    is_strong_match: bool
     matches: list[QueryMemoryEvaluationMatch]
 
 
@@ -51,8 +53,10 @@ class QueryMemoryEvaluationSummary:
     hits: int
     misses: int
     no_matches: int
+    strong_hits: int
     hit_rate: float
     no_match_rate: float
+    strong_hit_rate: float
     average_top_score: float | None
 
 
@@ -80,6 +84,7 @@ DEFAULT_NORTHWIND_EVALUATION_EXAMPLES: tuple[QueryMemoryEvaluationExample, ...] 
             "GROUP BY c.CustomerID, c.CompanyName ORDER BY OrderCount DESC LIMIT 10"
         ),
         explanation="Finds customers with the highest order counts.",
+        probe_question="Siparis sayisina gore ilk 10 musteriyi listele",
     ),
     QueryMemoryEvaluationExample(
         id="sales-by-country",
@@ -91,6 +96,7 @@ DEFAULT_NORTHWIND_EVALUATION_EXAMPLES: tuple[QueryMemoryEvaluationExample, ...] 
             "GROUP BY c.Country ORDER BY TotalSales DESC"
         ),
         explanation="Aggregates order detail revenue by customer country.",
+        probe_question="Ulkeleri toplam satis tutarina gore sirala",
     ),
     QueryMemoryEvaluationExample(
         id="usa-top-customer-details",
@@ -101,6 +107,7 @@ DEFAULT_NORTHWIND_EVALUATION_EXAMPLES: tuple[QueryMemoryEvaluationExample, ...] 
             "ORDER BY COUNT(o.OrderID) DESC LIMIT 1"
         ),
         explanation="Returns the full customer row for the top ordering USA customer.",
+        probe_question="Amerikadaki en cok siparis veren musterinin bilgileri",
     ),
     QueryMemoryEvaluationExample(
         id="product-revenue-ranking",
@@ -112,6 +119,7 @@ DEFAULT_NORTHWIND_EVALUATION_EXAMPLES: tuple[QueryMemoryEvaluationExample, ...] 
             "ORDER BY TotalSales DESC"
         ),
         explanation="Ranks products by total revenue.",
+        probe_question="Hangi urunler en fazla ciro getirdi",
     ),
     QueryMemoryEvaluationExample(
         id="monthly-sales",
@@ -123,6 +131,7 @@ DEFAULT_NORTHWIND_EVALUATION_EXAMPLES: tuple[QueryMemoryEvaluationExample, ...] 
             "GROUP BY SalesMonth ORDER BY SalesMonth"
         ),
         explanation="Aggregates revenue by order month.",
+        probe_question="Satislari ay bazinda grupla",
     ),
 )
 
@@ -148,14 +157,19 @@ def evaluate_query_memory_examples(
         if strong_similarity is not None
         else settings.query_memory_strong_similarity
     )
-    candidate_embeddings = {
-        example.id: create_embedding(settings, _build_example_embedding_text(example)).embedding
+    candidate_embedding_results = {
+        example.id: create_embedding(settings, _build_example_embedding_text(example))
         for example in examples
+    }
+    candidate_embeddings = {
+        example_id: result.embedding
+        for example_id, result in candidate_embedding_results.items()
     }
     cases: list[QueryMemoryEvaluationCaseResult] = []
     for example in examples:
         expected_match_id = example.expected_match_id or example.id
-        query_embedding = create_embedding(settings, example.question).embedding
+        query_text = example.probe_question or example.question
+        query_embedding = create_embedding(settings, query_text).embedding
         ranked_matches = sorted(
             (
                 QueryMemoryEvaluationMatch(
@@ -183,15 +197,27 @@ def evaluate_query_memory_examples(
                 expected_match_id=expected_match_id,
                 status=status,
                 top_score=matches[0].score if matches else None,
+                is_strong_match=_is_strong_match(
+                    matches,
+                    expected_match_id,
+                    resolved_strong_similarity,
+                ),
                 matches=matches,
             )
         )
 
     summary = _summarize_cases(cases)
+    first_embedding_result = next(iter(candidate_embedding_results.values()), None)
     return QueryMemoryEvaluationReport(
-        provider_type=settings.embedding_provider_type,
-        model=settings.embedding_model,
-        dimensions=settings.embedding_dimensions,
+        provider_type=first_embedding_result.provider_type
+        if first_embedding_result is not None
+        else settings.embedding_provider_type,
+        model=first_embedding_result.model
+        if first_embedding_result is not None
+        else settings.embedding_model,
+        dimensions=first_embedding_result.dimensions
+        if first_embedding_result is not None
+        else settings.embedding_dimensions,
         top_k=resolved_top_k,
         min_similarity=resolved_min_similarity,
         strong_similarity=resolved_strong_similarity,
@@ -217,8 +243,10 @@ def serialize_query_memory_evaluation_report(
             "hits": report.summary.hits,
             "misses": report.summary.misses,
             "no_matches": report.summary.no_matches,
+            "strong_hits": report.summary.strong_hits,
             "hit_rate": report.summary.hit_rate,
             "no_match_rate": report.summary.no_match_rate,
+            "strong_hit_rate": report.summary.strong_hit_rate,
             "average_top_score": report.summary.average_top_score,
         },
         "cases": [
@@ -227,6 +255,7 @@ def serialize_query_memory_evaluation_report(
                 "expected_match_id": case.expected_match_id,
                 "status": case.status,
                 "top_score": case.top_score,
+                "is_strong_match": case.is_strong_match,
                 "matches": [
                     {
                         "example_id": match.example_id,
@@ -281,12 +310,24 @@ def _case_status(
     return "hit" if any(match.example_id == expected_match_id for match in matches) else "miss"
 
 
+def _is_strong_match(
+    matches: list[QueryMemoryEvaluationMatch],
+    expected_match_id: str,
+    strong_similarity: float,
+) -> bool:
+    return any(
+        match.example_id == expected_match_id and match.score >= strong_similarity
+        for match in matches
+    )
+
+
 def _summarize_cases(
     cases: list[QueryMemoryEvaluationCaseResult],
 ) -> QueryMemoryEvaluationSummary:
     total = len(cases)
     hits = sum(1 for case in cases if case.status == "hit")
     no_matches = sum(1 for case in cases if case.status == "no_match")
+    strong_hits = sum(1 for case in cases if case.is_strong_match)
     misses = total - hits - no_matches
     top_scores = [case.top_score for case in cases if case.top_score is not None]
     average_top_score = (
@@ -297,8 +338,10 @@ def _summarize_cases(
         hits=hits,
         misses=misses,
         no_matches=no_matches,
+        strong_hits=strong_hits,
         hit_rate=round(hits / total, 6) if total else 0.0,
         no_match_rate=round(no_matches / total, 6) if total else 0.0,
+        strong_hit_rate=round(strong_hits / total, 6) if total else 0.0,
         average_top_score=average_top_score,
     )
 
