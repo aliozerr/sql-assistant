@@ -420,6 +420,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "query_pipeline_status": "answered",
         "schema_hash": "schema-hash-123",
         "sql_generation": {
+            "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
             "sql_hash": "sql-hash-123",
             "confidence": 0.82,
             "explanation": "Aggregates revenue by country.",
@@ -428,6 +429,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "sql_execution_status": "succeeded",
         "sql_execution": {
             "columns": ["country", "revenue"],
+            "rows": [{"country": "TR", "revenue": 120}],
             "row_count": 1,
             "row_limit": 100,
             "duration_ms": 12,

@@ -565,7 +565,6 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
             </div>
           </section>
         ) : null}
-        {execution ? <QueryResultTable result={execution} /> : null}
       </div>
     </details>
   );

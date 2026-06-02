@@ -168,24 +168,24 @@ def build_chat_query_audit_metadata(
 def build_public_chat_query_metadata(
     pipeline_metadata: dict[str, object],
 ) -> dict[str, object]:
-    """Build public assistant metadata without raw SQL or result rows."""
+    """Build public assistant metadata without raw SQL."""
 
     public_metadata = dict(pipeline_metadata)
     sql_generation = pipeline_metadata.get("sql_generation")
     if isinstance(sql_generation, dict):
         public_sql_generation = {
+            "sql": sql_generation.get("sql"),
             "sql_hash": sql_generation.get("sql_hash"),
             "confidence": sql_generation.get("confidence"),
             "explanation": sql_generation.get("explanation"),
         }
-        if sql_generation.get("sql") is None:
-            public_sql_generation["sql"] = None
         public_metadata["sql_generation"] = public_sql_generation
 
     sql_execution = pipeline_metadata.get("sql_execution")
     if isinstance(sql_execution, dict):
         public_metadata["sql_execution"] = {
             "columns": sql_execution.get("columns", []),
+            "rows": _public_result_rows(sql_execution.get("rows")),
             "row_count": sql_execution.get("row_count", 0),
             "row_limit": sql_execution.get("row_limit"),
             "duration_ms": sql_execution.get("duration_ms"),
@@ -194,6 +194,26 @@ def build_public_chat_query_metadata(
         }
 
     return public_metadata
+
+
+def _public_result_rows(value: object) -> list[dict[str, object]]:
+    """Return UI-safe result preview rows from bounded execution metadata."""
+
+    if not isinstance(value, list):
+        return []
+
+    rows: list[dict[str, object]] = []
+    for row in value:
+        if not isinstance(row, dict):
+            continue
+        rows.append({str(key): cell for key, cell in row.items() if _is_public_cell_value(cell)})
+    return rows
+
+
+def _is_public_cell_value(value: object) -> bool:
+    """Return whether a cell value can be rendered directly in chat."""
+
+    return value is None or isinstance(value, str | int | float | bool)
 
 
 @router.get(
