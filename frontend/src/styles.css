@@ -2118,6 +2118,17 @@ h3 {
   white-space: nowrap;
 }
 
+.memory-meta-grid .memory-recommendation-cell strong {
+  white-space: normal;
+}
+
+.memory-recommendation-cell small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
 .chat-table-scroll {
   max-width: 100%;
   overflow-x: auto;

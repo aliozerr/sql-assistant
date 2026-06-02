@@ -138,9 +138,10 @@ export function MemoryReviewPanel({
                 <span>Feedback</span>
                 <strong>{formatFeedbackSummary(candidate.feedback_summary)}</strong>
               </div>
-              <div>
+              <div className="memory-recommendation-cell">
                 <span>Recommendation</span>
-                <strong>{formatReviewRecommendation(candidate.review_metadata)}</strong>
+                <strong>{formatReviewRecommendation(candidate.review_metadata).label}</strong>
+                <small>{formatReviewRecommendation(candidate.review_metadata).hint}</small>
               </div>
             </div>
 
@@ -203,7 +204,12 @@ function formatFeedbackSummary(summary: Record<string, unknown>): string {
   return `${latestRating} (${positive}+ / ${negative}-)`;
 }
 
-function formatReviewRecommendation(metadata: Record<string, unknown>): string {
+type ReviewRecommendationDisplay = {
+  hint: string;
+  label: string;
+};
+
+function formatReviewRecommendation(metadata: Record<string, unknown>): ReviewRecommendationDisplay {
   const recommendation =
     typeof metadata.recommendation === "object" &&
     metadata.recommendation !== null &&
@@ -211,13 +217,44 @@ function formatReviewRecommendation(metadata: Record<string, unknown>): string {
       ? (metadata.recommendation as Record<string, unknown>)
       : null;
   if (recommendation === null) {
-    return "none";
+    return {
+      label: "none",
+      hint: "No recommendation was recorded for this memory.",
+    };
   }
 
+  const recommendationStatus =
+    typeof recommendation.recommendation === "string"
+      ? recommendation.recommendation
+      : "needs_review";
   const label =
     typeof recommendation.recommendation === "string"
-      ? recommendation.recommendation.replaceAll("_", " ")
+      ? recommendationStatus.replaceAll("_", " ")
       : "needs review";
   const score = typeof recommendation.score === "number" ? recommendation.score : null;
-  return score === null ? label : `${label} (${Math.round(score * 100)}%)`;
+  const reasons = Array.isArray(recommendation.reasons)
+    ? recommendation.reasons.filter((reason): reason is string => typeof reason === "string")
+    : [];
+  const reasonText = reasons.length > 0 ? ` Signals: ${formatRecommendationReasons(reasons)}.` : "";
+  return {
+    label: score === null ? label : `${label} (${Math.round(score * 100)}%)`,
+    hint: `${recommendationHint(recommendationStatus)}${reasonText}`,
+  };
+}
+
+function recommendationHint(status: string): string {
+  if (status === "approve_candidate") {
+    return "Review the SQL/result once, then approve if it is reusable.";
+  }
+  if (status === "reject_candidate") {
+    return "Reject unless manual inspection finds a safe reusable pattern.";
+  }
+  return "Check SQL correctness, answer grounding, result shape, and feedback before approval.";
+}
+
+function formatRecommendationReasons(reasons: string[]): string {
+  return reasons
+    .map((reason) => reason.replaceAll("_", " "))
+    .slice(0, 4)
+    .join(", ");
 }
