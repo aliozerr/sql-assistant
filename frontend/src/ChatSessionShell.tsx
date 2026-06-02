@@ -605,6 +605,30 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
     }
   }
 
+  const qualityJudge = objectMetadata(metadata, "quality_judge");
+  if (qualityJudge) {
+    const status = stringMetadata(qualityJudge, "status");
+    const mode = stringMetadata(qualityJudge, "mode");
+    const score = numberMetadata(qualityJudge, "score");
+    const warnings = stringArrayMetadata(qualityJudge, "warnings");
+    if (status) {
+      insights.push({
+        label: "Quality",
+        tone: status === "passed" ? "success" : statusTone(status),
+        value:
+          score !== null
+            ? `${Math.round(score * 100)}% ${formatStatusValue(status)}`
+            : formatStatusValue(status),
+        detail:
+          warnings.length > 0
+            ? `${formatStatusValue(mode ?? "deterministic")} · ${warnings.length} warning${
+                warnings.length === 1 ? "" : "s"
+              }`
+            : formatStatusValue(mode ?? "deterministic"),
+      });
+    }
+  }
+
   return insights;
 }
 

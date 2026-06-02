@@ -148,6 +148,16 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         },
         "warnings": [],
     }
+    assert result.metadata["quality_judge"] == {
+        "status": "passed",
+        "mode": "deterministic",
+        "question_sql_alignment": "passed",
+        "result_answer_alignment": "passed",
+        "memory_usage_alignment": "not_run",
+        "score": 0.9,
+        "warnings": [],
+        "error_code": None,
+    }
     execution_metadata = result.metadata["sql_execution"]
     assert isinstance(execution_metadata, dict)
     assert execution_metadata["columns"] == ["country", "total_revenue"]
@@ -705,6 +715,19 @@ def test_run_sql_pipeline_skeleton_reports_validation_failure(
             "dialect_available": True,
         },
         "warnings": ["SQL validation did not pass."],
+    }
+    assert result.metadata["quality_judge"] == {
+        "status": "failed",
+        "mode": "deterministic",
+        "question_sql_alignment": "failed",
+        "result_answer_alignment": "not_run",
+        "memory_usage_alignment": "not_run",
+        "score": 0.2,
+        "warnings": [
+            "Generated SQL failed read-only validation.",
+            "SQL execution did not start.",
+        ],
+        "error_code": "quality_check_failed",
     }
 
 
