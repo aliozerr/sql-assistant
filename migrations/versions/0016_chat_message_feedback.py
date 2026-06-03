@@ -119,3 +119,4 @@ def downgrade() -> None:
         table_name="chat_message_feedback",
     )
     op.drop_table("chat_message_feedback")
+    sa.Enum(name="chat_message_feedback_rating").drop(op.get_bind(), checkfirst=True)
