@@ -10,7 +10,7 @@ from sql_assistant.platform.models import (
     User,
     Workspace,
 )
-from sql_assistant.platform.session_service import require_workspace_access
+from sql_assistant.platform.session_service import require_workspace_access, touch_chat_session
 
 
 def normalize_chat_message_content(content: str) -> str:
@@ -44,6 +44,7 @@ def create_chat_message(
     )
     session.add(message)
     session.flush()
+    touch_chat_session(session, chat_session)
     return message
 
 
@@ -83,4 +84,5 @@ def delete_chat_messages(
     for message in messages:
         session.delete(message)
     session.flush()
+    touch_chat_session(session, chat_session)
     return len(messages)

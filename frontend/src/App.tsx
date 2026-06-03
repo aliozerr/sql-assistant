@@ -719,6 +719,26 @@ function Dashboard({
     }
   }
 
+  function markChatSessionActive(chatSessionId: string, updatedAt: string): void {
+    setChatSessions((currentSessions) =>
+      currentSessions
+        .map((chatSession) =>
+          chatSession.id === chatSessionId
+            ? { ...chatSession, updated_at: updatedAt }
+            : chatSession,
+        )
+        .sort(
+          (left, right) =>
+            Date.parse(right.updated_at) - Date.parse(left.updated_at),
+        ),
+    );
+    setSelectedChatSession((currentSession) =>
+      currentSession?.id === chatSessionId
+        ? { ...currentSession, updated_at: updatedAt }
+        : currentSession,
+    );
+  }
+
   useEffect(() => {
     let isMounted = true;
 
@@ -1347,6 +1367,7 @@ function Dashboard({
         response.user_message,
         response.assistant_message,
       ]);
+      markChatSessionActive(selectedChatSession.id, response.assistant_message.updated_at);
       setChatMessageDraft("");
       await refreshAuditLogs(selectedWorkspace);
       if (activeSection === "memory") {
@@ -1406,6 +1427,7 @@ function Dashboard({
             : currentMessage,
         ),
       );
+      markChatSessionActive(selectedChatSession.id, feedback.updated_at);
       await refreshAuditLogs(selectedWorkspace);
     } catch (error) {
       setChatMessageError(

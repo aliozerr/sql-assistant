@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from datetime import datetime
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,7 +14,12 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.models import AuditLog, ChatMessageFeedback, QueryMemoryCandidate
+from sql_assistant.platform.models import (
+    AuditLog,
+    ChatMessageFeedback,
+    ChatSession,
+    QueryMemoryCandidate,
+)
 from sql_assistant.platform.query_pipeline_service import QueryPipelineSkeletonResult
 
 
@@ -517,6 +524,11 @@ def test_upsert_chat_message_feedback_records_audit_and_updates_existing_feedbac
         headers=auth_headers(token),
     )
     assistant_message_id = ask_response.json()["assistant_message"]["id"]
+    old_session_updated_at = datetime(2026, 1, 1)
+    chat_session_model = session.get(ChatSession, UUID(chat_session["id"]))
+    assert chat_session_model is not None
+    chat_session_model.updated_at = old_session_updated_at
+    session.flush()
 
     create_response = client.put(
         f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}"
@@ -561,6 +573,8 @@ def test_upsert_chat_message_feedback_records_audit_and_updates_existing_feedbac
         "rating": "negative",
         "reason": "wrong_data",
     }
+    session.refresh(chat_session_model)
+    assert chat_session_model.updated_at > old_session_updated_at
     assert session.query(ChatMessageFeedback).count() == 1
 
     feedback_audit_logs = (

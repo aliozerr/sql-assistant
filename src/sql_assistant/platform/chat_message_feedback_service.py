@@ -14,7 +14,7 @@ from sql_assistant.platform.models import (
     User,
     Workspace,
 )
-from sql_assistant.platform.session_service import require_workspace_access
+from sql_assistant.platform.session_service import require_workspace_access, touch_chat_session
 
 
 def get_chat_message_for_feedback(
@@ -132,6 +132,7 @@ def upsert_chat_message_feedback(
         feedback.reason = reason
         feedback.metadata_json = metadata or {}
     session.flush()
+    touch_chat_session(session, chat_session)
     return feedback
 
 
