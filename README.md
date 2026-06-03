@@ -453,6 +453,21 @@ Generate static migration SQL:
 uv run alembic upgrade head --sql
 ```
 
+## Maintenance
+
+Audit log retention is enforced through an explicit maintenance command. By
+default it uses `AUDIT_LOG_RETENTION_DAYS` from `.env`:
+
+```bash
+uv run sql-assistant-prune-audit-logs
+```
+
+Override the retention window for one run:
+
+```bash
+uv run sql-assistant-prune-audit-logs --retention-days 90
+```
+
 ## Development Commands
 
 ```bash
