@@ -468,6 +468,23 @@ Override the retention window for one run:
 uv run sql-assistant-prune-audit-logs --retention-days 90
 ```
 
+## Deployment Notes
+
+Local defaults are intentionally convenient for development. For production-like
+environments, set `APP_ENV` to a non-local value and explicitly harden runtime
+settings:
+
+```env
+APP_ENV=production
+RELOAD=false
+ENABLE_DOCS=false
+JWT_SECRET_KEY=<strong-generated-secret>
+FERNET_KEY=<strong-generated-secret>
+```
+
+The backend refuses to start outside local/development/test environments when
+placeholder secrets, hot reload, or built-in API docs remain enabled.
+
 ## Development Commands
 
 ```bash
