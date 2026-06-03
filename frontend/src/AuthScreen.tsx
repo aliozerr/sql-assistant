@@ -1,17 +1,16 @@
 import {
   ArrowRight,
-  BadgeCheck,
+  CaseUpper,
   CheckCircle2,
-  Database,
-  KeyRound,
-  LockKeyhole,
+  Eye,
+  EyeOff,
   MailCheck,
-  MessageSquareText,
+  Moon,
   RefreshCw,
-  ShieldCheck,
-  Sparkles,
+  Sun,
 } from "lucide-react";
-import { FormEvent, ReactNode, useState } from "react";
+import { FormEvent, useState } from "react";
+import type { KeyboardEvent } from "react";
 
 import { ApiError, login, register, resendEmailVerification, verifyEmail } from "./lib/api";
 import { getPasswordRequirements, isPasswordPolicySatisfied } from "./lib/passwordPolicy";
@@ -28,24 +27,33 @@ type PendingEmailVerification = {
 };
 
 type AuthScreenProps = {
-  onAuthenticated: (authSession: AuthSession, shouldRemember: boolean) => void;
+  onAuthenticated: (authSession: AuthSession) => void;
+  onToggleTheme: () => void;
+  themeMode: "light" | "dark";
 };
 
-export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
-  const [mode, setMode] = useState<AuthMode>("login");
+type AuthView = "landing" | AuthMode;
+
+export function AuthScreen({ onAuthenticated, onToggleTheme, themeMode }: AuthScreenProps) {
+  const [authView, setAuthView] = useState<AuthView>("landing");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
-  const [rememberMe, setRememberMe] = useState(false);
   const [pendingVerification, setPendingVerification] =
     useState<PendingEmailVerification | null>(null);
   const [verificationCode, setVerificationCode] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResendingCode, setIsResendingCode] = useState(false);
+  const mode: AuthMode = authView === "register" ? "register" : "login";
   const passwordRequirements = getPasswordRequirements(password);
   const canSubmit =
     mode === "login" || (password.length > 0 && isPasswordPolicySatisfied(password));
+
+  function showAuthView(nextAuthView: AuthView): void {
+    setAuthView(nextAuthView);
+    setErrorMessage(null);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -73,7 +81,6 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           refreshToken: response.refresh_token,
           user: response.user,
         },
-        mode === "login" && rememberMe,
       );
     } catch (error) {
       setErrorMessage(
@@ -101,7 +108,6 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           refreshToken: response.refresh_token,
           user: response.user,
         },
-        false,
       );
     } catch (error) {
       setErrorMessage(
@@ -139,162 +145,266 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     setPendingVerification(null);
     setVerificationCode("");
     setErrorMessage(null);
+    setAuthView("register");
+  }
+
+  const isLandingView = pendingVerification === null && authView === "landing";
+
+  return (
+    <main className={`auth-page ${isLandingView ? "auth-page-landing" : "auth-page-session"}`}>
+      <button
+        aria-label={`Switch to ${themeMode === "dark" ? "light" : "dark"} theme`}
+        className="theme-toggle auth-theme-toggle"
+        onClick={onToggleTheme}
+        title={`Switch to ${themeMode === "dark" ? "light" : "dark"} theme`}
+        type="button"
+      >
+        {themeMode === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+      </button>
+
+      {!isLandingView ? (
+        <header className="auth-topbar">
+          <button
+            className="auth-brand"
+            onClick={() => showAuthView("landing")}
+            type="button"
+          >
+            <span>S</span>
+            <strong>SQL_Assistant</strong>
+          </button>
+        </header>
+      ) : null}
+
+      {isLandingView ? (
+        <section className="auth-landing" aria-label="Product overview">
+          <div className="auth-landing-copy">
+            <div className="auth-status-line">
+              <span />
+              <p>Read_only · Validated · Traceable</p>
+            </div>
+            <h1>
+              Ask your database
+              <br />
+              in <strong>plain English.</strong>
+            </h1>
+            <p>
+              A precision instrument for data teams. Generates read-only SQL, validates
+              against your schema, executes bounded queries, and keeps a memory of what
+              worked.
+            </p>
+            <div className="auth-landing-actions">
+              <button
+                className="primary-button"
+                onClick={() => showAuthView("login")}
+                type="button"
+              >
+                Open console
+              </button>
+              <button
+                className="ghost-button"
+                onClick={() => showAuthView("login")}
+                type="button"
+              >
+                Sign in
+              </button>
+            </div>
+            <div className="auth-stats" aria-label="Product metrics">
+              <div>
+                <strong>0</strong>
+                <span>Hallucinated rows</span>
+              </div>
+              <div>
+                <strong>&lt;12ms</strong>
+                <span>Validation latency</span>
+              </div>
+              <div>
+                <strong>100%</strong>
+                <span>Audit coverage</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="auth-sql-preview" aria-label="Generated SQL preview">
+            <div className="auth-sql-preview-header">
+              <span>Generated SQL</span>
+              <strong>5 rows · 12ms</strong>
+            </div>
+            <pre>{`SELECT u.full_name, SUM(t.amount) AS revenue
+FROM   users u
+JOIN   transactions t ON u.id = t.user_id
+WHERE  t.created_at >= CURRENT_DATE - INTERVAL '3 months'
+  AND  u.is_internal = false
+GROUP  BY u.id
+ORDER  BY revenue DESC
+LIMIT  5;`}</pre>
+            <div className="auth-preview-table">
+              <div>
+                <span>Customer</span>
+                <span>Revenue</span>
+              </div>
+              {[
+                ["Acme Logistics Corp", "$84,200.00"],
+                ["Global Retail Partners", "$72,150.40"],
+                ["Vertex Innovations", "$61,000.00"],
+              ].map(([customer, revenue]) => (
+                <div key={customer}>
+                  <span>{customer}</span>
+                  <strong>{revenue}</strong>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="auth-card" aria-label={authModeLabels[mode]}>
+          {pendingVerification ? (
+            <EmailVerificationForm
+              email={pendingVerification.email}
+              errorMessage={errorMessage}
+              isResendingCode={isResendingCode}
+              isSubmitting={isSubmitting}
+              localCode={pendingVerification.localCode}
+              onBack={returnToAuthForm}
+              onResend={handleResendVerificationCode}
+              onSubmit={handleVerifyEmail}
+              onVerificationCodeChange={setVerificationCode}
+              verificationCode={verificationCode}
+            />
+          ) : (
+            <>
+              <div className="auth-card-header">
+                <div>
+                  <p className="eyebrow">
+                    Session / {mode === "login" ? "Sign in" : "Register"}
+                  </p>
+                  <h2>{mode === "login" ? "Welcome back." : "Provision an account."}</h2>
+                </div>
+              </div>
+
+              <form className="auth-form" onSubmit={handleSubmit}>
+                <label>
+                  Email
+                  <input
+                    autoComplete="email"
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="you@company.com"
+                    required
+                    type="email"
+                    value={email}
+                  />
+                </label>
+
+                {mode === "register" ? (
+                  <label>
+                    Full name
+                    <input
+                      autoComplete="name"
+                      onChange={(event) => setFullName(event.target.value)}
+                      placeholder="Ada Lovelace"
+                      type="text"
+                      value={fullName}
+                    />
+                  </label>
+                ) : null}
+
+                <PasswordInput
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  onPasswordChange={setPassword}
+                  password={password}
+                />
+
+                {mode === "register" ? (
+                  <div className="password-checklist" aria-label="Password requirements">
+                    {passwordRequirements.map((requirement) => (
+                      <div className={requirement.isMet ? "met" : ""} key={requirement.key}>
+                        <CheckCircle2 size={15} />
+                        {requirement.label}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
+
+                <button
+                  className="primary-button"
+                  disabled={isSubmitting || !canSubmit}
+                  type="submit"
+                >
+                  {isSubmitting ? "Working..." : `${authModeLabels[mode]} \u2192`}
+                  <ArrowRight size={18} />
+                </button>
+              </form>
+
+              <div className="auth-footer-link">
+                {mode === "login" ? "No account? " : "Already registered? "}
+                <button
+                  onClick={() => showAuthView(mode === "login" ? "register" : "login")}
+                  type="button"
+                >
+                  {mode === "login" ? "Create one" : "Sign in"}
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      <footer className="auth-footer">SQL_Assistant · v1.0</footer>
+    </main>
+  );
+}
+
+function PasswordInput({
+  autoComplete,
+  onPasswordChange,
+  password,
+}: {
+  autoComplete: string;
+  onPasswordChange: (password: string) => void;
+  password: string;
+}) {
+  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
+  const [isCapsLockEnabled, setIsCapsLockEnabled] = useState(false);
+
+  function updateCapsLockState(event: KeyboardEvent<HTMLInputElement>): void {
+    setIsCapsLockEnabled(event.getModifierState("CapsLock"));
   }
 
   return (
-    <main className="auth-page">
-      <section className="auth-visual" aria-label="Product overview">
-        <div className="auth-visual-top">
-          <div className="brand-mark">
-            <Database size={24} strokeWidth={2.2} />
-          </div>
-          <div className="release-pill">
-            <Sparkles size={15} />
-            Secure workspace console
-          </div>
-        </div>
-
-        <div className="auth-copy">
-          <p className="eyebrow">Provider-agnostic data assistant</p>
-          <h1>SQL Assistant</h1>
-          <p>
-            Connect workspaces, LLM providers, and databases from one secure control surface.
-          </p>
-        </div>
-
-        <div className="connection-panel" aria-label="Workspace setup summary">
-          <div className="connection-panel-header">
-            <div>
-              <p className="eyebrow">Workspace setup</p>
-              <h3>Start with a private environment</h3>
-            </div>
-            <span>Local</span>
-          </div>
-          <div className="connection-list">
-            <SignalRow icon={<ShieldCheck size={18} />} label="Workspace isolation" value="On" />
-            <SignalRow icon={<KeyRound size={18} />} label="Encrypted credentials" value="On" />
-            <SignalRow icon={<MessageSquareText size={18} />} label="Session history" value="On" />
-          </div>
-        </div>
-      </section>
-
-      <section className="auth-card" aria-label={authModeLabels[mode]}>
-        {pendingVerification ? (
-          <EmailVerificationForm
-            email={pendingVerification.email}
-            errorMessage={errorMessage}
-            isResendingCode={isResendingCode}
-            isSubmitting={isSubmitting}
-            localCode={pendingVerification.localCode}
-            onBack={returnToAuthForm}
-            onResend={handleResendVerificationCode}
-            onSubmit={handleVerifyEmail}
-            onVerificationCodeChange={setVerificationCode}
-            verificationCode={verificationCode}
-          />
-        ) : (
-          <>
-            <div className="auth-card-header">
-              <div>
-                <p className="eyebrow">Account access</p>
-                <h2>{authModeLabels[mode]}</h2>
-              </div>
-              <LockKeyhole size={22} />
-            </div>
-
-            <div className="segmented-control" aria-label="Authentication mode">
-              {(["login", "register"] as const).map((authMode) => (
-                <button
-                  className={mode === authMode ? "active" : ""}
-                  key={authMode}
-                  onClick={() => {
-                    setMode(authMode);
-                    setErrorMessage(null);
-                  }}
-                  type="button"
-                >
-                  {authModeLabels[authMode]}
-                </button>
-              ))}
-            </div>
-
-            <form className="auth-form" onSubmit={handleSubmit}>
-              {mode === "register" ? (
-                <label>
-                  Full name
-                  <input
-                    autoComplete="name"
-                    onChange={(event) => setFullName(event.target.value)}
-                    placeholder="Ada Lovelace"
-                    type="text"
-                    value={fullName}
-                  />
-                </label>
-              ) : null}
-
-              <label>
-                Email
-                <input
-                  autoComplete="email"
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="you@company.com"
-                  required
-                  type="email"
-                  value={email}
-                />
-              </label>
-
-              <label>
-                Password
-                <input
-                  autoComplete={mode === "login" ? "current-password" : "new-password"}
-                  minLength={8}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="At least 8 characters"
-                  required
-                  type="password"
-                  value={password}
-                />
-              </label>
-
-              {mode === "register" ? (
-                <div className="password-checklist" aria-label="Password requirements">
-                  {passwordRequirements.map((requirement) => (
-                    <div className={requirement.isMet ? "met" : ""} key={requirement.key}>
-                      <CheckCircle2 size={15} />
-                      {requirement.label}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-
-              {mode === "login" ? (
-                <label className="remember-row">
-                  <input
-                    checked={rememberMe}
-                    onChange={(event) => setRememberMe(event.target.checked)}
-                    type="checkbox"
-                  />
-                  Keep me signed in
-                </label>
-              ) : null}
-
-              {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
-
-              <button className="primary-button" disabled={isSubmitting || !canSubmit} type="submit">
-                {isSubmitting ? "Working..." : authModeLabels[mode]}
-                <ArrowRight size={18} />
-              </button>
-            </form>
-
-            <div className="auth-assurance" aria-label="Security notes">
-              <BadgeCheck size={17} />
-              <span>Credentials stay encrypted and scoped to your workspace.</span>
-            </div>
-          </>
-        )}
-      </section>
-    </main>
+    <label>
+      Password
+      <span className="auth-password-field">
+        <input
+          autoComplete={autoComplete}
+          minLength={8}
+          onBlur={() => setIsCapsLockEnabled(false)}
+          onChange={(event) => onPasswordChange(event.target.value)}
+          onKeyDown={updateCapsLockState}
+          onKeyUp={updateCapsLockState}
+          placeholder="At least 8 characters"
+          required
+          type={isPasswordVisible ? "text" : "password"}
+          value={password}
+        />
+        {isCapsLockEnabled ? (
+          <span
+            aria-label="Caps Lock is on"
+            className="caps-lock-indicator"
+            title="Caps Lock is on"
+          >
+            <CaseUpper size={16} />
+          </span>
+        ) : null}
+        <button
+          aria-label={isPasswordVisible ? "Hide password" : "Show password"}
+          onClick={() => setIsPasswordVisible((currentValue) => !currentValue)}
+          type="button"
+        >
+          {isPasswordVisible ? <EyeOff size={17} /> : <Eye size={17} />}
+        </button>
+      </span>
+    </label>
   );
 }
 
@@ -325,15 +435,17 @@ function EmailVerificationForm({
     <>
       <div className="auth-card-header">
         <div>
-          <p className="eyebrow">Email verification</p>
-          <h2>Enter your code</h2>
+          <p className="eyebrow">Session / Verify</p>
+          <h2>Confirm your email.</h2>
         </div>
         <MailCheck size={22} />
       </div>
 
       <div className="verification-summary">
-        <p>We sent a 6-digit code to</p>
-        <strong>{email}</strong>
+        <p>
+          We sent a 6-digit code to <strong>{email}</strong>. Enter it below to
+          activate your account.
+        </p>
         {localCode ? (
           <div className="local-code">
             Local verification code
@@ -350,8 +462,10 @@ function EmailVerificationForm({
             inputMode="numeric"
             maxLength={6}
             minLength={6}
-            onChange={(event) => onVerificationCodeChange(event.target.value)}
-            placeholder="123456"
+            onChange={(event) =>
+              onVerificationCodeChange(event.target.value.replace(/\D/g, ""))
+            }
+            placeholder="000000"
             required
             type="text"
             value={verificationCode}
@@ -365,7 +479,7 @@ function EmailVerificationForm({
           disabled={isSubmitting || verificationCode.length !== 6}
           type="submit"
         >
-          {isSubmitting ? "Verifying..." : "Verify email"}
+          {isSubmitting ? "Verifying..." : "Verify \u2192"}
           <ArrowRight size={18} />
         </button>
       </form>
@@ -376,19 +490,9 @@ function EmailVerificationForm({
           {isResendingCode ? "Sending..." : "Resend code"}
         </button>
         <button onClick={onBack} type="button">
-          Use another email
+          Start over
         </button>
       </div>
     </>
-  );
-}
-
-function SignalRow({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
-  return (
-    <div className="signal-row">
-      <span>{icon}</span>
-      <p>{label}</p>
-      <strong>{value}</strong>
-    </div>
   );
 }

@@ -1,14 +1,22 @@
 import {
+  Brain,
+  Cable,
   Check,
   Database,
+  Layers,
+  LayoutDashboard,
   LogOut,
+  MessageSquare,
+  Moon,
   Plus,
+  ScrollText,
   Server,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trash2,
 } from "lucide-react";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState, type ComponentType } from "react";
 
 import { AuthScreen } from "./AuthScreen";
 import {
@@ -72,55 +80,81 @@ import type {
   Workspace,
 } from "./types";
 
+const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: number }>> = {
+  overview: LayoutDashboard,
+  connections: Cable,
+  metadata: Layers,
+  audit: ScrollText,
+  chat: MessageSquare,
+  memory: Brain,
+};
+
+type ThemeMode = "light" | "dark";
+
 function App() {
   const [authState, setAuthState] = useState<AuthSession | null>(() => loadRememberedAuth());
-  const [shouldPersistAuth, setShouldPersistAuth] = useState(() => authState !== null);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() =>
+    window.localStorage.getItem("sql-assistant-theme") === "dark" ? "dark" : "light",
+  );
 
-  function handleAuthenticated(authSession: AuthSession, shouldRemember: boolean): void {
+  useEffect(() => {
+    window.localStorage.setItem("sql-assistant-theme", themeMode);
+    document.documentElement.dataset.theme = themeMode;
+  }, [themeMode]);
+
+  function toggleThemeMode(): void {
+    setThemeMode((currentThemeMode) => (currentThemeMode === "dark" ? "light" : "dark"));
+  }
+
+  function handleAuthenticated(authSession: AuthSession): void {
     window.history.replaceState(null, "", `${window.location.pathname}#overview`);
     setAuthState(authSession);
-    setShouldPersistAuth(shouldRemember);
-    if (shouldRemember) {
-      saveRememberedAuth(authSession);
-      return;
-    }
-    clearRememberedAuth();
+    saveRememberedAuth(authSession);
   }
 
   function handleLogout(): void {
     clearRememberedAuth();
-    setShouldPersistAuth(false);
     setAuthState(null);
   }
 
   function handleAuthSessionRefreshed(authSession: AuthSession): void {
     setAuthState(authSession);
-    if (shouldPersistAuth) {
-      saveRememberedAuth(authSession);
-    }
+    saveRememberedAuth(authSession);
   }
 
   if (authState) {
     return (
       <Dashboard
         authState={authState}
+        onToggleTheme={toggleThemeMode}
         onAuthSessionRefreshed={handleAuthSessionRefreshed}
         onLogout={handleLogout}
+        themeMode={themeMode}
       />
     );
   }
 
-  return <AuthScreen onAuthenticated={handleAuthenticated} />;
+  return (
+    <AuthScreen
+      onAuthenticated={handleAuthenticated}
+      onToggleTheme={toggleThemeMode}
+      themeMode={themeMode}
+    />
+  );
 }
 
 function Dashboard({
   authState,
+  onToggleTheme,
   onAuthSessionRefreshed,
   onLogout,
+  themeMode,
 }: {
   authState: AuthSession;
+  onToggleTheme: () => void;
   onAuthSessionRefreshed: (authSession: AuthSession) => void;
   onLogout: () => void;
+  themeMode: ThemeMode;
 }) {
   const refreshPromiseRef = useRef<Promise<AuthSession> | null>(null);
   const selectedWorkspaceIdRef = useRef<string | null>(null);
@@ -1491,10 +1525,10 @@ function Dashboard({
   }
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell theme-${themeMode}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <div className="brand-mark small">
+          <div className="brand-mark small sidebar-brand-mark">
             <Database size={20} />
           </div>
           <div>
@@ -1503,31 +1537,49 @@ function Dashboard({
           </div>
         </div>
         <nav aria-label="Main navigation">
-          {dashboardSections.map((section) => (
-            <a
-              className={activeSection === section.id ? "active" : ""}
-              href={`#${section.id}`}
-              key={section.id}
-              onClick={() => setActiveSection(section.id)}
-            >
-              {section.label}
-            </a>
-          ))}
+          {dashboardSections.map((section) => {
+            const SectionIcon = dashboardSectionIcons[section.id];
+            return (
+              <a
+                className={activeSection === section.id ? "active" : ""}
+                href={`#${section.id}`}
+                key={section.id}
+                onClick={() => setActiveSection(section.id)}
+              >
+                <SectionIcon size={17} />
+                <span>{section.label}</span>
+                <small>{section.navIndex}</small>
+              </a>
+            );
+          })}
         </nav>
+        <div className="sidebar-account">
+          <div className="sidebar-account-tools">
+            <p>Signed in as</p>
+            <button
+              aria-label={`Switch to ${themeMode === "dark" ? "light" : "dark"} theme`}
+              className="theme-toggle"
+              onClick={onToggleTheme}
+              title={`Switch to ${themeMode === "dark" ? "light" : "dark"} theme`}
+              type="button"
+            >
+              {themeMode === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+          </div>
+          <div className="sidebar-account-card">
+            <span>{getWorkspaceInitials(authState.user.full_name || authState.user.email)}</span>
+            <div>
+              <strong>{authState.user.full_name || authState.user.email}</strong>
+              <small>{authState.user.email}</small>
+            </div>
+            <button aria-label="Logout" onClick={onLogout} type="button">
+              <LogOut size={15} />
+            </button>
+          </div>
+        </div>
       </aside>
 
       <section className="workspace-view">
-        <header className="topbar">
-          <div>
-            <p className="eyebrow">Signed in as</p>
-            <h2>{authState.user.full_name || authState.user.email}</h2>
-          </div>
-          <button className="ghost-button" onClick={onLogout} type="button">
-            <LogOut size={18} />
-            Logout
-          </button>
-        </header>
-
         {activeSection === "overview" ? (
           <section className="workspace-layout" id="overview" aria-label="Workspace setup">
             <section className="workspace-panel" aria-label="Workspace selection">
@@ -1614,6 +1666,36 @@ function Dashboard({
                     <div>
                       <strong>{chatSessions.length}</strong>
                       <span>Chat sessions</span>
+                    </div>
+                  </div>
+                  <div className="workspace-activity-list" aria-label="Workspace readiness">
+                    <p className="eyebrow">Setup signals</p>
+                    <div>
+                      <span className={llmConnections.length > 0 ? "ready" : ""} />
+                      <strong>LLM provider</strong>
+                      <small>
+                        {llmConnections.length > 0
+                          ? `${llmConnections.length} connected`
+                          : "Connect a provider"}
+                      </small>
+                    </div>
+                    <div>
+                      <span className={databaseConnections.length > 0 ? "ready" : ""} />
+                      <strong>Database</strong>
+                      <small>
+                        {databaseConnections.length > 0
+                          ? `${databaseConnections.length} connected`
+                          : "Connect a database"}
+                      </small>
+                    </div>
+                    <div>
+                      <span className={chatSessions.length > 0 ? "ready" : ""} />
+                      <strong>Chat sessions</strong>
+                      <small>
+                        {chatSessions.length > 0
+                          ? `${chatSessions.length} active`
+                          : "Create a session"}
+                      </small>
                     </div>
                   </div>
                 </>
@@ -2052,7 +2134,7 @@ function Dashboard({
               <p className="eyebrow">Audit logs</p>
               <h3>Review workspace activity</h3>
             </div>
-            {isLoadingAuditLogs ? <span>Loading</span> : <span>{auditLogs.length} events</span>}
+            <span>{isLoadingAuditLogs ? "Loading" : `${auditLogs.length} events`}</span>
           </div>
 
           {!canManageSelectedWorkspace ? (
@@ -2061,7 +2143,7 @@ function Dashboard({
             <>
               {auditLogError ? <p className="form-error">{auditLogError}</p> : null}
 
-              <AuditLogList logs={auditLogs} />
+              <AuditLogList isLoading={isLoadingAuditLogs} logs={auditLogs} />
             </>
           )}
           </section>

@@ -17,7 +17,12 @@ export function SchemaPanel({ schema }: { schema: DatabaseSchemaMetadata | null 
   if (schema === null) {
     return (
       <article className="metadata-card">
-        <h3>Schema</h3>
+        <div className="metadata-card-header">
+          <div>
+            <p className="eyebrow">Schema</p>
+            <h3>Tables and columns</h3>
+          </div>
+        </div>
         <p className="empty-state">Run discovery to inspect tables and columns.</p>
       </article>
     );
@@ -26,7 +31,13 @@ export function SchemaPanel({ schema }: { schema: DatabaseSchemaMetadata | null 
   if (schema.tables.length === 0) {
     return (
       <article className="metadata-card">
-        <h3>Schema</h3>
+        <div className="metadata-card-header">
+          <div>
+            <p className="eyebrow">Schema</p>
+            <h3>Tables and columns</h3>
+          </div>
+          <span>0 tables</span>
+        </div>
         <SnapshotMeta hash={schema.schema_hash} source={schema.snapshot_source} />
         <p className="empty-state">No tables were discovered.</p>
       </article>
@@ -35,7 +46,13 @@ export function SchemaPanel({ schema }: { schema: DatabaseSchemaMetadata | null 
 
   return (
     <article className="metadata-card">
-      <h3>Schema</h3>
+      <div className="metadata-card-header">
+        <div>
+          <p className="eyebrow">Schema</p>
+          <h3>Tables and columns</h3>
+        </div>
+        <span>{schema.tables.length} tables</span>
+      </div>
       <SnapshotMeta hash={schema.schema_hash} source={schema.snapshot_source} />
       <div className="schema-list">
         {schema.tables.map((table) => (
@@ -66,7 +83,12 @@ export function RoutinesPanel({ routines }: { routines: DatabaseRoutinesMetadata
   if (routines === null) {
     return (
       <article className="metadata-card">
-        <h3>Stored routines</h3>
+        <div className="metadata-card-header">
+          <div>
+            <p className="eyebrow">Routines</p>
+            <h3>Stored routines</h3>
+          </div>
+        </div>
         <p className="empty-state">Run discovery to inspect procedures and functions.</p>
       </article>
     );
@@ -75,7 +97,13 @@ export function RoutinesPanel({ routines }: { routines: DatabaseRoutinesMetadata
   if (routines.routines.length === 0) {
     return (
       <article className="metadata-card">
-        <h3>Stored routines</h3>
+        <div className="metadata-card-header">
+          <div>
+            <p className="eyebrow">Routines</p>
+            <h3>Stored routines</h3>
+          </div>
+          <span>0 routines</span>
+        </div>
         <SnapshotMeta hash={routines.routine_hash} source={routines.snapshot_source} />
         <p className="empty-state">No routines were discovered.</p>
       </article>
@@ -84,7 +112,13 @@ export function RoutinesPanel({ routines }: { routines: DatabaseRoutinesMetadata
 
   return (
     <article className="metadata-card">
-      <h3>Stored routines</h3>
+      <div className="metadata-card-header">
+        <div>
+          <p className="eyebrow">Routines</p>
+          <h3>Stored routines</h3>
+        </div>
+        <span>{routines.routines.length} routines</span>
+      </div>
       <SnapshotMeta hash={routines.routine_hash} source={routines.snapshot_source} />
       <div className="routine-list">
         {routines.routines.map((routine) => (
