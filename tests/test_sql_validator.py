@@ -8,6 +8,16 @@ def test_select_is_valid() -> None:
     assert result.errors == []
 
 
+def test_aggregate_function_is_valid() -> None:
+    result = validate_readonly_sql(
+        "select country, sum(revenue) from orders group by country",
+        dialect="postgres",
+    )
+
+    assert result.is_valid
+    assert result.errors == []
+
+
 def test_delete_is_rejected() -> None:
     result = validate_readonly_sql("delete from users", dialect="postgres")
 
@@ -30,3 +40,17 @@ def test_select_for_update_is_rejected() -> None:
 
     assert not result.is_valid
     assert "lock" in result.errors[0]
+
+
+def test_sleep_function_is_rejected() -> None:
+    result = validate_readonly_sql("select pg_sleep(1)", dialect="postgres")
+
+    assert not result.is_valid
+    assert "pg_sleep" in result.errors[0]
+
+
+def test_file_read_function_is_rejected() -> None:
+    result = validate_readonly_sql("select load_file('/etc/passwd')", dialect="mysql")
+
+    assert not result.is_valid
+    assert "load_file" in result.errors[0]
