@@ -17,6 +17,7 @@ from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.chat_message_feedback_service import (
     get_chat_message_feedback,
     get_chat_message_for_feedback,
+    list_chat_message_feedback_by_message_id,
     upsert_chat_message_feedback,
 )
 from sql_assistant.platform.chat_message_service import (
@@ -52,8 +53,19 @@ from sql_assistant.platform.session_service import (
 router = APIRouter(prefix="/workspaces", tags=["chat messages"])
 
 
-def to_chat_message_response(message: ChatMessage) -> ChatMessageResponse:
+def to_chat_message_response(
+    message: ChatMessage,
+    feedback: ChatMessageFeedback | None = None,
+) -> ChatMessageResponse:
     """Convert a chat message ORM model into a public response model."""
+
+    metadata = dict(message.metadata_json)
+    if feedback is not None:
+        metadata["user_feedback"] = {
+            "feedback_id": str(feedback.id),
+            "rating": feedback.rating,
+            "reason": feedback.reason,
+        }
 
     return ChatMessageResponse(
         id=message.id,
@@ -61,7 +73,7 @@ def to_chat_message_response(message: ChatMessage) -> ChatMessageResponse:
         chat_session_id=message.chat_session_id,
         role=message.role,
         content=message.content,
-        metadata=message.metadata_json,
+        metadata=metadata,
         created_at=message.created_at,
         updated_at=message.updated_at,
     )
@@ -235,7 +247,17 @@ def list_chat_messages_endpoint(
         chat_session_id,
     )
     messages = list_chat_messages(session, current_user, workspace, chat_session)
-    return [to_chat_message_response(message) for message in messages]
+    feedback_by_message_id = list_chat_message_feedback_by_message_id(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        messages,
+    )
+    return [
+        to_chat_message_response(message, feedback_by_message_id.get(message.id))
+        for message in messages
+    ]
 
 
 @router.post(

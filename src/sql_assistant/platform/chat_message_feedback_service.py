@@ -59,6 +59,42 @@ def get_chat_message_feedback(
     return session.scalar(statement)
 
 
+def list_chat_message_feedback_by_message_id(
+    session: Session,
+    user: User,
+    workspace: Workspace,
+    chat_session: ChatSession,
+    chat_messages: list[ChatMessage],
+) -> dict[UUID, ChatMessageFeedback]:
+    """Return the current user's feedback keyed by assistant message ID."""
+
+    require_workspace_access(session, user, workspace)
+    if chat_session.workspace_id != workspace.id or chat_session.user_id != user.id:
+        raise ValueError("Chat session does not belong to the given user and workspace.")
+
+    message_ids = [
+        message.id
+        for message in chat_messages
+        if message.role == ChatMessageRole.ASSISTANT
+        and message.workspace_id == workspace.id
+        and message.chat_session_id == chat_session.id
+        and message.user_id == user.id
+    ]
+    if not message_ids:
+        return {}
+
+    statement = select(ChatMessageFeedback).where(
+        ChatMessageFeedback.workspace_id == workspace.id,
+        ChatMessageFeedback.chat_session_id == chat_session.id,
+        ChatMessageFeedback.user_id == user.id,
+        ChatMessageFeedback.chat_message_id.in_(message_ids),
+    )
+    return {
+        feedback.chat_message_id: feedback
+        for feedback in session.scalars(statement).all()
+    }
+
+
 def upsert_chat_message_feedback(
     session: Session,
     user: User,

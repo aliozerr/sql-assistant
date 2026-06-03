@@ -535,10 +535,15 @@ def test_upsert_chat_message_feedback_records_audit_and_updates_existing_feedbac
         json={"rating": "negative", "reason": "wrong_data"},
         headers=auth_headers(token),
     )
+    messages_response = client.get(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(token),
+    )
 
     assert create_response.status_code == 200, create_response.text
     assert get_response.status_code == 200, get_response.text
     assert update_response.status_code == 200, update_response.text
+    assert messages_response.status_code == 200, messages_response.text
     created_feedback = create_response.json()
     updated_feedback = update_response.json()
     assert created_feedback["id"] == updated_feedback["id"]
@@ -549,6 +554,13 @@ def test_upsert_chat_message_feedback_records_audit_and_updates_existing_feedbac
     assert updated_feedback["rating"] == "negative"
     assert updated_feedback["reason"] == "wrong_data"
     assert updated_feedback["metadata"] == {}
+    listed_assistant_message = messages_response.json()[1]
+    assert listed_assistant_message["id"] == assistant_message_id
+    assert listed_assistant_message["metadata"]["user_feedback"] == {
+        "feedback_id": created_feedback["id"],
+        "rating": "negative",
+        "reason": "wrong_data",
+    }
     assert session.query(ChatMessageFeedback).count() == 1
 
     feedback_audit_logs = (
