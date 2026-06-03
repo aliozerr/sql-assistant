@@ -32,6 +32,8 @@ from sql_assistant.platform.models import (
 )
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
+    _configure_readonly_session,
+    _is_statement_timeout_enforced,
     execute_readonly_query,
 )
 from sql_assistant.platform.query_memory_embedding_service import ensure_query_memory_embedding
@@ -147,6 +149,16 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
             "dialect_available": True,
         },
         "warnings": [],
+    }
+    assert result.metadata["quality_judge"] == {
+        "status": "passed",
+        "mode": "deterministic",
+        "question_sql_alignment": "passed",
+        "result_answer_alignment": "passed",
+        "memory_usage_alignment": "not_run",
+        "score": 1.0,
+        "warnings": [],
+        "error_code": None,
     }
     execution_metadata = result.metadata["sql_execution"]
     assert isinstance(execution_metadata, dict)
@@ -706,6 +718,19 @@ def test_run_sql_pipeline_skeleton_reports_validation_failure(
         },
         "warnings": ["SQL validation did not pass."],
     }
+    assert result.metadata["quality_judge"] == {
+        "status": "failed",
+        "mode": "deterministic",
+        "question_sql_alignment": "failed",
+        "result_answer_alignment": "not_run",
+        "memory_usage_alignment": "not_run",
+        "score": 0.0,
+        "warnings": [
+            "Generated SQL failed read-only validation.",
+            "SQL execution did not start.",
+        ],
+        "error_code": "quality_check_failed",
+    }
 
 
 def test_parse_sql_generation_response_accepts_json_fence() -> None:
@@ -782,6 +807,23 @@ def test_execute_readonly_query_returns_bounded_rows(
     assert result.timeout_enforced is False
 
 
+def test_mysql_readonly_session_enforces_statement_timeout() -> None:
+    fake_connection = RecordingConnection()
+
+    _configure_readonly_session(
+        fake_connection,
+        DatabaseProviderType.MYSQL,
+        timeout_seconds=7,
+    )
+
+    assert fake_connection.statements == [
+        "SET SESSION max_execution_time = :timeout_ms",
+        "SET TRANSACTION READ ONLY",
+    ]
+    assert fake_connection.parameters == [{"timeout_ms": 7000}, None]
+    assert _is_statement_timeout_enforced(DatabaseProviderType.MYSQL) is True
+
+
 def test_execute_readonly_query_rejects_invalid_sql(
     tmp_path: Path,
     session: Session,
@@ -807,3 +849,15 @@ def test_execute_readonly_query_rejects_invalid_sql(
             "DELETE FROM orders",
             dialect="sqlite",
         )
+
+
+class RecordingConnection:
+    """Minimal SQLAlchemy-like connection for session configuration tests."""
+
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+        self.parameters: list[dict[str, object] | None] = []
+
+    def execute(self, statement: object, parameters: dict[str, object] | None = None) -> None:
+        self.statements.append(str(statement))
+        self.parameters.append(parameters)

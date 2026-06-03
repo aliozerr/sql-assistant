@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
+from sql_assistant.maintenance.audit_logs import prune_audit_logs
 from sql_assistant.platform.audit_service import (
     create_audit_log,
     list_audit_logs_for_user,
@@ -94,6 +95,27 @@ def test_prune_old_audit_logs_removes_expired_events(session: Session) -> None:
     session.flush()
 
     deleted_count = prune_old_audit_logs(session, retention_days=180, now=now)
+
+    assert deleted_count == 1
+    assert list_audit_logs_for_workspace(session, workspace) == [recent_log]
+
+
+def test_prune_audit_logs_maintenance_command_commits_deleted_events(session: Session) -> None:
+    user = create_user(session, email="grace@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Grace Analytics")
+    now = datetime(2026, 5, 30, tzinfo=UTC)
+    old_log = create_audit_log(session, event_type="old.event", user=user, workspace=workspace)
+    old_log.created_at = now - timedelta(days=31)
+    recent_log = create_audit_log(
+        session,
+        event_type="recent.event",
+        user=user,
+        workspace=workspace,
+    )
+    recent_log.created_at = now - timedelta(days=2)
+    session.flush()
+
+    deleted_count = prune_audit_logs(session, retention_days=30, now=now)
 
     assert deleted_count == 1
     assert list_audit_logs_for_workspace(session, workspace) == [recent_log]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
@@ -149,3 +150,12 @@ def delete_chat_session(session: Session, chat_session: ChatSession) -> None:
 
     session.delete(chat_session)
     session.flush()
+
+
+def touch_chat_session(session: Session, chat_session: ChatSession) -> ChatSession:
+    """Mark a chat session as recently active."""
+
+    chat_session.updated_at = datetime.now(UTC)
+    session.add(chat_session)
+    session.flush()
+    return chat_session

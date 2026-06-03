@@ -123,12 +123,17 @@ Expected:
 6. Type a multi-line question using Shift+Enter.
 7. Confirm assistant responses can show pipeline badges and SQL trace details.
 8. Open SQL trace details and confirm Phase 4 context cards can show memory,
-   history, and safety summaries when metadata is present.
+   history, safety, and quality summaries when metadata is present.
 9. Confirm the Memory trace detail can show the retrieval backend, such as
    `Pgvector` or `Json Python`, plus the top match score when approved-memory
    metadata is present.
-10. Clear the session messages.
-11. Delete the session.
+10. Confirm SQL trace shows generated SQL and does not duplicate the result
+    table preview.
+11. If Safety or Quality is warning, confirm the warning text is visible in the
+    trace card.
+12. Mark an assistant answer Useful, Neutral, then Not useful.
+13. Clear the session messages.
+14. Delete the session.
 
 Expected:
 
@@ -137,9 +142,12 @@ Expected:
 - If LLM/database setup is incomplete, setup requirements are shown.
 - Enter sends the message; Shift+Enter keeps a new line in the input.
 - Successful responses show structured result metadata when available.
-- SQL trace details expose generated SQL, result preview, approved-memory usage,
-  retrieval backend, top memory score, recent-history usage, and safety warning
-  summaries when backend metadata is present.
+- SQL trace details expose generated SQL, approved-memory usage, retrieval
+  backend, top memory score, recent-history usage, safety warning details, and
+  quality warning details when backend metadata is present.
+- Result tables render in the assistant message body, not duplicated inside SQL
+  trace.
+- Feedback controls persist the selected Useful/Neutral/Not useful state.
 - Clear removes messages from the selected session without deleting the session.
 - Delete removes the session from the list.
 
@@ -149,13 +157,17 @@ Expected:
 2. Filter by database connection.
 3. Filter by candidate, approved, rejected, and all statuses.
 4. Open SQL and answer details for a candidate.
-5. Approve a candidate.
-6. Reject another candidate if available.
+5. Confirm feedback summary is visible when the source assistant answer has
+   Useful/Not useful feedback.
+6. Confirm recommendation label and review hint explain what to inspect before
+   approval.
+7. Approve a candidate.
+8. Reject another candidate if available.
 
 Expected:
 
 - Candidate rows show question, SQL hash, schema hash, confidence, row count,
-  and duration.
+- duration, feedback summary, and advisory recommendation.
 - Approved/rejected rows update without a full page reload.
 - Review actions create audit log entries.
 

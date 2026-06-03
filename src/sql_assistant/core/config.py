@@ -50,7 +50,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_non_default_secrets_outside_development(self) -> Self:
-        """Reject placeholder secrets outside local development and tests."""
+        """Reject unsafe runtime settings outside local development and tests."""
 
         if self.app_env.lower() in {"local", "development", "test"}:
             return self
@@ -59,6 +59,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 "JWT_SECRET_KEY and FERNET_KEY must be configured outside local/test environments."
             )
+        if self.reload:
+            raise ValueError("RELOAD must be disabled outside local/test environments.")
+        if self.enable_docs:
+            raise ValueError("ENABLE_DOCS must be disabled outside local/test environments.")
         return self
 
 

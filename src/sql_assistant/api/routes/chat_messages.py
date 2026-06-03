@@ -14,6 +14,12 @@ from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
+from sql_assistant.platform.chat_message_feedback_service import (
+    get_chat_message_feedback,
+    get_chat_message_for_feedback,
+    list_chat_message_feedback_by_message_id,
+    upsert_chat_message_feedback,
+)
 from sql_assistant.platform.chat_message_service import (
     create_chat_message,
     delete_chat_messages,
@@ -21,11 +27,20 @@ from sql_assistant.platform.chat_message_service import (
 )
 from sql_assistant.platform.database_connection_service import get_database_connection
 from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
-from sql_assistant.platform.models import ChatMessage, ChatMessageRole, ChatSession, User, Workspace
+from sql_assistant.platform.models import (
+    ChatMessage,
+    ChatMessageFeedback,
+    ChatMessageRole,
+    ChatSession,
+    User,
+    Workspace,
+)
 from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
 from sql_assistant.platform.query_pipeline_service import run_sql_pipeline_skeleton
 from sql_assistant.platform.schemas import (
     ChatMessageCreateRequest,
+    ChatMessageFeedbackResponse,
+    ChatMessageFeedbackUpsertRequest,
     ChatMessageResponse,
     ChatQuestionRequest,
     ChatQuestionResponse,
@@ -38,8 +53,19 @@ from sql_assistant.platform.session_service import (
 router = APIRouter(prefix="/workspaces", tags=["chat messages"])
 
 
-def to_chat_message_response(message: ChatMessage) -> ChatMessageResponse:
+def to_chat_message_response(
+    message: ChatMessage,
+    feedback: ChatMessageFeedback | None = None,
+) -> ChatMessageResponse:
     """Convert a chat message ORM model into a public response model."""
+
+    metadata = dict(message.metadata_json)
+    if feedback is not None:
+        metadata["user_feedback"] = {
+            "feedback_id": str(feedback.id),
+            "rating": feedback.rating,
+            "reason": feedback.reason,
+        }
 
     return ChatMessageResponse(
         id=message.id,
@@ -47,9 +73,27 @@ def to_chat_message_response(message: ChatMessage) -> ChatMessageResponse:
         chat_session_id=message.chat_session_id,
         role=message.role,
         content=message.content,
-        metadata=message.metadata_json,
+        metadata=metadata,
         created_at=message.created_at,
         updated_at=message.updated_at,
+    )
+
+
+def to_chat_message_feedback_response(
+    feedback: ChatMessageFeedback,
+) -> ChatMessageFeedbackResponse:
+    """Convert a feedback ORM model into a public response model."""
+
+    return ChatMessageFeedbackResponse(
+        id=feedback.id,
+        workspace_id=feedback.workspace_id,
+        chat_session_id=feedback.chat_session_id,
+        chat_message_id=feedback.chat_message_id,
+        rating=feedback.rating,
+        reason=feedback.reason,
+        metadata=feedback.metadata_json,
+        created_at=feedback.created_at,
+        updated_at=feedback.updated_at,
     )
 
 
@@ -73,6 +117,30 @@ def get_user_chat_session_or_404(
             detail="Chat session was not found.",
         )
     return workspace, chat_session
+
+
+def get_feedback_target_message_or_404(
+    session: Session,
+    user: User,
+    workspace: Workspace,
+    chat_session: ChatSession,
+    message_id: UUID,
+) -> ChatMessage:
+    """Return an assistant message target for feedback or raise an HTTP error."""
+
+    message = get_chat_message_for_feedback(
+        session,
+        user,
+        workspace,
+        chat_session,
+        message_id,
+    )
+    if message is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Assistant message was not found.",
+        )
+    return message
 
 
 def build_chat_query_audit_metadata(
@@ -112,24 +180,24 @@ def build_chat_query_audit_metadata(
 def build_public_chat_query_metadata(
     pipeline_metadata: dict[str, object],
 ) -> dict[str, object]:
-    """Build public assistant metadata without raw SQL or result rows."""
+    """Build bounded assistant trace metadata for the chat UI."""
 
     public_metadata = dict(pipeline_metadata)
     sql_generation = pipeline_metadata.get("sql_generation")
     if isinstance(sql_generation, dict):
         public_sql_generation = {
+            "sql": sql_generation.get("sql"),
             "sql_hash": sql_generation.get("sql_hash"),
             "confidence": sql_generation.get("confidence"),
             "explanation": sql_generation.get("explanation"),
         }
-        if sql_generation.get("sql") is None:
-            public_sql_generation["sql"] = None
         public_metadata["sql_generation"] = public_sql_generation
 
     sql_execution = pipeline_metadata.get("sql_execution")
     if isinstance(sql_execution, dict):
         public_metadata["sql_execution"] = {
             "columns": sql_execution.get("columns", []),
+            "rows": _public_result_rows(sql_execution.get("rows")),
             "row_count": sql_execution.get("row_count", 0),
             "row_limit": sql_execution.get("row_limit"),
             "duration_ms": sql_execution.get("duration_ms"),
@@ -138,6 +206,26 @@ def build_public_chat_query_metadata(
         }
 
     return public_metadata
+
+
+def _public_result_rows(value: object) -> list[dict[str, object]]:
+    """Return UI-safe result preview rows from bounded execution metadata."""
+
+    if not isinstance(value, list):
+        return []
+
+    rows: list[dict[str, object]] = []
+    for row in value:
+        if not isinstance(row, dict):
+            continue
+        rows.append({str(key): cell for key, cell in row.items() if _is_public_cell_value(cell)})
+    return rows
+
+
+def _is_public_cell_value(value: object) -> bool:
+    """Return whether a cell value can be rendered directly in chat."""
+
+    return value is None or isinstance(value, str | int | float | bool)
 
 
 @router.get(
@@ -159,7 +247,17 @@ def list_chat_messages_endpoint(
         chat_session_id,
     )
     messages = list_chat_messages(session, current_user, workspace, chat_session)
-    return [to_chat_message_response(message) for message in messages]
+    feedback_by_message_id = list_chat_message_feedback_by_message_id(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        messages,
+    )
+    return [
+        to_chat_message_response(message, feedback_by_message_id.get(message.id))
+        for message in messages
+    ]
 
 
 @router.post(
@@ -229,6 +327,101 @@ def clear_chat_messages_endpoint(
         },
     )
     session.commit()
+
+
+@router.get(
+    "/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback",
+    response_model=ChatMessageFeedbackResponse,
+)
+def get_chat_message_feedback_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    message_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> ChatMessageFeedbackResponse:
+    """Return the current user's feedback for an assistant message."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    message = get_feedback_target_message_or_404(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        message_id,
+    )
+    feedback = get_chat_message_feedback(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        message,
+    )
+    if feedback is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Chat message feedback was not found.",
+        )
+    return to_chat_message_feedback_response(feedback)
+
+
+@router.put(
+    "/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback",
+    response_model=ChatMessageFeedbackResponse,
+)
+def upsert_chat_message_feedback_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    message_id: UUID,
+    payload: ChatMessageFeedbackUpsertRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> ChatMessageFeedbackResponse:
+    """Create or update feedback for an assistant message."""
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    message = get_feedback_target_message_or_404(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        message_id,
+    )
+    feedback = upsert_chat_message_feedback(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        message,
+        rating=payload.rating,
+        reason=payload.reason,
+        metadata=payload.metadata,
+    )
+    create_audit_log(
+        session,
+        event_type="chat_message.feedback_recorded",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "chat_session_id": str(chat_session.id),
+            "chat_message_id": str(message.id),
+            "rating": payload.rating.value,
+            "reason": payload.reason,
+        },
+    )
+    session.commit()
+    session.refresh(feedback)
+    return to_chat_message_feedback_response(feedback)
 
 
 @router.post(

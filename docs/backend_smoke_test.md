@@ -148,7 +148,34 @@ Expected: the response contains both `user_message` and `assistant_message`.
 For successful read-only SQL runs, assistant metadata includes
 `query_pipeline_status`, `schema_source`, `schema_hash`, `memory_retrieval`,
 `conversation_context`, `sql_generation`, `sql_validation`, `query_safety`,
-`sql_execution_status`, and `sql_execution`.
+`quality_judge`, `sql_execution_status`, and `sql_execution`.
+
+Capture the assistant message id:
+
+```bash
+ASSISTANT_MESSAGE_ID=$(curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/messages \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  | python -c "import sys,json; data=json.load(sys.stdin); assistants=[m for m in data if m['role']=='assistant']; print(assistants[-1]['id'] if assistants else '')")
+```
+
+Record useful feedback:
+
+```bash
+curl -s -X PUT http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/messages/$ASSISTANT_MESSAGE_ID/feedback \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"rating":"positive","reason":"correct"}'
+```
+
+Fetch feedback:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/messages/$ASSISTANT_MESSAGE_ID/feedback \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: feedback is scoped to the assistant message, returns the selected
+rating/reason, and creates a `chat_message.feedback_recorded` audit event.
 
 ## 8. Review Query Memory Candidates
 
@@ -176,9 +203,12 @@ curl -s -X PATCH http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/can
 ```
 
 Expected: candidate list returns secretless question, SQL, answer, generation
-metadata, execution metadata, review metadata, and embedding health fields such
-as `embedding_status` and `embedding_error_code`. The review PATCH returns the
-updated status and creates a `query_memory_candidate.reviewed` audit event.
+metadata, execution metadata, feedback summary, review metadata with advisory
+recommendation, and embedding health fields such as `embedding_status` and
+`embedding_error_code`. Positive feedback can make the advisory recommendation
+move toward `approve_candidate`, but the review PATCH is still required for any
+status change. The review PATCH returns the updated status and creates a
+`query_memory_candidate.reviewed` audit event.
 When embedding provider settings are not configured, approval should still
 succeed and the audit metadata may report `embedding_status` as `failed`.
 
@@ -202,12 +232,20 @@ curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/mess
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
-Expected: assistant message metadata is secretless and includes:
+Expected: assistant message metadata is bounded, credential-free, and includes:
 
 - `memory_retrieval.status`
 - `memory_retrieval.backend`
 - `conversation_context.status`
 - `query_safety.status`
+- `query_safety.warnings`
+- `quality_judge.status`
+- `quality_judge.score`
+- `quality_judge.warnings`
+- `sql_generation.sql`
+- `sql_generation.sql_hash`
+- `sql_execution.columns`
+- bounded `sql_execution.rows`
 - `schema_source` and `schema_hash`
 - `sql_execution.timeout_seconds` and `sql_execution.timeout_enforced`, when a
   query was executed
@@ -218,7 +256,9 @@ cold-start value such as `no_embedding`, `no_match`, or `not_configured`.
 ## 10. Phase 5 pgvector Retrieval
 
 Phase 5 moves approved-memory retrieval toward PostgreSQL `pgvector`. The local
-compose image is expected to support the extension.
+compose image is expected to support the extension. In managed PostgreSQL,
+enable the `vector` extension before migrations if the application migration
+role cannot create extensions.
 
 ```bash
 docker compose exec postgres psql -U postgres -d sql_assistant -c "CREATE EXTENSION IF NOT EXISTS vector;"
@@ -237,9 +277,9 @@ The Phase 5 vector storage migration should also be at head:
 uv run alembic current
 ```
 
-Expected: the current revision is `0015_embedding_vectors`. ANN vector indexing
-is intentionally deferred while the app supports configurable embedding
-dimensions.
+Expected: the current revision is the latest Alembic head, currently
+`0016_chat_message_feedback`. ANN vector indexing is intentionally deferred
+while the app supports configurable embedding dimensions.
 
 After at least one approved memory has an embedded vector, ask a similar chat
 question and inspect the assistant message metadata:

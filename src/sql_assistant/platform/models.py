@@ -33,6 +33,14 @@ class ChatMessageRole(StrEnum):
     SYSTEM = "system"
 
 
+class ChatMessageFeedbackRating(StrEnum):
+    """Explicit user feedback rating for an assistant chat message."""
+
+    POSITIVE = "positive"
+    NEGATIVE = "negative"
+    NEUTRAL = "neutral"
+
+
 class QueryMemoryCandidateStatus(StrEnum):
     """Review status for query memory candidates."""
 
@@ -105,6 +113,10 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    chat_message_feedback: Mapped[list[ChatMessageFeedback]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
     query_memory_candidates: Mapped[list[QueryMemoryCandidate]] = relationship(
         back_populates="user",
     )
@@ -139,6 +151,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     chat_messages: Mapped[list[ChatMessage]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    chat_message_feedback: Mapped[list[ChatMessageFeedback]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -225,6 +241,10 @@ class ChatSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="chat_session",
         cascade="all, delete-orphan",
     )
+    message_feedback: Mapped[list[ChatMessageFeedback]] = relationship(
+        back_populates="chat_session",
+        cascade="all, delete-orphan",
+    )
     query_memory_candidates: Mapped[list[QueryMemoryCandidate]] = relationship(
         back_populates="chat_session",
     )
@@ -260,6 +280,59 @@ class ChatMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     workspace: Mapped[Workspace] = relationship(back_populates="chat_messages")
     chat_session: Mapped[ChatSession] = relationship(back_populates="messages")
     user: Mapped[User] = relationship(back_populates="chat_messages")
+    feedback: Mapped[list[ChatMessageFeedback]] = relationship(
+        back_populates="chat_message",
+        cascade="all, delete-orphan",
+    )
+
+
+class ChatMessageFeedback(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Explicit feedback from a user for one assistant message."""
+
+    __tablename__ = "chat_message_feedback"
+    __table_args__ = (
+        UniqueConstraint(
+            "chat_message_id",
+            "user_id",
+            name="uq_chat_message_feedback_chat_message_id_user_id",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    chat_session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    chat_message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    rating: Mapped[ChatMessageFeedbackRating] = mapped_column(
+        Enum(
+            ChatMessageFeedbackRating,
+            name="chat_message_feedback_rating",
+            values_callable=enum_values,
+        ),
+        nullable=False,
+    )
+    reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="chat_message_feedback")
+    chat_session: Mapped[ChatSession] = relationship(back_populates="message_feedback")
+    chat_message: Mapped[ChatMessage] = relationship(back_populates="feedback")
+    user: Mapped[User] = relationship(back_populates="chat_message_feedback")
 
 
 class RefreshToken(UUIDPrimaryKeyMixin, TimestampMixin, Base):

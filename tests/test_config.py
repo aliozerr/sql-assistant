@@ -18,3 +18,39 @@ def test_settings_allow_placeholder_secrets_in_local_environment() -> None:
 def test_settings_reject_placeholder_secrets_outside_development() -> None:
     with pytest.raises(ValidationError, match="must be configured"):
         Settings(app_env="production")
+
+
+def test_settings_reject_reload_outside_development() -> None:
+    with pytest.raises(ValidationError, match="RELOAD must be disabled"):
+        Settings(
+            app_env="production",
+            jwt_secret_key="test-secret-with-at-least-32-bytes",
+            fernet_key="test-fernet-key-with-at-least-32-bytes",
+            reload=True,
+            enable_docs=False,
+        )
+
+
+def test_settings_reject_docs_outside_development() -> None:
+    with pytest.raises(ValidationError, match="ENABLE_DOCS must be disabled"):
+        Settings(
+            app_env="production",
+            jwt_secret_key="test-secret-with-at-least-32-bytes",
+            fernet_key="test-fernet-key-with-at-least-32-bytes",
+            reload=False,
+            enable_docs=True,
+        )
+
+
+def test_settings_allow_hardened_production_configuration() -> None:
+    settings = Settings(
+        app_env="production",
+        jwt_secret_key="test-secret-with-at-least-32-bytes",
+        fernet_key="test-fernet-key-with-at-least-32-bytes",
+        reload=False,
+        enable_docs=False,
+    )
+
+    assert settings.app_env == "production"
+    assert settings.reload is False
+    assert settings.enable_docs is False

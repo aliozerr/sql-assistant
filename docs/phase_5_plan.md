@@ -56,8 +56,9 @@ Implemented:
   - `query_memory_strong_similarity = 0.90`
 - Bounded recent conversation context for follow-up questions.
 - Deterministic `query_safety` metadata.
-- Public assistant message metadata that hides full generated SQL and result
-  rows while retaining secretless trace summaries.
+- Public assistant message metadata that exposes generated SQL and bounded
+  result preview rows for the chat trace while keeping audit metadata
+  hash-based and credential-free.
 - Query execution timeout metadata that reports whether timeout enforcement was
   applied by the connector.
 - Frontend SQL trace details for memory, history, and safety summaries.
@@ -460,7 +461,9 @@ Frontend:
 
 Tests:
 
-- Assistant metadata remains secretless.
+- Assistant metadata remains bounded and credential-free; generated SQL and
+  preview rows are user-visible trace data, while audit metadata keeps hashes
+  and aggregate execution fields.
 - Frontend trace remains compact and does not render raw JSON blobs.
 
 Out of scope:

@@ -1,14 +1,31 @@
-import { CheckCircle2, Copy, MessageSquareText, Plus, Send, Trash2 } from "lucide-react";
+import {
+  CheckCircle2,
+  Copy,
+  MessageSquareText,
+  MinusCircle,
+  Plus,
+  Send,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
-import type { ChatMessage, ChatSession, DatabaseConnection, LlmProviderConnection } from "./types";
+import type {
+  ChatMessage,
+  ChatMessageFeedbackRating,
+  ChatSession,
+  DatabaseConnection,
+  LlmProviderConnection,
+} from "./types";
 
 type PipelineBadgeTone = "neutral" | "success" | "warning" | "danger";
 
 type PipelineBadge = {
   label: string;
   detail?: string;
+  notes?: string[];
   tone: PipelineBadgeTone;
   value: string;
 };
@@ -36,6 +53,7 @@ type ChatSessionShellProps = {
   chatSetupRequirements: ChatSetupRequirement[];
   databaseConnections: DatabaseConnection[];
   deletingChatSessionIds: string[];
+  feedbackingChatMessageIds: string[];
   isChatReady: boolean;
   isCreatingChatSession: boolean;
   isCreatingChatMessage: boolean;
@@ -45,6 +63,7 @@ type ChatSessionShellProps = {
   llmConnections: LlmProviderConnection[];
   messageError: string | null;
   onChatMessageDraftChange: (message: string) => void;
+  onChatMessageFeedback: (message: ChatMessage, rating: ChatMessageFeedbackRating) => void;
   onClearChatMessages: () => void;
   onChatSessionTitleChange: (title: string) => void;
   onCreateChatMessage: (event: FormEvent<HTMLFormElement>) => void;
@@ -67,6 +86,7 @@ export function ChatSessionShell({
   chatSetupRequirements,
   databaseConnections,
   deletingChatSessionIds,
+  feedbackingChatMessageIds,
   isChatReady,
   isClearingChatMessages,
   isCreatingChatMessage,
@@ -76,6 +96,7 @@ export function ChatSessionShell({
   llmConnections,
   messageError,
   onChatMessageDraftChange,
+  onChatMessageFeedback,
   onClearChatMessages,
   onCreateChatMessage,
   onChatSessionTitleChange,
@@ -89,14 +110,22 @@ export function ChatSessionShell({
   selectedChatSession,
 }: ChatSessionShellProps) {
   const messageListRef = useRef<HTMLDivElement | null>(null);
+  const previousMessageCountRef = useRef(0);
 
   useEffect(() => {
+    const shouldScroll =
+      chatMessages.length > previousMessageCountRef.current || isCreatingChatMessage;
+    previousMessageCountRef.current = chatMessages.length;
+    if (!shouldScroll) {
+      return;
+    }
+
     const messageList = messageListRef.current;
     if (messageList === null) {
       return;
     }
     messageList.scrollTop = messageList.scrollHeight;
-  }, [chatMessages, isCreatingChatMessage]);
+  }, [chatMessages.length, isCreatingChatMessage]);
 
   return (
     <section className="chat-section" id="chat" aria-label="Chat sessions">
@@ -128,7 +157,10 @@ export function ChatSessionShell({
           </form>
 
           <div className="chat-session-list">
-            {chatSessions.length === 0 ? (
+            {isLoadingChatSessions && chatSessions.length === 0 ? (
+              <p className="empty-state">Loading sessions...</p>
+            ) : null}
+            {!isLoadingChatSessions && chatSessions.length === 0 ? (
               <p className="empty-state">Create a session to start the chat workspace.</p>
             ) : null}
             {chatSessions.map((session) => (
@@ -230,6 +262,11 @@ export function ChatSessionShell({
                           {renderChatMessageContent(message)}
                         </div>
                         <QueryTrace message={message} />
+                        <ChatMessageFeedbackControls
+                          isSaving={feedbackingChatMessageIds.includes(message.id)}
+                          message={message}
+                          onFeedback={onChatMessageFeedback}
+                        />
                         <small>{new Date(message.created_at).toLocaleString()}</small>
                       </article>
                     ))}
@@ -536,15 +573,82 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
                   <strong>{insight.label}</strong>
                   <span>{insight.value}</span>
                   {insight.detail ? <small>{insight.detail}</small> : null}
+                  {insight.notes && insight.notes.length > 0 ? (
+                    <ul>
+                      {insight.notes.map((note) => (
+                        <li key={note}>{note}</li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
               ))}
             </div>
           </section>
         ) : null}
-        {execution ? <QueryResultTable result={execution} /> : null}
       </div>
     </details>
   );
+}
+
+function ChatMessageFeedbackControls({
+  isSaving,
+  message,
+  onFeedback,
+}: {
+  isSaving: boolean;
+  message: ChatMessage;
+  onFeedback: (message: ChatMessage, rating: ChatMessageFeedbackRating) => void;
+}): ReactNode {
+  if (message.role !== "assistant") {
+    return null;
+  }
+
+  const selectedRating = getCurrentUserFeedbackRating(message.metadata);
+  return (
+    <div className="chat-feedback-actions" aria-label="Answer feedback">
+      <button
+        aria-pressed={selectedRating === "positive"}
+        className={selectedRating === "positive" ? "active" : ""}
+        disabled={isSaving}
+        onClick={() => onFeedback(message, "positive")}
+        type="button"
+      >
+        <ThumbsUp size={14} />
+        Useful
+      </button>
+      <button
+        aria-pressed={selectedRating === "neutral"}
+        className={selectedRating === "neutral" ? "active neutral" : "neutral"}
+        disabled={isSaving}
+        onClick={() => onFeedback(message, "neutral")}
+        type="button"
+      >
+        <MinusCircle size={14} />
+        Neutral
+      </button>
+      <button
+        aria-pressed={selectedRating === "negative"}
+        className={selectedRating === "negative" ? "active danger" : "danger"}
+        disabled={isSaving}
+        onClick={() => onFeedback(message, "negative")}
+        type="button"
+      >
+        <ThumbsDown size={14} />
+        Not useful
+      </button>
+      {isSaving ? <small>Saving</small> : null}
+    </div>
+  );
+}
+
+function getCurrentUserFeedbackRating(
+  metadata: Record<string, unknown>,
+): ChatMessageFeedbackRating | null {
+  const feedback = objectMetadata(metadata, "user_feedback");
+  const rating = feedback ? stringMetadata(feedback, "rating") : null;
+  return rating === "positive" || rating === "negative" || rating === "neutral"
+    ? rating
+    : null;
 }
 
 function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineBadge[] {
@@ -601,6 +705,32 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
           warnings.length > 0
             ? `${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
             : undefined,
+        notes: warnings,
+      });
+    }
+  }
+
+  const qualityJudge = objectMetadata(metadata, "quality_judge");
+  if (qualityJudge) {
+    const status = stringMetadata(qualityJudge, "status");
+    const mode = stringMetadata(qualityJudge, "mode");
+    const score = numberMetadata(qualityJudge, "score");
+    const warnings = stringArrayMetadata(qualityJudge, "warnings");
+    if (status) {
+      insights.push({
+        label: "Quality",
+        tone: status === "passed" ? "success" : statusTone(status),
+        value:
+          score !== null
+            ? `${Math.round(score * 100)}% ${formatStatusValue(status)}`
+            : formatStatusValue(status),
+        detail:
+          warnings.length > 0
+            ? `${formatStatusValue(mode ?? "deterministic")} · ${warnings.length} warning${
+                warnings.length === 1 ? "" : "s"
+              }`
+            : formatStatusValue(mode ?? "deterministic"),
+        notes: warnings,
       });
     }
   }
@@ -688,13 +818,19 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
             </tr>
           </thead>
           <tbody>
-            {result.rows.map((row, rowIndex) => (
-              <tr key={`query-result-row-${rowIndex}`}>
-                {result.columns.map((column) => (
-                  <td key={`${rowIndex}-${column}`}>{formatCellValue(row[column])}</td>
-                ))}
+            {result.rows.length === 0 ? (
+              <tr>
+                <td colSpan={result.columns.length}>No rows returned.</td>
               </tr>
-            ))}
+            ) : (
+              result.rows.map((row, rowIndex) => (
+                <tr key={`query-result-row-${rowIndex}`}>
+                  {result.columns.map((column) => (
+                    <td key={`${rowIndex}-${column}`}>{formatCellValue(row[column])}</td>
+                  ))}
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -710,7 +846,7 @@ function getQueryResultPreview(metadata: Record<string, unknown>): QueryResultPr
 
   const columns = stringArrayMetadata(execution, "columns");
   const rows = rowArrayMetadata(execution, "rows");
-  if (columns.length === 0 || rows.length === 0) {
+  if (columns.length === 0) {
     return null;
   }
 

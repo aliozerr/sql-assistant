@@ -1696,6 +1696,55 @@ h3 {
   white-space: pre-wrap;
 }
 
+.chat-feedback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.chat-feedback-actions button {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid #dbe4f0;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #475569;
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 850;
+}
+
+.chat-feedback-actions button:hover:not(:disabled),
+.chat-feedback-actions button.active {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.chat-feedback-actions button.neutral:hover:not(:disabled),
+.chat-feedback-actions button.neutral.active {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.chat-feedback-actions button.danger:hover:not(:disabled),
+.chat-feedback-actions button.danger.active {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b42318;
+}
+
+.chat-feedback-actions button:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+
 .chat-query-trace {
   border: 1px solid #dbe4f0;
   border-radius: 8px;
@@ -1869,6 +1918,20 @@ h3 {
 .chat-trace-insight small {
   color: var(--muted);
   font-weight: 750;
+}
+
+.chat-trace-insight ul {
+  display: grid;
+  gap: 3px;
+  margin: 2px 0 0;
+  padding-left: 14px;
+  color: inherit;
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.chat-trace-insight li {
+  overflow-wrap: anywhere;
 }
 
 .chat-trace-insight.success {
@@ -2060,6 +2123,17 @@ h3 {
   font-size: 0.9rem;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.memory-meta-grid .memory-recommendation-cell strong {
+  white-space: normal;
+}
+
+.memory-recommendation-cell small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.35;
 }
 
 .chat-table-scroll {

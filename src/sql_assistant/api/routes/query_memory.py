@@ -16,6 +16,7 @@ from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.database_connection_service import get_database_connection
 from sql_assistant.platform.models import (
+    ChatMessageFeedback,
     QueryMemoryCandidate,
     QueryMemoryCandidateStatus,
     User,
@@ -26,6 +27,7 @@ from sql_assistant.platform.query_memory_embedding_service import (
     ensure_query_memory_embedding,
 )
 from sql_assistant.platform.query_memory_service import (
+    build_query_memory_review_metadata,
     get_query_memory_candidate,
     list_query_memory_candidates,
     update_query_memory_candidate_review,
@@ -49,6 +51,7 @@ def to_query_memory_candidate_response(
 ) -> QueryMemoryCandidateResponse:
     """Convert a query memory candidate ORM model into a review response."""
 
+    feedback_summary = build_query_memory_feedback_summary(candidate)
     return QueryMemoryCandidateResponse(
         id=candidate.id,
         workspace_id=candidate.workspace_id,
@@ -67,7 +70,11 @@ def to_query_memory_candidate_response(
         confidence=candidate.confidence,
         generation_metadata=candidate.generation_metadata_json,
         execution_metadata=candidate.execution_metadata_json,
-        review_metadata=candidate.review_metadata_json,
+        review_metadata=build_query_memory_review_metadata(
+            candidate,
+            feedback_summary=feedback_summary,
+        ),
+        feedback_summary=feedback_summary,
         embedding_status=(
             candidate.embedding.status.value if candidate.embedding is not None else None
         ),
@@ -77,6 +84,50 @@ def to_query_memory_candidate_response(
         created_at=candidate.created_at,
         updated_at=candidate.updated_at,
     )
+
+
+def build_query_memory_feedback_summary(
+    candidate: QueryMemoryCandidate,
+) -> dict[str, object]:
+    """Build a secretless feedback summary for memory review."""
+
+    if candidate.assistant_message is None:
+        return _empty_feedback_summary()
+
+    feedback_entries = list(candidate.assistant_message.feedback)
+    if not feedback_entries:
+        return _empty_feedback_summary()
+
+    latest_feedback = max(feedback_entries, key=lambda feedback: feedback.updated_at)
+    counts = _count_feedback_ratings(feedback_entries)
+    return {
+        "total": len(feedback_entries),
+        "positive": counts["positive"],
+        "negative": counts["negative"],
+        "neutral": counts["neutral"],
+        "latest_rating": latest_feedback.rating.value,
+        "latest_reason": latest_feedback.reason,
+    }
+
+
+def _empty_feedback_summary() -> dict[str, object]:
+    return {
+        "total": 0,
+        "positive": 0,
+        "negative": 0,
+        "neutral": 0,
+        "latest_rating": None,
+        "latest_reason": None,
+    }
+
+
+def _count_feedback_ratings(
+    feedback_entries: list[ChatMessageFeedback],
+) -> dict[str, int]:
+    counts = {"positive": 0, "negative": 0, "neutral": 0}
+    for feedback in feedback_entries:
+        counts[feedback.rating.value] += 1
+    return counts
 
 
 @router.get(

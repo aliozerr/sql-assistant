@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from datetime import datetime
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,7 +14,12 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.models import AuditLog, QueryMemoryCandidate
+from sql_assistant.platform.models import (
+    AuditLog,
+    ChatMessageFeedback,
+    ChatSession,
+    QueryMemoryCandidate,
+)
 from sql_assistant.platform.query_pipeline_service import QueryPipelineSkeletonResult
 
 
@@ -420,6 +427,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "query_pipeline_status": "answered",
         "schema_hash": "schema-hash-123",
         "sql_generation": {
+            "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
             "sql_hash": "sql-hash-123",
             "confidence": 0.82,
             "explanation": "Aggregates revenue by country.",
@@ -428,6 +436,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "sql_execution_status": "succeeded",
         "sql_execution": {
             "columns": ["country", "revenue"],
+            "rows": [{"country": "TR", "revenue": 120}],
             "row_count": 1,
             "row_limit": 100,
             "duration_ms": 12,
@@ -463,6 +472,150 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "timeout_enforced": False,
     }
     assert [message["role"] for message in list_response.json()] == ["user", "assistant"]
+
+
+def test_upsert_chat_message_feedback_records_audit_and_updates_existing_feedback(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_run_sql_pipeline_skeleton(**_kwargs: object) -> QueryPipelineSkeletonResult:
+        return QueryPipelineSkeletonResult(
+            assistant_content="TR has 120 revenue.",
+            metadata={
+                "query_pipeline_status": "answered",
+                "sql_generation": {
+                    "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+                    "sql_hash": "sql-hash-123",
+                    "confidence": 0.82,
+                    "explanation": "Aggregates revenue by country.",
+                },
+                "sql_validation": {"is_valid": True, "errors": []},
+                "sql_execution_status": "succeeded",
+                "sql_execution": {
+                    "columns": ["country", "revenue"],
+                    "rows": [{"country": "TR", "revenue": 120}],
+                    "row_count": 1,
+                    "row_limit": 100,
+                    "duration_ms": 12,
+                    "timeout_seconds": 10,
+                    "timeout_enforced": False,
+                },
+                "answer_synthesis_status": "succeeded",
+            },
+        )
+
+    monkeypatch.setattr(
+        "sql_assistant.api.routes.chat_messages.run_sql_pipeline_skeleton",
+        fake_run_sql_pipeline_skeleton,
+    )
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(client, token, workspace["id"], "OpenAI")
+    database_connection = create_database_connection(client, token, workspace["id"], "SQLite")
+    ask_response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "Show revenue by country",
+            "llm_provider_connection_id": llm_connection["id"],
+            "database_connection_id": database_connection["id"],
+        },
+        headers=auth_headers(token),
+    )
+    assistant_message_id = ask_response.json()["assistant_message"]["id"]
+    old_session_updated_at = datetime(2026, 1, 1)
+    chat_session_model = session.get(ChatSession, UUID(chat_session["id"]))
+    assert chat_session_model is not None
+    chat_session_model.updated_at = old_session_updated_at
+    session.flush()
+
+    create_response = client.put(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}"
+        f"/messages/{assistant_message_id}/feedback",
+        json={"rating": "positive", "reason": "correct", "metadata": {"source": "test"}},
+        headers=auth_headers(token),
+    )
+    get_response = client.get(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}"
+        f"/messages/{assistant_message_id}/feedback",
+        headers=auth_headers(token),
+    )
+    update_response = client.put(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}"
+        f"/messages/{assistant_message_id}/feedback",
+        json={"rating": "negative", "reason": "wrong_data"},
+        headers=auth_headers(token),
+    )
+    messages_response = client.get(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+        headers=auth_headers(token),
+    )
+
+    assert create_response.status_code == 200, create_response.text
+    assert get_response.status_code == 200, get_response.text
+    assert update_response.status_code == 200, update_response.text
+    assert messages_response.status_code == 200, messages_response.text
+    created_feedback = create_response.json()
+    updated_feedback = update_response.json()
+    assert created_feedback["id"] == updated_feedback["id"]
+    assert created_feedback["rating"] == "positive"
+    assert created_feedback["reason"] == "correct"
+    assert created_feedback["metadata"] == {"source": "test"}
+    assert get_response.json()["id"] == created_feedback["id"]
+    assert updated_feedback["rating"] == "negative"
+    assert updated_feedback["reason"] == "wrong_data"
+    assert updated_feedback["metadata"] == {}
+    listed_assistant_message = messages_response.json()[1]
+    assert listed_assistant_message["id"] == assistant_message_id
+    assert listed_assistant_message["metadata"]["user_feedback"] == {
+        "feedback_id": created_feedback["id"],
+        "rating": "negative",
+        "reason": "wrong_data",
+    }
+    session.refresh(chat_session_model)
+    assert chat_session_model.updated_at > old_session_updated_at
+    assert session.query(ChatMessageFeedback).count() == 1
+
+    feedback_audit_logs = (
+        session.query(AuditLog)
+        .filter_by(event_type="chat_message.feedback_recorded")
+        .order_by(AuditLog.created_at)
+        .all()
+    )
+    assert [audit_log.metadata_json["rating"] for audit_log in feedback_audit_logs] == [
+        "positive",
+        "negative",
+    ]
+    assert feedback_audit_logs[-1].metadata_json == {
+        "chat_session_id": chat_session["id"],
+        "chat_message_id": assistant_message_id,
+        "rating": "negative",
+        "reason": "wrong_data",
+    }
+
+
+def test_chat_message_feedback_rejects_user_messages(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    user_message = create_chat_message(
+        client,
+        token,
+        workspace["id"],
+        chat_session["id"],
+        "Show revenue",
+    )
+
+    response = client.put(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}"
+        f"/messages/{user_message['id']}/feedback",
+        json={"rating": "positive", "reason": "correct"},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Assistant message was not found."
 
 
 def test_ask_chat_question_rejects_blank_question(client: TestClient) -> None:

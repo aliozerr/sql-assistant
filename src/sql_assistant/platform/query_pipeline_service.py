@@ -28,6 +28,10 @@ from sql_assistant.platform.models import (
     DatabaseProviderType,
     LLMProviderConnection,
 )
+from sql_assistant.platform.quality_judge_service import (
+    evaluate_deterministic_quality,
+    serialize_quality_judge_metadata,
+)
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     execute_readonly_query,
@@ -250,6 +254,14 @@ def run_sql_pipeline_skeleton(
             schema=schema,
             validation_passed=False,
         )
+        quality_judge = evaluate_deterministic_quality(
+            question=question,
+            sql=draft.sql,
+            validation_passed=False,
+            query_safety=query_safety,
+            execution_status="not_started",
+            memory_retrieval=memory_retrieval,
+        )
         return QueryPipelineSkeletonResult(
             assistant_content=draft.explanation,
             metadata={
@@ -266,6 +278,8 @@ def run_sql_pipeline_skeleton(
                     "errors": validation.errors,
                 },
                 "query_safety": serialize_query_safety_metadata(query_safety),
+                "quality_judge": serialize_quality_judge_metadata(quality_judge),
+                "sql_execution_status": "not_started",
             },
         )
 
@@ -285,6 +299,14 @@ def run_sql_pipeline_skeleton(
             timeout_seconds=DEFAULT_QUERY_TIMEOUT_SECONDS,
         )
     except ReadOnlyQueryExecutionError as error:
+        quality_judge = evaluate_deterministic_quality(
+            question=question,
+            sql=draft.sql,
+            validation_passed=True,
+            query_safety=query_safety,
+            execution_status="failed",
+            memory_retrieval=memory_retrieval,
+        )
         return QueryPipelineSkeletonResult(
             assistant_content=draft.explanation,
             metadata={
@@ -301,6 +323,7 @@ def run_sql_pipeline_skeleton(
                     "errors": [],
                 },
                 "query_safety": serialize_query_safety_metadata(query_safety),
+                "quality_judge": serialize_quality_judge_metadata(quality_judge),
                 "sql_execution_status": "failed",
                 "sql_execution_error": error.__class__.__name__,
             },
@@ -335,6 +358,16 @@ def run_sql_pipeline_skeleton(
             ),
         )
     except LLMClientError as error:
+        quality_judge = evaluate_deterministic_quality(
+            question=question,
+            sql=draft.sql,
+            validation_passed=True,
+            query_safety=query_safety,
+            execution_status="succeeded",
+            execution_metadata=execution_metadata,
+            answer_synthesis_status="failed",
+            memory_retrieval=memory_retrieval,
+        )
         return QueryPipelineSkeletonResult(
             assistant_content=draft.explanation,
             metadata={
@@ -351,6 +384,7 @@ def run_sql_pipeline_skeleton(
                     "errors": [],
                 },
                 "query_safety": serialize_query_safety_metadata(query_safety),
+                "quality_judge": serialize_quality_judge_metadata(quality_judge),
                 "sql_execution_status": "succeeded",
                 "sql_execution": execution_metadata,
                 "answer_synthesis_status": "failed",
@@ -361,6 +395,16 @@ def run_sql_pipeline_skeleton(
     answer_content = answer_result.content.strip()
     if not answer_content:
         answer_content = draft.explanation
+    quality_judge = evaluate_deterministic_quality(
+        question=question,
+        sql=draft.sql,
+        validation_passed=True,
+        query_safety=query_safety,
+        execution_status="succeeded",
+        execution_metadata=execution_metadata,
+        answer_synthesis_status="succeeded",
+        memory_retrieval=memory_retrieval,
+    )
 
     return QueryPipelineSkeletonResult(
         assistant_content=answer_content,
@@ -378,6 +422,7 @@ def run_sql_pipeline_skeleton(
                 "errors": [],
             },
             "query_safety": serialize_query_safety_metadata(query_safety),
+            "quality_judge": serialize_quality_judge_metadata(quality_judge),
             "sql_execution_status": "succeeded",
             "sql_execution": execution_metadata,
             "answer_synthesis_status": "succeeded",

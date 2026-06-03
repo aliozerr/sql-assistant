@@ -103,13 +103,16 @@ def _configure_readonly_session(
         })
         return
     if provider_type == DatabaseProviderType.MYSQL:
+        target_connection.execute(text("SET SESSION max_execution_time = :timeout_ms"), {
+            "timeout_ms": timeout_seconds * 1000,
+        })
         target_connection.execute(text("SET TRANSACTION READ ONLY"))
 
 
 def _is_statement_timeout_enforced(provider_type: DatabaseProviderType) -> bool:
     """Return whether the query timeout is enforced as a statement timeout."""
 
-    return provider_type == DatabaseProviderType.POSTGRESQL
+    return provider_type in {DatabaseProviderType.POSTGRESQL, DatabaseProviderType.MYSQL}
 
 
 def _limit_select_sql(sql: str) -> str:
