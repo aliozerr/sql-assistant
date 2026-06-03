@@ -256,7 +256,9 @@ cold-start value such as `no_embedding`, `no_match`, or `not_configured`.
 ## 10. Phase 5 pgvector Retrieval
 
 Phase 5 moves approved-memory retrieval toward PostgreSQL `pgvector`. The local
-compose image is expected to support the extension.
+compose image is expected to support the extension. In managed PostgreSQL,
+enable the `vector` extension before migrations if the application migration
+role cannot create extensions.
 
 ```bash
 docker compose exec postgres psql -U postgres -d sql_assistant -c "CREATE EXTENSION IF NOT EXISTS vector;"
@@ -275,9 +277,9 @@ The Phase 5 vector storage migration should also be at head:
 uv run alembic current
 ```
 
-Expected: the current revision is `0015_embedding_vectors`. ANN vector indexing
-is intentionally deferred while the app supports configurable embedding
-dimensions.
+Expected: the current revision is the latest Alembic head, currently
+`0016_chat_message_feedback`. ANN vector indexing is intentionally deferred
+while the app supports configurable embedding dimensions.
 
 After at least one approved memory has an embedded vector, ask a similar chat
 question and inspect the assistant message metadata:

@@ -441,6 +441,13 @@ Apply all migrations:
 uv run alembic upgrade head
 ```
 
+Migration `0015_embedding_vectors` enables PostgreSQL `pgvector` with
+`CREATE EXTENSION IF NOT EXISTS vector`. In managed PostgreSQL environments,
+make sure the migration role can create extensions, or have a database
+administrator enable `vector` before running migrations. Runtime retrieval still
+has a JSON/Python fallback when pgvector storage is unavailable, but the
+migration itself expects extension support.
+
 Check current migration heads:
 
 ```bash
