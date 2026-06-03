@@ -123,6 +123,7 @@ function Dashboard({
   onLogout: () => void;
 }) {
   const refreshPromiseRef = useRef<Promise<AuthSession> | null>(null);
+  const selectedWorkspaceIdRef = useRef<string | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | null>(null);
   const [workspaceName, setWorkspaceName] = useState("");
@@ -246,6 +247,7 @@ function Dashboard({
   const shouldShowLlmBaseUrl = selectedLlmCapability?.supports_custom_base_url === true;
   const isSqliteDatabase = databaseForm.providerType === "sqlite";
   const canManageSelectedWorkspace = canManageWorkspace(selectedWorkspace);
+  const selectedWorkspaceId = selectedWorkspace?.id ?? null;
 
   function resetLlmConnectionForm(): void {
     const firstProvider = capabilities?.llm_providers[0];
@@ -257,6 +259,46 @@ function Dashboard({
       baseUrl: firstProvider?.default_base_url ?? "",
       defaultModel: firstProvider?.default_model ?? "",
     });
+  }
+
+  function clearWorkspaceScopedState(): void {
+    setLlmConnections([]);
+    setDatabaseConnections([]);
+    setConnectionError(null);
+    setConnectionTestResults({});
+    setTestingConnectionIds([]);
+    setDeletingConnectionIds([]);
+    setIsLoadingConnections(false);
+    setEditingLlmConnectionId(null);
+    setEditingDatabaseConnectionId(null);
+    setMetadataConnectionId("");
+    setMetadataError(null);
+    setIsDiscoveringMetadata(false);
+    setDatabaseSchema(null);
+    setDatabaseRoutines(null);
+    setAuditLogs([]);
+    setAuditLogError(null);
+    setIsLoadingAuditLogs(false);
+    setQueryMemoryCandidates([]);
+    setQueryMemoryError(null);
+    setIsLoadingQueryMemory(false);
+    setReviewingQueryMemoryCandidateIds([]);
+    setQueryMemoryDatabaseConnectionId("");
+    setChatSessions([]);
+    setSelectedChatSession(null);
+    setChatSessionTitle("");
+    setChatSessionError(null);
+    setIsLoadingChatSessions(false);
+    setDeletingChatSessionIds([]);
+    setChatMessages([]);
+    setChatMessageDraft("");
+    setChatMessageError(null);
+    setIsLoadingChatMessages(false);
+    setFeedbackingChatMessageIds([]);
+    setSelectedChatLlmConnectionId("");
+    setSelectedChatDatabaseConnectionId("");
+    resetLlmConnectionForm();
+    resetDatabaseConnectionForm();
   }
 
   function resetDatabaseConnectionForm(): void {
@@ -434,6 +476,15 @@ function Dashboard({
       isMounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (selectedWorkspaceIdRef.current === selectedWorkspaceId) {
+      return;
+    }
+
+    selectedWorkspaceIdRef.current = selectedWorkspaceId;
+    clearWorkspaceScopedState();
+  }, [selectedWorkspaceId]);
 
   useEffect(() => {
     let isMounted = true;
