@@ -1406,7 +1406,7 @@ function Dashboard({
           message.id,
           {
             rating,
-            reason: rating === "positive" ? "correct" : "not_useful",
+            reason: getChatFeedbackReason(rating),
           },
         ),
       );
@@ -1438,6 +1438,16 @@ function Dashboard({
         currentIds.filter((currentId) => currentId !== message.id),
       );
     }
+  }
+
+  function getChatFeedbackReason(rating: ChatMessageFeedbackRating): string {
+    if (rating === "positive") {
+      return "correct";
+    }
+    if (rating === "negative") {
+      return "not_useful";
+    }
+    return "unclear";
   }
 
   async function handleReviewQueryMemoryCandidate(

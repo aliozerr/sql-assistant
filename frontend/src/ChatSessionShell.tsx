@@ -2,6 +2,7 @@ import {
   CheckCircle2,
   Copy,
   MessageSquareText,
+  MinusCircle,
   Plus,
   Send,
   ThumbsDown,
@@ -614,6 +615,16 @@ function ChatMessageFeedbackControls({
       >
         <ThumbsUp size={14} />
         Useful
+      </button>
+      <button
+        aria-pressed={selectedRating === "neutral"}
+        className={selectedRating === "neutral" ? "active neutral" : "neutral"}
+        disabled={isSaving}
+        onClick={() => onFeedback(message, "neutral")}
+        type="button"
+      >
+        <MinusCircle size={14} />
+        Neutral
       </button>
       <button
         aria-pressed={selectedRating === "negative"}

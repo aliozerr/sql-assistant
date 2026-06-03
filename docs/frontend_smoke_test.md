@@ -131,7 +131,7 @@ Expected:
     table preview.
 11. If Safety or Quality is warning, confirm the warning text is visible in the
     trace card.
-12. Mark an assistant answer Useful, then Not useful.
+12. Mark an assistant answer Useful, Neutral, then Not useful.
 13. Clear the session messages.
 14. Delete the session.
 
@@ -147,7 +147,7 @@ Expected:
   quality warning details when backend metadata is present.
 - Result tables render in the assistant message body, not duplicated inside SQL
   trace.
-- Feedback controls persist the selected Useful/Not useful state.
+- Feedback controls persist the selected Useful/Neutral/Not useful state.
 - Clear removes messages from the selected session without deleting the session.
 - Delete removes the session from the list.
 
