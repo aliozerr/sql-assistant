@@ -109,14 +109,22 @@ export function ChatSessionShell({
   selectedChatSession,
 }: ChatSessionShellProps) {
   const messageListRef = useRef<HTMLDivElement | null>(null);
+  const previousMessageCountRef = useRef(0);
 
   useEffect(() => {
+    const shouldScroll =
+      chatMessages.length > previousMessageCountRef.current || isCreatingChatMessage;
+    previousMessageCountRef.current = chatMessages.length;
+    if (!shouldScroll) {
+      return;
+    }
+
     const messageList = messageListRef.current;
     if (messageList === null) {
       return;
     }
     messageList.scrollTop = messageList.scrollHeight;
-  }, [chatMessages, isCreatingChatMessage]);
+  }, [chatMessages.length, isCreatingChatMessage]);
 
   return (
     <section className="chat-section" id="chat" aria-label="Chat sessions">
@@ -148,7 +156,10 @@ export function ChatSessionShell({
           </form>
 
           <div className="chat-session-list">
-            {chatSessions.length === 0 ? (
+            {isLoadingChatSessions && chatSessions.length === 0 ? (
+              <p className="empty-state">Loading sessions...</p>
+            ) : null}
+            {!isLoadingChatSessions && chatSessions.length === 0 ? (
               <p className="empty-state">Create a session to start the chat workspace.</p>
             ) : null}
             {chatSessions.map((session) => (
@@ -796,13 +807,19 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
             </tr>
           </thead>
           <tbody>
-            {result.rows.map((row, rowIndex) => (
-              <tr key={`query-result-row-${rowIndex}`}>
-                {result.columns.map((column) => (
-                  <td key={`${rowIndex}-${column}`}>{formatCellValue(row[column])}</td>
-                ))}
+            {result.rows.length === 0 ? (
+              <tr>
+                <td colSpan={result.columns.length}>No rows returned.</td>
               </tr>
-            ))}
+            ) : (
+              result.rows.map((row, rowIndex) => (
+                <tr key={`query-result-row-${rowIndex}`}>
+                  {result.columns.map((column) => (
+                    <td key={`${rowIndex}-${column}`}>{formatCellValue(row[column])}</td>
+                  ))}
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -818,7 +835,7 @@ function getQueryResultPreview(metadata: Record<string, unknown>): QueryResultPr
 
   const columns = stringArrayMetadata(execution, "columns");
   const rows = rowArrayMetadata(execution, "rows");
-  if (columns.length === 0 || rows.length === 0) {
+  if (columns.length === 0) {
     return null;
   }
 
