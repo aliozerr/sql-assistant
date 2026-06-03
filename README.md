@@ -51,6 +51,9 @@ The application uses two database categories:
   and SQL question answering.
 - Read-only SQL generation, validation, bounded execution, answer synthesis,
   and SQL trace metadata.
+- Statement timeout metadata for read-only execution. PostgreSQL and MySQL
+  apply statement-level timeout guards where supported; SQLite keeps lock/busy
+  timeout protection but cannot enforce the same statement timeout semantics.
 - Query memory candidate capture, manual approval/rejection, embedding storage,
   embedding backfill, pgvector-backed retrieval, and approved-memory examples.
 - Platform-managed embedding provider support for fake, local HTTP, and
