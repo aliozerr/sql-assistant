@@ -16,6 +16,7 @@ import {
   discoverDatabaseRoutines,
   discoverDatabaseSchema,
   extractApiErrorMessage,
+  getApiErrorMessage,
   getChatSession,
   listChatMessages,
   listChatSessions,
@@ -76,6 +77,26 @@ describe("extractApiErrorMessage", () => {
 
   it("does not expose object details directly", () => {
     expect(extractApiErrorMessage({ detail: { error: "InternalError" } })).toBe(
+      "Request failed. Please try again.",
+    );
+  });
+});
+
+describe("getApiErrorMessage", () => {
+  it("uses explicit API details before server fallbacks", () => {
+    expect(getApiErrorMessage(500, { detail: "Database unavailable." })).toBe(
+      "Database unavailable.",
+    );
+  });
+
+  it("uses a service hint for generic server errors", () => {
+    expect(getApiErrorMessage(500, { message: "ignored" })).toBe(
+      "Server error. Check the API and database services.",
+    );
+  });
+
+  it("keeps the generic fallback for non-server errors", () => {
+    expect(getApiErrorMessage(400, { message: "ignored" })).toBe(
       "Request failed. Please try again.",
     );
   });

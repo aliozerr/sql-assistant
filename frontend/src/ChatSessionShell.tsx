@@ -139,6 +139,13 @@ export function ChatSessionShell({
 
       <div className="chat-shell">
         <aside className="chat-session-panel" aria-label="Chat session list">
+          <div className="chat-session-panel-header">
+            <div>
+              <p className="eyebrow">Sessions</p>
+              <h4>Analysis chats</h4>
+            </div>
+            <span>{chatSessions.length}</span>
+          </div>
           <form className="chat-session-form" onSubmit={onCreateChatSession}>
             <input
               aria-label="Chat session title"
@@ -199,6 +206,9 @@ export function ChatSessionShell({
                       : "Complete the workspace setup before starting analysis."}
                   </p>
                 </div>
+                <span className={isChatReady ? "chat-ready-badge ready" : "chat-ready-badge"}>
+                  {isChatReady ? "Ready" : "Setup"}
+                </span>
                 {isChatReady ? (
                   <button
                     className="ghost-button compact danger"

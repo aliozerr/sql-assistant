@@ -1,10 +1,10 @@
 export const dashboardSections = [
-  { id: "overview", label: "Overview" },
-  { id: "connections", label: "Connections" },
-  { id: "metadata", label: "Metadata" },
-  { id: "audit", label: "Audit logs" },
-  { id: "chat", label: "Chat" },
-  { id: "memory", label: "Memory" },
+  { id: "overview", label: "Overview", navIndex: "01" },
+  { id: "connections", label: "Connections", navIndex: "02" },
+  { id: "metadata", label: "Metadata", navIndex: "03" },
+  { id: "audit", label: "Audit logs", navIndex: "04" },
+  { id: "chat", label: "Chat", navIndex: "05" },
+  { id: "memory", label: "Memory", navIndex: "06" },
 ] as const;
 
 export type DashboardSectionId = (typeof dashboardSections)[number]["id"];
