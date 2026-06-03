@@ -180,7 +180,7 @@ def build_chat_query_audit_metadata(
 def build_public_chat_query_metadata(
     pipeline_metadata: dict[str, object],
 ) -> dict[str, object]:
-    """Build public assistant metadata without raw SQL."""
+    """Build bounded assistant trace metadata for the chat UI."""
 
     public_metadata = dict(pipeline_metadata)
     sql_generation = pipeline_metadata.get("sql_generation")

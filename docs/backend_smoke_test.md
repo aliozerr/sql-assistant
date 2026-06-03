@@ -232,7 +232,7 @@ curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/mess
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
-Expected: assistant message metadata is secretless and includes:
+Expected: assistant message metadata is bounded, credential-free, and includes:
 
 - `memory_retrieval.status`
 - `memory_retrieval.backend`
@@ -242,6 +242,10 @@ Expected: assistant message metadata is secretless and includes:
 - `quality_judge.status`
 - `quality_judge.score`
 - `quality_judge.warnings`
+- `sql_generation.sql`
+- `sql_generation.sql_hash`
+- `sql_execution.columns`
+- bounded `sql_execution.rows`
 - `schema_source` and `schema_hash`
 - `sql_execution.timeout_seconds` and `sql_execution.timeout_enforced`, when a
   query was executed
