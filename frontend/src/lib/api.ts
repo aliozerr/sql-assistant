@@ -76,6 +76,17 @@ export function extractApiErrorMessage(body: unknown): string {
   return "Request failed. Please try again.";
 }
 
+export function getApiErrorMessage(status: number, body: unknown): string {
+  const extractedMessage = extractApiErrorMessage(body);
+  if (extractedMessage !== "Request failed. Please try again.") {
+    return extractedMessage;
+  }
+  if (status >= 500) {
+    return "Server error. Check the API and database services.";
+  }
+  return extractedMessage;
+}
+
 async function request<TResponse>(
   path: string,
   options: RequestInit = {},
@@ -90,7 +101,7 @@ async function request<TResponse>(
   const body: unknown = await response.json().catch(() => null);
 
   if (!response.ok) {
-    throw new ApiError(response.status, extractApiErrorMessage(body));
+    throw new ApiError(response.status, getApiErrorMessage(response.status, body));
   }
 
   return body as TResponse;
