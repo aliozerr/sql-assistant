@@ -92,8 +92,10 @@ metadata that can improve review decisions and future quality evaluation.
 Start with a non-blocking judge:
 
 - `/ask` should still return an answer if judge execution fails.
-- Judge failure should be recorded as `quality_judge.status = "error"` or a
-  separate judge metadata object, without exposing raw provider errors.
+- Judge failure should be recorded on a separate `llm_judge` metadata object,
+  without exposing raw provider errors.
+- The existing deterministic `quality_judge` object must remain deterministic
+  only. Do not overwrite it or reinterpret it as a combined LLM score.
 - The generated SQL must still pass read-only validation and bounded execution
   independent of the judge.
 - Judge metadata should be secretless and bounded.
@@ -114,8 +116,8 @@ The judge should receive only bounded, secretless context:
 - Bounded result sample or summarized rows.
 - Row count, row limit, duration, timeout metadata.
 - Final assistant answer.
-- Approved-memory examples used, including similarity scores and schema-match
-  status.
+- Approved-memory examples retrieved and provided to SQL generation, including
+  similarity scores and schema-match status.
 - Deterministic `query_safety` and `quality_judge` signals.
 - Recent conversation context only if it affected SQL generation.
 
@@ -130,7 +132,7 @@ Do not include:
 
 ## Judge Output Contract
 
-Proposed structured output:
+Proposed structured output for the new `llm_judge` metadata field:
 
 ```json
 {
@@ -167,6 +169,8 @@ Recommended actions:
 - `reject_candidate`
 
 The judge action is advisory only. It must not directly update candidate status.
+The `issues` array belongs to `llm_judge`; existing deterministic
+`quality_judge.warnings` remains unchanged.
 
 ## Phase 7 Implementation Steps
 
@@ -241,8 +245,8 @@ Purpose:
 Backend:
 
 - Run judge after answer synthesis.
-- Store LLM judge metadata separately from deterministic quality details or as
-  `quality_judge.mode = "combined"` only if the contract is clear.
+- Store LLM judge metadata separately from deterministic quality details, using
+  an `llm_judge` field.
 - Preserve deterministic quality signals for fallback.
 - Add audit fields for judge status, score, and recommended action.
 
@@ -251,6 +255,7 @@ Tests:
 - Successful `/ask` includes judge metadata when enabled.
 - Judge failure still returns the assistant answer.
 - Existing deterministic-only behavior remains available.
+- Deterministic `quality_judge` metadata is not overwritten by LLM judge output.
 
 ### Step 5: Memory Recommendation Integration
 

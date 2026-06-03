@@ -46,7 +46,8 @@ Implemented:
 - Retrieval backend and top-match visibility in SQL trace metadata/UI.
 - Developer-facing retrieval evaluation fixture.
 - Deterministic query-safety metadata for table/column/dialect checks.
-- Audit log retention and secretless audit metadata.
+- Audit log pruning helper and secretless audit metadata. Runtime audit
+  retention enforcement still needs an explicit scheduled or maintenance path.
 
 Still intentionally not implemented:
 
@@ -63,9 +64,10 @@ Add trustworthy quality signals before any future automation.
 
 Phase 6 should answer these questions:
 
-1. Did the generated SQL appear aligned with the user question?
-2. Did the result shape look compatible with the requested answer?
-3. Did answer synthesis stay grounded in the SQL result?
+1. Did deterministic pipeline signals indicate a safe, successful query run?
+2. Did the result shape expose obvious issues such as missing columns or empty
+   results?
+3. Did answer synthesis complete without provider or parser failure?
 4. Did the user say the answer was useful or wrong?
 5. Should a candidate remain a candidate, be rejected, or become eligible for
    human approval?
@@ -114,8 +116,9 @@ Phase 6 should use layered checks:
 
 ## Judge Metadata Model
 
-Assistant message metadata should gain a `quality_judge` object when judge work
-has run:
+Assistant message metadata should gain a deterministic `quality_judge` object
+when signal-based quality checks have run. This object is not an LLM semantic
+judge and should not be treated as proof that the SQL and answer are correct.
 
 ```json
 {
@@ -252,7 +255,6 @@ Backend:
 - Check whether generated SQL referenced known tables/columns.
 - Check whether execution returned columns.
 - Check empty result behavior.
-- Check whether requested limit/order hints are reflected where detectable.
 - Record warnings without blocking successful answers.
 
 Tests:
@@ -278,7 +280,7 @@ Backend:
 - Add feedback model and migration.
 - Add schemas for create/update/list feedback.
 - Add endpoints:
-  - `POST /workspaces/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback`
+  - `PUT /workspaces/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback`
   - `GET /workspaces/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/feedback`
 - Enforce workspace/session/message/user access.
 - Add audit events for feedback creation/update.
@@ -329,8 +331,9 @@ Backend:
 - Add feedback summary fields to query memory candidate responses:
   - positive count
   - negative count
+  - neutral count
   - latest feedback rating
-  - has negative feedback
+  - latest feedback reason
 - Keep raw feedback text limited and scoped.
 
 Frontend:
