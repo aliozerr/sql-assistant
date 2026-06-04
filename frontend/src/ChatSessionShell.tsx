@@ -929,14 +929,42 @@ function rowArrayMetadata(metadata: Record<string, unknown>, key: string): Recor
   );
 }
 
-function formatCellValue(value: unknown): string {
+export function formatCellValue(value: unknown): string {
   if (value === null || value === undefined) {
     return "NULL";
   }
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+  if (typeof value === "number") {
+    return formatNumericCellValue(value);
+  }
+  if (typeof value === "string") {
+    return formatNumericStringCellValue(value);
+  }
+  if (typeof value === "boolean") {
     return String(value);
   }
   return "Structured value";
+}
+
+function formatNumericCellValue(value: number): string {
+  if (!Number.isFinite(value)) {
+    return String(value);
+  }
+  if (Number.isInteger(value)) {
+    return String(value);
+  }
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: 2,
+    minimumFractionDigits: 0,
+    useGrouping: false,
+  }).format(value);
+}
+
+function formatNumericStringCellValue(value: string): string {
+  if (!/^-?\d+\.\d{4,}$/.test(value.trim())) {
+    return value;
+  }
+  const numericValue = Number(value);
+  return Number.isFinite(numericValue) ? formatNumericCellValue(numericValue) : value;
 }
 
 function renderChatMessageContent(message: ChatMessage): ReactNode[] {

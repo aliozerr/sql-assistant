@@ -379,3 +379,23 @@ Phase 7 can be considered complete when:
 - Chart and visualization rendering.
 - Production judge analytics dashboard.
 - MCP wrappers.
+
+## Closure Notes
+
+Phase 7 implementation is now expected to close with the LLM judge still
+advisory and default-disabled. The completed scope includes:
+
+- Project-authored judge prompt and ADR.
+- Strict judge response parser and non-blocking judge service.
+- Pipeline metadata integration under a separate `llm_judge` object.
+- Memory recommendation signals that consider LLM judge output without changing
+  candidate status automatically.
+- Frontend visibility for judge, safety, quality, memory, and history signals.
+- Local judge evaluation fixture and README/smoke-test documentation.
+- Chat result polish for wide tables and long decimal values.
+- Reduced false-positive deterministic safety warnings for SELECT output aliases
+  such as computed scores referenced by `ORDER BY`.
+
+Before merging, run the full verification set listed above and manually smoke
+test a long chat answer with a wide result table, SQL trace expansion, and
+feedback buttons.

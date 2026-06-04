@@ -1943,7 +1943,7 @@ h3 {
 .chat-shell {
   display: grid;
   height: 100%;
-  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
   gap: 16px;
   flex: 1 1 auto;
   min-height: 0;
@@ -2203,6 +2203,7 @@ h3 {
   min-height: 0;
   flex-direction: column;
   gap: 10px;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 14px;
   border: 1px solid var(--border);
@@ -2213,6 +2214,7 @@ h3 {
 .chat-message {
   display: grid;
   gap: 5px;
+  min-width: 0;
   max-width: min(78%, 760px);
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -2232,7 +2234,8 @@ h3 {
 .chat-message.assistant {
   justify-self: start;
   align-self: flex-start;
-  max-width: min(90%, 1040px);
+  width: min(100%, 1280px);
+  max-width: 100%;
   background: var(--surface-strong);
 }
 
@@ -2303,6 +2306,10 @@ h3 {
   min-width: 0;
 }
 
+.chat-message-content > section {
+  min-width: 0;
+}
+
 .chat-message-content p {
   margin: 0;
   overflow-wrap: anywhere;
@@ -2361,6 +2368,8 @@ h3 {
 }
 
 .chat-query-trace {
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface);
@@ -2775,6 +2784,7 @@ h3 {
 }
 
 .chat-table-scroll {
+  min-width: 0;
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--border);
@@ -2783,8 +2793,8 @@ h3 {
 }
 
 .chat-result-table {
-  width: 100%;
-  min-width: 420px;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 0.84rem;
   line-height: 1.28;
@@ -2792,10 +2802,14 @@ h3 {
 
 .chat-result-table th,
 .chat-result-table td {
+  max-width: 20rem;
   padding: 7px 9px;
   border-bottom: 1px solid var(--border);
   text-align: left;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
   vertical-align: top;
+  white-space: nowrap;
 }
 
 .chat-result-table th {

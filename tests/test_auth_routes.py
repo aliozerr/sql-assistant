@@ -31,7 +31,14 @@ def session() -> Generator[Session]:
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(jwt_secret_key="test-secret-with-at-least-32-bytes")
+    return Settings(
+        app_env="test",
+        jwt_secret_key="test-secret-with-at-least-32-bytes",
+        email_from_address=None,
+        smtp_host=None,
+        smtp_username=None,
+        smtp_password=None,
+    )
 
 
 @pytest.fixture

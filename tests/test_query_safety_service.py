@@ -41,6 +41,23 @@ def test_evaluate_generated_sql_safety_warns_for_unknown_references() -> None:
     assert result.warnings == ["Unknown table referenced: missing_orders"]
 
 
+def test_evaluate_generated_sql_safety_allows_select_output_alias_references() -> None:
+    result = evaluate_generated_sql_safety(
+        sql=(
+            "SELECT o.country, SUM(o.revenue) AS PerformanceScore "
+            "FROM orders o "
+            "GROUP BY o.country "
+            "ORDER BY PerformanceScore DESC"
+        ),
+        dialect="sqlite",
+        schema=_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "passed"
+    assert result.warnings == []
+
+
 def test_evaluate_generated_sql_safety_skips_when_validation_failed() -> None:
     result = evaluate_generated_sql_safety(
         sql="DELETE FROM orders",

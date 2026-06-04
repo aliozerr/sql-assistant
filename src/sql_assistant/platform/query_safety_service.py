@@ -80,6 +80,7 @@ def _schema_reference_warnings(
 ) -> list[str]:
     schema_tables = {table.name.lower(): table for table in schema.tables}
     table_aliases: dict[str, str] = {}
+    output_aliases = _select_output_aliases(expression)
     referenced_table_names: set[str] = set()
     warnings: list[str] = []
 
@@ -126,6 +127,20 @@ def _schema_reference_warnings(
             column_name.lower() in {column.name.lower() for column in table.columns}
             for table in referenced_tables
         ):
+            if column_name.lower() in output_aliases:
+                continue
             warnings.append(f"Unknown unqualified column referenced: {column_name}")
 
     return sorted(set(warnings))
+
+
+def _select_output_aliases(expression: exp.Expression) -> set[str]:
+    """Return SELECT output aliases that may be referenced by ORDER BY clauses."""
+
+    aliases: set[str] = set()
+    for select_expression in expression.find_all(exp.Select):
+        for projection in select_expression.expressions:
+            alias = projection.alias_or_name
+            if alias and isinstance(projection, exp.Alias):
+                aliases.add(alias.lower())
+    return aliases
