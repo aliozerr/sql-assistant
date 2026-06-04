@@ -45,6 +45,38 @@ def compute_query_memory_review_recommendation(
     if quality_score is not None:
         score += min(max(quality_score, 0.0), 1.0) * 0.15
 
+    llm_judge = _metadata_dict(pipeline_metadata.get("llm_judge"))
+    llm_judge_status = _optional_string(llm_judge.get("status"))
+    llm_judge_score = _optional_float(llm_judge.get("score"))
+    llm_judge_action = _optional_string(llm_judge.get("recommended_action"))
+    llm_judge_requires_review = False
+    llm_judge_rejects_candidate = False
+
+    if llm_judge_status == "passed":
+        score += 0.1
+        reasons.append("llm_judge_passed")
+    elif llm_judge_status in {"warning", "error"}:
+        llm_judge_requires_review = True
+        reasons.append(f"llm_judge_{llm_judge_status}")
+    elif llm_judge_status == "failed":
+        llm_judge_rejects_candidate = True
+        reasons.append("llm_judge_failed")
+    if llm_judge_score is not None:
+        score += min(max(llm_judge_score, 0.0), 1.0) * 0.1
+    if llm_judge_action == "needs_review":
+        llm_judge_requires_review = True
+        reasons.append("llm_judge_needs_review")
+    elif llm_judge_action == "reject_candidate":
+        llm_judge_rejects_candidate = True
+        reasons.append("llm_judge_reject_candidate")
+
+    if llm_judge_rejects_candidate:
+        return QueryMemoryReviewRecommendation(
+            recommendation="reject_candidate",
+            score=round(min(score, 0.44), 2),
+            reasons=reasons,
+        )
+
     feedback = feedback_summary or {}
     negative_feedback = _optional_int(feedback.get("negative")) or 0
     positive_feedback = _optional_int(feedback.get("positive")) or 0
@@ -60,7 +92,10 @@ def compute_query_memory_review_recommendation(
         reasons.append("positive_feedback_present")
 
     rounded_score = round(min(score, 1.0), 2)
-    if rounded_score >= 0.85 and positive_feedback > 0:
+    if llm_judge_requires_review:
+        recommendation = "needs_review"
+        rounded_score = round(min(rounded_score, 0.84), 2)
+    elif rounded_score >= 0.85 and positive_feedback > 0:
         recommendation = "approve_candidate"
     elif rounded_score >= 0.85:
         recommendation = "needs_review"

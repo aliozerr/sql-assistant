@@ -58,6 +58,7 @@ def maybe_create_query_memory_candidate(
 
     confidence = sql_generation.get("confidence")
     quality_judge = _metadata_dict(pipeline_metadata.get("quality_judge"))
+    llm_judge = _metadata_dict(pipeline_metadata.get("llm_judge"))
     recommendation = compute_query_memory_review_recommendation(
         pipeline_metadata=pipeline_metadata,
     )
@@ -85,6 +86,7 @@ def maybe_create_query_memory_candidate(
         review_metadata_json={
             "recommendation": serialize_query_memory_review_recommendation(recommendation),
             "quality_judge": quality_judge,
+            "llm_judge": llm_judge,
         },
     )
     session.add(candidate)
@@ -101,12 +103,14 @@ def build_query_memory_review_metadata(
 
     review_metadata = _metadata_dict(candidate.review_metadata_json)
     quality_judge = _metadata_dict(review_metadata.get("quality_judge"))
+    llm_judge = _metadata_dict(review_metadata.get("llm_judge"))
     recommendation = compute_query_memory_review_recommendation(
         pipeline_metadata={
             "query_pipeline_status": "answered",
             "sql_execution_status": "succeeded",
             "sql_validation": {"is_valid": True},
             "quality_judge": quality_judge,
+            "llm_judge": llm_judge,
         },
         feedback_summary=feedback_summary,
     )
@@ -166,9 +170,11 @@ def update_query_memory_candidate_review(
     review_metadata = _metadata_dict(candidate.review_metadata_json)
     recommendation = _metadata_dict(review_metadata.get("recommendation"))
     quality_judge = _metadata_dict(review_metadata.get("quality_judge"))
+    llm_judge = _metadata_dict(review_metadata.get("llm_judge"))
     candidate.review_metadata_json = {
         "recommendation": recommendation,
         "quality_judge": quality_judge,
+        "llm_judge": llm_judge,
         "reviewed_by_user_id": str(reviewer.id),
         "reviewed_at": datetime.now(UTC).isoformat(),
         "review_note": review_note,
