@@ -745,6 +745,32 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
     }
   }
 
+  const llmJudge = objectMetadata(metadata, "llm_judge");
+  if (llmJudge) {
+    const status = stringMetadata(llmJudge, "status");
+    const score = numberMetadata(llmJudge, "score");
+    const recommendedAction = stringMetadata(llmJudge, "recommended_action");
+    const summary = stringMetadata(llmJudge, "summary");
+    const issues = stringArrayMetadata(llmJudge, "issues");
+    if (status && status !== "not_run") {
+      insights.push({
+        label: "Judge",
+        tone:
+          status === "passed"
+            ? "success"
+            : status === "failed" || status === "error"
+              ? "danger"
+              : statusTone(status),
+        value:
+          score !== null
+            ? `${Math.round(score * 100)}% ${formatStatusValue(status)}`
+            : formatStatusValue(status),
+        detail: recommendedAction ? formatStatusValue(recommendedAction) : undefined,
+        notes: [...(summary ? [summary] : []), ...issues],
+      });
+    }
+  }
+
   return insights;
 }
 
@@ -917,11 +943,14 @@ function renderChatMessageContent(message: ChatMessage): ReactNode[] {
   const execution = getQueryResultPreview(message.metadata);
   if (message.role === "assistant" && execution !== null) {
     const nodes: ReactNode[] = [];
-    const intro = extractAssistantAnswerIntro(message.content);
-    if (intro) {
-      nodes.push(<p key="answer-intro">{intro}</p>);
-    }
+    const narrative = extractAssistantAnswerNarrative(message.content);
+    narrative.before.forEach((paragraph, index) => {
+      nodes.push(<p key={`answer-before-${index}`}>{paragraph}</p>);
+    });
     nodes.push(<QueryResultTable key="answer-result" result={execution} />);
+    narrative.after.forEach((paragraph, index) => {
+      nodes.push(<p key={`answer-after-${index}`}>{paragraph}</p>);
+    });
     return nodes;
   }
 
@@ -960,19 +989,63 @@ function renderChatMessageContent(message: ChatMessage): ReactNode[] {
   return nodes.length > 0 ? nodes : [<p key="empty">{content}</p>];
 }
 
-function extractAssistantAnswerIntro(content: string): string {
+function extractAssistantAnswerNarrative(content: string): {
+  after: string[];
+  before: string[];
+} {
   const lines = content.split(/\r?\n/);
-  const introLines: string[] = [];
+  const before: string[] = [];
+  const after: string[] = [];
+  let paragraphLines: string[] = [];
+  let skippedStructuredResult = false;
 
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (isMarkdownTableStart(lines, index) || isMarkdownListItem(line)) {
-      break;
+  function flushParagraph(): void {
+    const text = normalizeAssistantMarkdown(paragraphLines.join("\n").trim());
+    if (text) {
+      const target = skippedStructuredResult ? after : before;
+      target.push(text);
     }
-    introLines.push(line);
+    paragraphLines = [];
   }
 
-  return normalizeAssistantMarkdown(introLines.join("\n").trim());
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (isMarkdownTableStart(lines, index)) {
+      flushParagraph();
+      skippedStructuredResult = true;
+      index += 2;
+      while (index < lines.length && isMarkdownTableRow(lines[index])) {
+        index += 1;
+      }
+      continue;
+    }
+
+    if (isMarkdownListItem(line)) {
+      flushParagraph();
+      skippedStructuredResult = true;
+      index += 1;
+      while (index < lines.length) {
+        const currentLine = lines[index];
+        if (!currentLine.trim()) {
+          index += 1;
+          break;
+        }
+        if (isMarkdownListItem(currentLine) || /^\s{2,}\S/.test(currentLine)) {
+          index += 1;
+          continue;
+        }
+        break;
+      }
+      continue;
+    }
+
+    paragraphLines.push(line);
+    index += 1;
+  }
+
+  flushParagraph();
+  return { after, before };
 }
 
 function normalizeAssistantMarkdown(content: string): string {

@@ -122,15 +122,15 @@ Expected:
 5. Type a question and press Enter.
 6. Type a multi-line question using Shift+Enter.
 7. Confirm assistant responses can show pipeline badges and SQL trace details.
-8. Open SQL trace details and confirm Phase 4 context cards can show memory,
-   history, safety, and quality summaries when metadata is present.
+8. Open SQL trace details and confirm Phase 4/7 context cards can show memory,
+   history, safety, quality, and judge summaries when metadata is present.
 9. Confirm the Memory trace detail can show the retrieval backend, such as
    `Pgvector` or `Json Python`, plus the top match score when approved-memory
    metadata is present.
 10. Confirm SQL trace shows generated SQL and does not duplicate the result
     table preview.
-11. If Safety or Quality is warning, confirm the warning text is visible in the
-    trace card.
+11. If Safety, Quality, or Judge is warning/failed, confirm the warning or issue
+    text is visible in the trace card.
 12. Mark an assistant answer Useful, Neutral, then Not useful.
 13. Clear the session messages.
 14. Delete the session.
@@ -143,8 +143,9 @@ Expected:
 - Enter sends the message; Shift+Enter keeps a new line in the input.
 - Successful responses show structured result metadata when available.
 - SQL trace details expose generated SQL, approved-memory usage, retrieval
-  backend, top memory score, recent-history usage, safety warning details, and
-  quality warning details when backend metadata is present.
+  backend, top memory score, recent-history usage, safety warning details,
+  quality warning details, and judge score/issues when backend metadata is
+  present.
 - Result tables render in the assistant message body, not duplicated inside SQL
   trace.
 - Feedback controls persist the selected Useful/Neutral/Not useful state.
@@ -158,7 +159,7 @@ Expected:
 3. Filter by candidate, approved, rejected, and all statuses.
 4. Open SQL and answer details for a candidate.
 5. Confirm feedback summary is visible when the source assistant answer has
-   Useful/Not useful feedback.
+   Useful, Neutral, or Not useful feedback.
 6. Confirm recommendation label and review hint explain what to inspect before
    approval.
 7. Approve a candidate.
