@@ -22,6 +22,8 @@ def settings_without_smtp(**overrides: object) -> Settings:
     values: dict[str, Any] = {
         "jwt_secret_key": "test-secret-with-at-least-32-bytes",
         "fernet_key": "test-fernet-key",
+        "reload": False,
+        "enable_docs": False,
         "email_from_address": None,
         "smtp_host": None,
         "smtp_username": None,
