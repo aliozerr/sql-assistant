@@ -42,7 +42,7 @@ Implemented:
 - Deterministic `query_safety` metadata for schema/table/column reference
   checks.
 - Deterministic `quality_judge` metadata with signal-based scoring.
-- Chat message feedback model/API/UI for Useful and Not useful ratings.
+- Chat message feedback model/API/UI for Useful, Neutral, and Not useful ratings.
 - Feedback summaries in memory review.
 - Feedback-aware, non-authoritative memory review recommendations.
 - Manual candidate/approved/rejected memory review remains the only approval
@@ -101,8 +101,10 @@ Start with a non-blocking judge:
 - Judge metadata should be secretless and bounded.
 - Judge can be disabled by configuration if latency/cost is not acceptable.
 
-The user will provide the intended LLM judge prompt separately. Do not finalize
-the prompt contract until that prompt is reviewed.
+The initial LLM judge prompt is project-authored in
+`src/sql_assistant/prompts/llm_judge.md`. Treat prompt changes as contract
+changes: review them deliberately, keep output schema stable, and update parser
+tests when the contract changes.
 
 ## Judge Input Contract
 
@@ -184,7 +186,7 @@ Work:
 
 - Add a short ADR for judge operating mode, provider selection, and output
   schema.
-- Add the user-provided judge prompt under `src/sql_assistant/prompts/`.
+- Add the judge prompt under `src/sql_assistant/prompts/`.
 - Decide whether the judge uses the selected chat LLM provider or a
   deployment-level judge provider.
 - Document cost/latency expectations and disable behavior.
@@ -311,6 +313,7 @@ Work:
 Verification:
 
 ```bash
+uv run sql-assistant-evaluate-judge
 uv run pytest
 uv run ruff check src tests migrations
 uv run mypy src tests
@@ -321,7 +324,7 @@ npm --prefix frontend run build
 ## Recommended Commit Slices
 
 1. `Document Phase 7 judge contract`
-   - ADR and prompt contract once the user-provided prompt is available.
+   - ADR and project-authored prompt contract.
 
 2. `Add judge response parser`
    - Parser, typed model, and parser tests.

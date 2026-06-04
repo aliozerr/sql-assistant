@@ -304,3 +304,16 @@ Expected: the command prints JSON with provider/model/dimensions, hit rate,
 no-match rate, strong-hit rate, average top score, and per-case matches. The
 built-in cases use paraphrased probe questions, so treat low scores as a real
 calibration signal rather than a test bug.
+
+## 12. LLM Judge Evaluation Fixture
+
+Run the local judge contract fixture:
+
+```bash
+uv run sql-assistant-evaluate-judge
+```
+
+Expected: the command prints JSON with action accuracy, false-allow rate,
+false-reject rate, warning count, error count, average score, and per-case
+results. The fixture parses saved judge outputs and does not call an external
+LLM provider.

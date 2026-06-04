@@ -22,6 +22,7 @@ dependencies = [
 
 [project.scripts]
 sql-assistant = "sql_assistant.main:main"
+sql-assistant-evaluate-judge = "sql_assistant.evaluation.llm_judge:main"
 sql-assistant-evaluate-memory = "sql_assistant.evaluation.query_memory:main"
 sql-assistant-prune-audit-logs = "sql_assistant.maintenance.audit_logs:main"
 
