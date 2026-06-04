@@ -160,6 +160,8 @@ def build_chat_query_audit_metadata(
     sql_validation_metadata = sql_validation if isinstance(sql_validation, dict) else {}
     sql_execution = pipeline_metadata.get("sql_execution")
     sql_execution_metadata = sql_execution if isinstance(sql_execution, dict) else {}
+    llm_judge = pipeline_metadata.get("llm_judge")
+    llm_judge_metadata = llm_judge if isinstance(llm_judge, dict) else {}
     return {
         "user_message_id": str(user_message.id),
         "assistant_message_id": str(assistant_message.id),
@@ -171,6 +173,9 @@ def build_chat_query_audit_metadata(
         "execution_status": pipeline_metadata.get("sql_execution_status"),
         "duration_ms": sql_execution_metadata.get("duration_ms"),
         "row_count": sql_execution_metadata.get("row_count"),
+        "llm_judge_status": llm_judge_metadata.get("status"),
+        "llm_judge_score": llm_judge_metadata.get("score"),
+        "llm_judge_recommended_action": llm_judge_metadata.get("recommended_action"),
         "query_memory_candidate_id": (
             str(query_memory_candidate_id) if query_memory_candidate_id is not None else None
         ),

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import cast
@@ -10,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
-from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMMessage
+from sql_assistant.llm.providers import LLMChatRequest, LLMMessage
 from sql_assistant.platform.conversation_context_service import (
     DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT,
     build_recent_conversation_context,
@@ -21,6 +20,12 @@ from sql_assistant.platform.database_metadata_service import (
     DatabaseSchemaMetadata,
     try_discover_database_routines,
     try_discover_database_schema,
+)
+from sql_assistant.platform.llm_judge_service import (
+    LLMJudgeChatSender,
+    LLMJudgeContext,
+    run_llm_judge,
+    serialize_llm_judge_metadata,
 )
 from sql_assistant.platform.models import (
     ChatMessage,
@@ -82,7 +87,7 @@ class QueryPipelineSkeletonResult:
     metadata: dict[str, object]
 
 
-LLMChatSender = Callable[[LLMProviderConnection, Settings, LLMChatRequest], LLMChatResult]
+LLMChatSender = LLMJudgeChatSender
 DEFAULT_QUERY_ROW_LIMIT = 100
 DEFAULT_QUERY_TIMEOUT_SECONDS = 10
 
@@ -185,13 +190,15 @@ def run_sql_pipeline_skeleton(
     base_metadata["conversation_context"] = serialize_conversation_context_metadata(
         conversation_context
     )
+    memory_context = serialize_memory_context(memory_retrieval)
+    conversation_context_text = serialize_conversation_context(conversation_context)
     prompt = render_sql_generation_prompt(
         question=question,
         database_connection=database_connection,
         schema=schema,
         routines=routines,
-        memory_context=serialize_memory_context(memory_retrieval),
-        conversation_context=serialize_conversation_context(conversation_context),
+        memory_context=memory_context,
+        conversation_context=conversation_context_text,
     )
 
     try:
@@ -405,6 +412,31 @@ def run_sql_pipeline_skeleton(
         answer_synthesis_status="succeeded",
         memory_retrieval=memory_retrieval,
     )
+    serialized_query_safety = serialize_query_safety_metadata(query_safety)
+    serialized_quality_judge = serialize_quality_judge_metadata(quality_judge)
+    llm_judge = run_llm_judge(
+        context=LLMJudgeContext(
+            question=question,
+            generated_sql=draft.sql,
+            sql_generation_metadata={
+                "confidence": draft.confidence,
+                "explanation": draft.explanation,
+            },
+            schema_context=schema_context,
+            execution_metadata=execution_metadata,
+            result_rows=execution.rows,
+            answer=answer_content,
+            memory_context=memory_context,
+            deterministic_context={
+                "query_safety": serialized_query_safety,
+                "quality_judge": serialized_quality_judge,
+            },
+            conversation_context=conversation_context_text,
+        ),
+        llm_connection=llm_connection,
+        settings=settings,
+        send_llm_chat=send_llm_chat,
+    )
 
     return QueryPipelineSkeletonResult(
         assistant_content=answer_content,
@@ -421,8 +453,9 @@ def run_sql_pipeline_skeleton(
                 "is_valid": True,
                 "errors": [],
             },
-            "query_safety": serialize_query_safety_metadata(query_safety),
-            "quality_judge": serialize_quality_judge_metadata(quality_judge),
+            "query_safety": serialized_query_safety,
+            "quality_judge": serialized_quality_judge,
+            "llm_judge": serialize_llm_judge_metadata(llm_judge),
             "sql_execution_status": "succeeded",
             "sql_execution": execution_metadata,
             "answer_synthesis_status": "succeeded",
