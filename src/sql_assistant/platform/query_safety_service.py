@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import cast
 
-import sqlglot
-from sqlglot import exp
+from sqlglot import parse_one
+from sqlglot.errors import ParseError
+from sqlglot.expressions import Alias, Column, Expression, Order, Select, Table
 
 from sql_assistant.platform.database_metadata_service import DatabaseSchemaMetadata
 
@@ -39,8 +39,8 @@ def evaluate_generated_sql_safety(
         )
 
     try:
-        expression = cast(exp.Expression, sqlglot.parse_one(sql, read=dialect))
-    except sqlglot.errors.ParseError as error:
+        parsed_expression = parse_one(sql, read=dialect)
+    except ParseError as error:
         return QuerySafetyCheckResult(
             status="failed",
             checks={
@@ -50,8 +50,18 @@ def evaluate_generated_sql_safety(
             },
             warnings=[f"SQL parse failed during safety check: {error}"],
         )
+    if not isinstance(parsed_expression, Expression):
+        return QuerySafetyCheckResult(
+            status="failed",
+            checks={
+                "validation_passed": True,
+                "schema_references_known": False,
+                "dialect_available": bool(dialect),
+            },
+            warnings=["SQL parse returned an unsupported expression."],
+        )
 
-    warnings = _schema_reference_warnings(expression, schema)
+    warnings = _schema_reference_warnings(parsed_expression, schema)
     checks = {
         "validation_passed": True,
         "schema_references_known": not warnings,
@@ -75,7 +85,7 @@ def serialize_query_safety_metadata(result: QuerySafetyCheckResult) -> dict[str,
 
 
 def _schema_reference_warnings(
-    expression: exp.Expression,
+    expression: Expression,
     schema: DatabaseSchemaMetadata,
 ) -> list[str]:
     schema_tables = {table.name.lower(): table for table in schema.tables}
@@ -84,7 +94,7 @@ def _schema_reference_warnings(
     referenced_table_names: set[str] = set()
     warnings: list[str] = []
 
-    for table_expression in expression.find_all(exp.Table):
+    for table_expression in expression.find_all(Table):
         table_name = table_expression.name
         table_key = table_name.lower()
         referenced_table_names.add(table_key)
@@ -100,7 +110,7 @@ def _schema_reference_warnings(
         for table_name in referenced_table_names
         if table_name in schema_tables
     ]
-    for column_expression in expression.find_all(exp.Column):
+    for column_expression in expression.find_all(Column):
         column_name = column_expression.name
         if column_name == "*":
             continue
@@ -127,20 +137,37 @@ def _schema_reference_warnings(
             column_name.lower() in {column.name.lower() for column in table.columns}
             for table in referenced_tables
         ):
-            if column_name.lower() in output_aliases:
+            if _is_order_by_output_alias(column_expression, output_aliases):
                 continue
             warnings.append(f"Unknown unqualified column referenced: {column_name}")
 
     return sorted(set(warnings))
 
 
-def _select_output_aliases(expression: exp.Expression) -> set[str]:
+def _select_output_aliases(expression: Expression) -> set[str]:
     """Return SELECT output aliases that may be referenced by ORDER BY clauses."""
 
     aliases: set[str] = set()
-    for select_expression in expression.find_all(exp.Select):
+    for select_expression in expression.find_all(Select):
         for projection in select_expression.expressions:
             alias = projection.alias_or_name
-            if alias and isinstance(projection, exp.Alias):
+            if alias and isinstance(projection, Alias):
                 aliases.add(alias.lower())
     return aliases
+
+
+def _is_order_by_output_alias(
+    column_expression: Column,
+    output_aliases: set[str],
+) -> bool:
+    """Return whether a column reference is a valid ORDER BY output alias."""
+
+    if column_expression.name.lower() not in output_aliases:
+        return False
+
+    current = getattr(column_expression, "parent", None)
+    while current is not None:
+        if isinstance(current, Order):
+            return True
+        current = getattr(current, "parent", None)
+    return False

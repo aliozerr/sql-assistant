@@ -58,6 +58,25 @@ def test_evaluate_generated_sql_safety_allows_select_output_alias_references() -
     assert result.warnings == []
 
 
+def test_evaluate_generated_sql_safety_warns_for_where_output_alias_reference() -> None:
+    result = evaluate_generated_sql_safety(
+        sql=(
+            "SELECT o.country, SUM(o.revenue) AS PerformanceScore "
+            "FROM orders o "
+            "WHERE PerformanceScore > 100 "
+            "GROUP BY o.country"
+        ),
+        dialect="sqlite",
+        schema=_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "warning"
+    assert result.warnings == [
+        "Unknown unqualified column referenced: PerformanceScore"
+    ]
+
+
 def test_evaluate_generated_sql_safety_skips_when_validation_failed() -> None:
     result = evaluate_generated_sql_safety(
         sql="DELETE FROM orders",
