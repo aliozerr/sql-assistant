@@ -2698,7 +2698,7 @@ h3 {
 
 .memory-toolbar {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(160px, 220px);
+  grid-template-columns: minmax(220px, 1fr) minmax(160px, 220px) minmax(190px, 260px);
   gap: 12px;
   margin-bottom: 18px;
   padding: 14px;
@@ -2839,6 +2839,13 @@ h3 {
   display: grid;
   gap: 8px;
   padding: 0 12px 12px;
+}
+
+.memory-details-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .memory-details pre {

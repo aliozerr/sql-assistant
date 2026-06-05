@@ -1,4 +1,6 @@
-import { Check, X } from "lucide-react";
+import { useState } from "react";
+
+import { Check, Copy, X } from "lucide-react";
 
 import type {
   DatabaseConnection,
@@ -36,9 +38,20 @@ export function MemoryReviewPanel({
   onReviewCandidate,
   onStatusChange,
 }: MemoryReviewPanelProps) {
+  const [copiedCandidateId, setCopiedCandidateId] = useState<string | null>(null);
   const selectedDatabaseName =
     databaseConnections.find((connection) => connection.id === selectedDatabaseConnectionId)
       ?.name ?? "All databases";
+
+  function copyCandidateSql(candidate: QueryMemoryCandidate): void {
+    if (!navigator.clipboard) {
+      return;
+    }
+    void navigator.clipboard.writeText(candidate.sql).then(() => {
+      setCopiedCandidateId(candidate.id);
+      window.setTimeout(() => setCopiedCandidateId(null), 1600);
+    });
+  }
 
   return (
     <section className="memory-section" id="memory" aria-label="Query memory review">
@@ -124,7 +137,17 @@ export function MemoryReviewPanel({
             <details className="memory-details">
               <summary>SQL and answer</summary>
               <div>
-                <strong>SQL</strong>
+                <div className="memory-details-heading">
+                  <strong>SQL</strong>
+                  <button
+                    className="ghost-button compact"
+                    onClick={() => copyCandidateSql(candidate)}
+                    type="button"
+                  >
+                    <Copy size={14} />
+                    {copiedCandidateId === candidate.id ? "Copied" : "Copy"}
+                  </button>
+                </div>
                 <pre>{candidate.sql}</pre>
               </div>
               <div>
