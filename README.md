@@ -211,6 +211,12 @@ Run the local retrieval evaluation fixture with:
 uv run sql-assistant-evaluate-memory --top-k 5
 ```
 
+Run the deterministic memory recommendation calibration fixture with:
+
+```bash
+uv run sql-assistant-evaluate-memory --recommendations-only
+```
+
 Use the output hit rate, no-match rate, strong-hit rate, top scores, and
 per-case matches to compare embedding models before changing similarity
 thresholds. The built-in fixture uses paraphrased probe questions so results are

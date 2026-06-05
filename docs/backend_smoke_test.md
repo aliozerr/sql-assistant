@@ -305,6 +305,15 @@ no-match rate, strong-hit rate, average top score, and per-case matches. The
 built-in cases use paraphrased probe questions, so treat low scores as a real
 calibration signal rather than a test bug.
 
+Run the deterministic recommendation policy fixture:
+
+```bash
+uv run sql-assistant-evaluate-memory --recommendations-only
+```
+
+Expected: the command prints JSON with pass rate, false allow/reject counts,
+warning count, average score, and per-case recommendation outcomes.
+
 ## 12. LLM Judge Evaluation Fixture
 
 Run the local judge contract fixture:
