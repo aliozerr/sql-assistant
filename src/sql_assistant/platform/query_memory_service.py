@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sql_assistant.platform.models import (
@@ -47,29 +49,32 @@ def maybe_create_query_memory_candidate(
         return None
     if not isinstance(sql_hash, str) or not sql_hash.strip():
         return None
+    question_hash = hash_query_memory_question(user_message.content)
     if _query_memory_candidate_exists(
         session,
         workspace,
         database_connection,
-        question=user_message.content,
+        question_hash=question_hash,
         sql_hash=sql_hash,
     ):
         return None
 
     confidence = sql_generation.get("confidence")
     quality_judge = _metadata_dict(pipeline_metadata.get("quality_judge"))
+    llm_judge = _metadata_dict(pipeline_metadata.get("llm_judge"))
     recommendation = compute_query_memory_review_recommendation(
         pipeline_metadata=pipeline_metadata,
     )
     candidate = QueryMemoryCandidate(
-        workspace=workspace,
-        database_connection=database_connection,
-        user=user,
-        chat_session=user_message.chat_session,
-        user_message=user_message,
-        assistant_message=assistant_message,
+        workspace_id=workspace.id,
+        database_connection_id=database_connection.id,
+        user_id=user.id,
+        chat_session_id=user_message.chat_session_id,
+        user_message_id=user_message.id,
+        assistant_message_id=assistant_message.id,
         status=QueryMemoryCandidateStatus.CANDIDATE,
         question=user_message.content,
+        question_hash=question_hash,
         sql=sql.strip(),
         sql_hash=sql_hash,
         answer=assistant_message.content,
@@ -85,11 +90,23 @@ def maybe_create_query_memory_candidate(
         review_metadata_json={
             "recommendation": serialize_query_memory_review_recommendation(recommendation),
             "quality_judge": quality_judge,
+            "llm_judge": llm_judge,
         },
     )
-    session.add(candidate)
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.add(candidate)
+            session.flush()
+    except IntegrityError:
+        return None
     return candidate
+
+
+def hash_query_memory_question(question: str) -> str:
+    """Return a stable hash for duplicate query memory candidate detection."""
+
+    normalized_question = " ".join(question.strip().split()).casefold()
+    return hashlib.sha256(normalized_question.encode("utf-8")).hexdigest()
 
 
 def build_query_memory_review_metadata(
@@ -101,12 +118,14 @@ def build_query_memory_review_metadata(
 
     review_metadata = _metadata_dict(candidate.review_metadata_json)
     quality_judge = _metadata_dict(review_metadata.get("quality_judge"))
+    llm_judge = _metadata_dict(review_metadata.get("llm_judge"))
     recommendation = compute_query_memory_review_recommendation(
         pipeline_metadata={
             "query_pipeline_status": "answered",
             "sql_execution_status": "succeeded",
             "sql_validation": {"is_valid": True},
             "quality_judge": quality_judge,
+            "llm_judge": llm_judge,
         },
         feedback_summary=feedback_summary,
     )
@@ -166,9 +185,11 @@ def update_query_memory_candidate_review(
     review_metadata = _metadata_dict(candidate.review_metadata_json)
     recommendation = _metadata_dict(review_metadata.get("recommendation"))
     quality_judge = _metadata_dict(review_metadata.get("quality_judge"))
+    llm_judge = _metadata_dict(review_metadata.get("llm_judge"))
     candidate.review_metadata_json = {
         "recommendation": recommendation,
         "quality_judge": quality_judge,
+        "llm_judge": llm_judge,
         "reviewed_by_user_id": str(reviewer.id),
         "reviewed_at": datetime.now(UTC).isoformat(),
         "review_note": review_note,
@@ -181,13 +202,13 @@ def _query_memory_candidate_exists(
     workspace: Workspace,
     database_connection: DatabaseConnection,
     *,
-    question: str,
+    question_hash: str,
     sql_hash: str,
 ) -> bool:
     statement = select(QueryMemoryCandidate.id).where(
         QueryMemoryCandidate.workspace_id == workspace.id,
         QueryMemoryCandidate.database_connection_id == database_connection.id,
-        QueryMemoryCandidate.question == question,
+        QueryMemoryCandidate.question_hash == question_hash,
         QueryMemoryCandidate.sql_hash == sql_hash,
     )
     return session.scalar(statement) is not None

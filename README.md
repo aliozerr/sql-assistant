@@ -216,6 +216,37 @@ per-case matches to compare embedding models before changing similarity
 thresholds. The built-in fixture uses paraphrased probe questions so results are
 less optimistic than exact self-matches.
 
+## LLM Judge
+
+The LLM judge is an optional Phase 7 quality signal. It runs after SQL
+generation, validation, bounded execution, and answer synthesis, then stores a
+separate `llm_judge` metadata object on the assistant message. It does not
+replace deterministic `quality_judge`, block answers, or automatically approve
+query memories.
+
+The judge is disabled by default:
+
+```env
+LLM_JUDGE_ENABLED=false
+LLM_JUDGE_MAX_RESULT_ROWS=10
+LLM_JUDGE_MAX_TOKENS=700
+```
+
+When enabled, the selected workspace LLM provider is used for the judge call.
+Keep the result row limit and token limit bounded because this adds a second
+LLM request to successful chat questions.
+
+Run the local judge contract fixture with:
+
+```bash
+uv run sql-assistant-evaluate-judge
+```
+
+The fixture does not call an external model. It parses saved good/warning/bad
+judge outputs and reports action accuracy, false-allow rate, false-reject rate,
+warning count, error count, and average score so prompt/threshold changes can
+be compared deliberately.
+
 ## API Overview
 
 Health:
@@ -501,6 +532,7 @@ placeholder secrets, hot reload, or built-in API docs remain enabled.
 uv run pytest
 uv run ruff check .
 uv run mypy src tests
+uv run sql-assistant-evaluate-judge
 uv run sql-assistant-evaluate-memory --top-k 5
 npm --prefix frontend run build
 npm --prefix frontend test

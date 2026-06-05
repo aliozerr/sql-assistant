@@ -11,6 +11,15 @@ def test_load_prompt_reads_known_prompt_template() -> None:
     assert "{question}" in prompt
 
 
+def test_load_prompt_reads_llm_judge_template() -> None:
+    prompt = load_prompt(PromptName.LLM_JUDGE)
+
+    assert "You are an LLM answer judge" in prompt
+    assert "Return a JSON object with exactly these fields" in prompt
+    assert "{generated_sql}" in prompt
+    assert "advisory only" in prompt
+
+
 def test_render_prompt_fills_template_context() -> None:
     prompt = render_prompt(
         PromptName.SQL_GENERATION,
@@ -28,3 +37,26 @@ def test_render_prompt_fills_template_context() -> None:
     assert "postgresql" in prompt
     assert "orders(id, total)" in prompt
     assert "{question}" not in prompt
+
+
+def test_render_llm_judge_prompt_fills_bounded_context() -> None:
+    prompt = render_prompt(
+        PromptName.LLM_JUDGE,
+        {
+            "question": "Show top customers",
+            "generated_sql": "SELECT customer, total FROM customers ORDER BY total DESC LIMIT 10",
+            "sql_generation_metadata": '{"confidence": 0.91}',
+            "schema_context": "customers(customer, total)",
+            "execution_context": '{"row_count": 2, "duration_ms": 12}',
+            "result_context": '[{"customer": "Acme", "total": 42}]',
+            "answer": "Acme is the top customer with 42.",
+            "memory_context": "none",
+            "deterministic_context": '{"quality_judge": {"status": "passed"}}',
+            "conversation_context": "none",
+        },
+    )
+
+    assert "Show top customers" in prompt
+    assert "SELECT customer, total FROM customers" in prompt
+    assert "Acme is the top customer with 42." in prompt
+    assert "{generated_sql}" not in prompt

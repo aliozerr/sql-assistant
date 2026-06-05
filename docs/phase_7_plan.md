@@ -42,7 +42,7 @@ Implemented:
 - Deterministic `query_safety` metadata for schema/table/column reference
   checks.
 - Deterministic `quality_judge` metadata with signal-based scoring.
-- Chat message feedback model/API/UI for Useful and Not useful ratings.
+- Chat message feedback model/API/UI for Useful, Neutral, and Not useful ratings.
 - Feedback summaries in memory review.
 - Feedback-aware, non-authoritative memory review recommendations.
 - Manual candidate/approved/rejected memory review remains the only approval
@@ -101,8 +101,10 @@ Start with a non-blocking judge:
 - Judge metadata should be secretless and bounded.
 - Judge can be disabled by configuration if latency/cost is not acceptable.
 
-The user will provide the intended LLM judge prompt separately. Do not finalize
-the prompt contract until that prompt is reviewed.
+The initial LLM judge prompt is project-authored in
+`src/sql_assistant/prompts/llm_judge.md`. Treat prompt changes as contract
+changes: review them deliberately, keep output schema stable, and update parser
+tests when the contract changes.
 
 ## Judge Input Contract
 
@@ -184,7 +186,7 @@ Work:
 
 - Add a short ADR for judge operating mode, provider selection, and output
   schema.
-- Add the user-provided judge prompt under `src/sql_assistant/prompts/`.
+- Add the judge prompt under `src/sql_assistant/prompts/`.
 - Decide whether the judge uses the selected chat LLM provider or a
   deployment-level judge provider.
 - Document cost/latency expectations and disable behavior.
@@ -311,6 +313,7 @@ Work:
 Verification:
 
 ```bash
+uv run sql-assistant-evaluate-judge
 uv run pytest
 uv run ruff check src tests migrations
 uv run mypy src tests
@@ -321,7 +324,7 @@ npm --prefix frontend run build
 ## Recommended Commit Slices
 
 1. `Document Phase 7 judge contract`
-   - ADR and prompt contract once the user-provided prompt is available.
+   - ADR and project-authored prompt contract.
 
 2. `Add judge response parser`
    - Parser, typed model, and parser tests.
@@ -376,3 +379,23 @@ Phase 7 can be considered complete when:
 - Chart and visualization rendering.
 - Production judge analytics dashboard.
 - MCP wrappers.
+
+## Closure Notes
+
+Phase 7 implementation is now expected to close with the LLM judge still
+advisory and default-disabled. The completed scope includes:
+
+- Project-authored judge prompt and ADR.
+- Strict judge response parser and non-blocking judge service.
+- Pipeline metadata integration under a separate `llm_judge` object.
+- Memory recommendation signals that consider LLM judge output without changing
+  candidate status automatically.
+- Frontend visibility for judge, safety, quality, memory, and history signals.
+- Local judge evaluation fixture and README/smoke-test documentation.
+- Chat result polish for wide tables and long decimal values.
+- Reduced false-positive deterministic safety warnings for SELECT output aliases
+  such as computed scores referenced by `ORDER BY`.
+
+Before merging, run the full verification set listed above and manually smoke
+test a long chat answer with a wide result table, SQL trace expansion, and
+feedback buttons.

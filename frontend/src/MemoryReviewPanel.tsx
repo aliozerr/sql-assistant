@@ -198,10 +198,13 @@ function formatFeedbackSummary(summary: Record<string, unknown>): string {
   }
 
   const positive = typeof summary.positive === "number" ? summary.positive : 0;
+  const neutral = typeof summary.neutral === "number" ? summary.neutral : 0;
   const negative = typeof summary.negative === "number" ? summary.negative : 0;
   const latestRating =
     typeof summary.latest_rating === "string" ? summary.latest_rating : "mixed";
-  return `${latestRating} (${positive}+ / ${negative}-)`;
+  const latestReason = typeof summary.latest_reason === "string" ? summary.latest_reason : "";
+  const reasonText = latestReason ? ` · ${truncateFeedbackReason(latestReason)}` : "";
+  return `${latestRating} (${positive}+ / ${neutral} neutral / ${negative}-)${reasonText}`;
 }
 
 type ReviewRecommendationDisplay = {
@@ -257,4 +260,8 @@ function formatRecommendationReasons(reasons: string[]): string {
     .map((reason) => reason.replaceAll("_", " "))
     .slice(0, 4)
     .join(", ");
+}
+
+function truncateFeedbackReason(reason: string): string {
+  return reason.length > 32 ? `${reason.slice(0, 29)}...` : reason;
 }

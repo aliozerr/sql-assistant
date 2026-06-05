@@ -158,6 +158,7 @@ function Dashboard({
 }) {
   const refreshPromiseRef = useRef<Promise<AuthSession> | null>(null);
   const selectedWorkspaceIdRef = useRef<string | null>(null);
+  const selectedChatSessionIdRef = useRef<string | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | null>(null);
   const [workspaceName, setWorkspaceName] = useState("");
@@ -282,6 +283,7 @@ function Dashboard({
   const isSqliteDatabase = databaseForm.providerType === "sqlite";
   const canManageSelectedWorkspace = canManageWorkspace(selectedWorkspace);
   const selectedWorkspaceId = selectedWorkspace?.id ?? null;
+  const selectedChatSessionId = selectedChatSession?.id ?? null;
 
   function resetLlmConnectionForm(): void {
     const firstProvider = capabilities?.llm_providers[0];
@@ -521,6 +523,10 @@ function Dashboard({
   }, [selectedWorkspaceId]);
 
   useEffect(() => {
+    selectedChatSessionIdRef.current = selectedChatSessionId;
+  }, [selectedChatSessionId]);
+
+  useEffect(() => {
     let isMounted = true;
 
     async function loadConnections(workspace: Workspace) {
@@ -714,14 +720,21 @@ function Dashboard({
       setAuditLogError(null);
       return;
     }
+    const workspaceId = workspace.id;
 
     try {
       const logs = await withAuthenticatedSession((accessToken) =>
-        listWorkspaceAuditLogs(accessToken, workspace.id),
+        listWorkspaceAuditLogs(accessToken, workspaceId),
       );
+      if (!isCurrentWorkspace(workspaceId)) {
+        return;
+      }
       setAuditLogs(logs);
       setAuditLogError(null);
     } catch (error) {
+      if (!isCurrentWorkspace(workspaceId)) {
+        return;
+      }
       setAuditLogError(
         error instanceof ApiError ? error.message : "Could not refresh audit logs.",
       );
@@ -736,17 +749,24 @@ function Dashboard({
       setQueryMemoryError(null);
       return;
     }
+    const workspaceId = workspace.id;
 
     try {
       const candidates = await withAuthenticatedSession((accessToken) =>
-        listQueryMemoryCandidates(accessToken, workspace.id, {
+        listQueryMemoryCandidates(accessToken, workspaceId, {
           database_connection_id: queryMemoryDatabaseConnectionId || undefined,
           status: queryMemoryStatus === "all" ? undefined : queryMemoryStatus,
         }),
       );
+      if (!isCurrentWorkspace(workspaceId)) {
+        return;
+      }
       setQueryMemoryCandidates(candidates);
       setQueryMemoryError(null);
     } catch (error) {
+      if (!isCurrentWorkspace(workspaceId)) {
+        return;
+      }
       setQueryMemoryError(
         error instanceof ApiError ? error.message : "Could not refresh query memory.",
       );
@@ -770,6 +790,17 @@ function Dashboard({
       currentSession?.id === chatSessionId
         ? { ...currentSession, updated_at: updatedAt }
         : currentSession,
+    );
+  }
+
+  function isCurrentWorkspace(workspaceId: string): boolean {
+    return selectedWorkspaceIdRef.current === workspaceId;
+  }
+
+  function isCurrentChatSession(workspaceId: string, chatSessionId: string): boolean {
+    return (
+      selectedWorkspaceIdRef.current === workspaceId &&
+      selectedChatSessionIdRef.current === chatSessionId
     );
   }
 
@@ -1384,30 +1415,38 @@ function Dashboard({
     if (!content) {
       return;
     }
+    const workspaceAtSubmit = selectedWorkspace;
+    const chatSessionAtSubmit = selectedChatSession;
 
     setChatMessageError(null);
     setIsCreatingChatMessage(true);
 
     try {
       const response = await withAuthenticatedSession((accessToken) =>
-        askChatQuestion(accessToken, selectedWorkspace.id, selectedChatSession.id, {
+        askChatQuestion(accessToken, workspaceAtSubmit.id, chatSessionAtSubmit.id, {
           question: content,
           llm_provider_connection_id: selectedChatLlmConnection.id,
           database_connection_id: selectedChatDatabaseConnection.id,
         }),
       );
+      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        return;
+      }
       setChatMessages((currentMessages) => [
         ...currentMessages,
         response.user_message,
         response.assistant_message,
       ]);
-      markChatSessionActive(selectedChatSession.id, response.assistant_message.updated_at);
+      markChatSessionActive(chatSessionAtSubmit.id, response.assistant_message.updated_at);
       setChatMessageDraft("");
-      await refreshAuditLogs(selectedWorkspace);
+      await refreshAuditLogs(workspaceAtSubmit);
       if (activeSection === "memory") {
-        await refreshQueryMemoryCandidates(selectedWorkspace);
+        await refreshQueryMemoryCandidates(workspaceAtSubmit);
       }
     } catch (error) {
+      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        return;
+      }
       setChatMessageError(
         error instanceof ApiError ? error.message : "Could not ask the assistant.",
       );
@@ -1427,6 +1466,8 @@ function Dashboard({
     ) {
       return;
     }
+    const workspaceAtSubmit = selectedWorkspace;
+    const chatSessionAtSubmit = selectedChatSession;
 
     setChatMessageError(null);
     setFeedbackingChatMessageIds((currentIds) => [...currentIds, message.id]);
@@ -1444,6 +1485,9 @@ function Dashboard({
           },
         ),
       );
+      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        return;
+      }
       setChatMessages((currentMessages) =>
         currentMessages.map((currentMessage) =>
           currentMessage.id === message.id
@@ -1461,9 +1505,12 @@ function Dashboard({
             : currentMessage,
         ),
       );
-      markChatSessionActive(selectedChatSession.id, feedback.updated_at);
-      await refreshAuditLogs(selectedWorkspace);
+      markChatSessionActive(chatSessionAtSubmit.id, feedback.updated_at);
+      await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
+      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        return;
+      }
       setChatMessageError(
         error instanceof ApiError ? error.message : "Could not record feedback.",
       );
@@ -1491,17 +1538,21 @@ function Dashboard({
     if (selectedWorkspace === null || !canManageSelectedWorkspace) {
       return;
     }
+    const workspaceAtSubmit = selectedWorkspace;
 
     setQueryMemoryError(null);
     setReviewingQueryMemoryCandidateIds((currentIds) => [...currentIds, candidate.id]);
 
     try {
       const updatedCandidate = await withAuthenticatedSession((accessToken) =>
-        reviewQueryMemoryCandidate(accessToken, selectedWorkspace.id, candidate.id, {
+        reviewQueryMemoryCandidate(accessToken, workspaceAtSubmit.id, candidate.id, {
           status,
           review_note: `${status} from memory review UI`,
         }),
       );
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
       setQueryMemoryCandidates((currentCandidates) => {
         if (queryMemoryStatus !== "all" && updatedCandidate.status !== queryMemoryStatus) {
           return currentCandidates.filter(
@@ -1512,8 +1563,11 @@ function Dashboard({
           currentCandidate.id === updatedCandidate.id ? updatedCandidate : currentCandidate,
         );
       });
-      await refreshAuditLogs(selectedWorkspace);
+      await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
       setQueryMemoryError(
         error instanceof ApiError ? error.message : "Could not review query memory.",
       );

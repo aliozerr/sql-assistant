@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import select, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings
@@ -81,16 +81,16 @@ def ensure_query_memory_embedding(
 
     embedding_text = build_query_memory_embedding_text(candidate)
     embedding = get_query_memory_embedding(session, candidate)
+    is_new_embedding = embedding is None
     if embedding is None:
         embedding = QueryMemoryEmbedding(
-            workspace=candidate.workspace,
-            database_connection=candidate.database_connection,
-            query_memory_candidate=candidate,
+            workspace_id=candidate.workspace_id,
+            database_connection_id=candidate.database_connection_id,
+            query_memory_candidate_id=candidate.id,
             embedding_text=embedding_text,
             embedding_json=[],
             status=QueryMemoryEmbeddingStatus.PENDING,
         )
-        session.add(embedding)
 
     if (
         embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED
@@ -121,7 +121,15 @@ def ensure_query_memory_embedding(
         embedding.status = QueryMemoryEmbeddingStatus.EMBEDDED
         embedding.error_code = None
 
-    session.flush()
+    if is_new_embedding:
+        try:
+            with session.begin_nested():
+                session.add(embedding)
+                session.flush()
+        except IntegrityError:
+            return get_query_memory_embedding(session, candidate)
+    else:
+        session.flush()
     if embedding.status == QueryMemoryEmbeddingStatus.EMBEDDED:
         store_query_memory_embedding_vector(session, embedding)
     return embedding

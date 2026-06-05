@@ -11,6 +11,7 @@ import sql_assistant.platform.query_pipeline_service as query_pipeline_service
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
+from sql_assistant.llm.client import LLMClientError
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult
 from sql_assistant.platform.chat_message_service import create_chat_message
 from sql_assistant.platform.database_connection_service import create_database_connection
@@ -160,6 +161,16 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         "warnings": [],
         "error_code": None,
     }
+    assert result.metadata["llm_judge"] == {
+        "status": "not_run",
+        "score": 0.0,
+        "question_sql_alignment": "not_applicable",
+        "result_answer_alignment": "not_applicable",
+        "memory_usage_alignment": "not_applicable",
+        "issues": [],
+        "summary": "LLM judge is disabled.",
+        "recommended_action": "needs_review",
+    }
     execution_metadata = result.metadata["sql_execution"]
     assert isinstance(execution_metadata, dict)
     assert execution_metadata["columns"] == ["country", "total_revenue"]
@@ -172,6 +183,158 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     assert isinstance(execution_metadata["duration_ms"], int)
     assert execution_metadata["timeout_seconds"] == 10
     assert execution_metadata["timeout_enforced"] is False
+
+
+def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", llm_judge_enabled=True)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    seen_judge_prompts: list[str] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if request.response_format == "json":
+            if "Generated SQL:" in request.messages[1].content:
+                seen_judge_prompts.append(request.messages[1].content)
+                return LLMChatResult(
+                    content=(
+                        '{"status":"passed","score":0.92,'
+                        '"question_sql_alignment":"passed",'
+                        '"result_answer_alignment":"passed",'
+                        '"memory_usage_alignment":"not_applicable",'
+                        '"issues":[],"summary":"The answer is grounded.",'
+                        '"recommended_action":"allow_review"}'
+                    )
+                )
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                )
+            )
+        return LLMChatResult(content="TR")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        send_llm_chat=fake_send_chat,
+    )
+
+    assert result.assistant_content == "TR"
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["llm_judge"] == {
+        "status": "passed",
+        "score": 0.92,
+        "question_sql_alignment": "passed",
+        "result_answer_alignment": "passed",
+        "memory_usage_alignment": "not_applicable",
+        "issues": [],
+        "summary": "The answer is grounded.",
+        "recommended_action": "allow_review",
+    }
+    assert seen_judge_prompts
+    assert "sk-test-secret" not in seen_judge_prompts[0]
+    assert "TR" in seen_judge_prompts[0]
+
+
+def test_run_sql_pipeline_skeleton_keeps_answer_when_llm_judge_fails(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", llm_judge_enabled=True)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if request.response_format == "json":
+            if "Generated SQL:" in request.messages[1].content:
+                raise LLMClientError("judge failed")
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                )
+            )
+        return LLMChatResult(content="TR")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        send_llm_chat=fake_send_chat,
+    )
+
+    assert result.assistant_content == "TR"
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["llm_judge"] == {
+        "status": "error",
+        "score": 0.0,
+        "question_sql_alignment": "not_applicable",
+        "result_answer_alignment": "not_applicable",
+        "memory_usage_alignment": "not_applicable",
+        "issues": ["LLM judge provider request failed."],
+        "summary": "LLM judge provider request failed.",
+        "recommended_action": "needs_review",
+    }
 
 
 def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(

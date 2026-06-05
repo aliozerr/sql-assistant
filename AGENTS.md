@@ -33,6 +33,12 @@ These rules apply to Codex-assisted work in this repository.
 - Do not manually edit `requirements*.txt`.
 - Add or remove packages through `uv add`, `uv add --dev`, or `uv remove`, then regenerate exported requirements.
 
+## Migration Workflow
+
+- Alembic revision IDs must fit the default `alembic_version.version_num` column.
+- Keep each `revision` string at 32 characters or fewer. Prefer compact IDs such as `0017_query_memory_hash` over long descriptive IDs.
+- After creating or renaming a migration, run `uv run alembic heads` and `uv run alembic upgrade head` locally before treating the migration as ready.
+
 ## Suggested Defaults
 
 - Keep security-sensitive files out of git, especially `.env` and real provider/database credentials.

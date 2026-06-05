@@ -383,6 +383,16 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
                     "timeout_enforced": False,
                 },
                 "answer_synthesis_status": "succeeded",
+                "llm_judge": {
+                    "status": "passed",
+                    "score": 0.91,
+                    "question_sql_alignment": "passed",
+                    "result_answer_alignment": "passed",
+                    "memory_usage_alignment": "not_applicable",
+                    "issues": [],
+                    "summary": "The SQL and answer are grounded.",
+                    "recommended_action": "allow_review",
+                },
             },
         )
 
@@ -444,6 +454,16 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
             "timeout_enforced": False,
         },
         "answer_synthesis_status": "succeeded",
+        "llm_judge": {
+            "status": "passed",
+            "score": 0.91,
+            "question_sql_alignment": "passed",
+            "result_answer_alignment": "passed",
+            "memory_usage_alignment": "not_applicable",
+            "issues": [],
+            "summary": "The SQL and answer are grounded.",
+            "recommended_action": "allow_review",
+        },
     }
     audit_log = session.query(AuditLog).filter_by(event_type="chat_query.completed").one()
     query_memory_candidate = session.query(QueryMemoryCandidate).one()
@@ -458,6 +478,9 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "execution_status": "succeeded",
         "duration_ms": 12,
         "row_count": 1,
+        "llm_judge_status": "passed",
+        "llm_judge_score": 0.91,
+        "llm_judge_recommended_action": "allow_review",
         "query_memory_candidate_id": str(query_memory_candidate.id),
     }
     assert query_memory_candidate.question == "Show revenue by country"
@@ -591,7 +614,7 @@ def test_upsert_chat_message_feedback_records_audit_and_updates_existing_feedbac
         "chat_session_id": chat_session["id"],
         "chat_message_id": assistant_message_id,
         "rating": "negative",
-        "reason": "wrong_data",
+        "reason_present": True,
     }
 
 
