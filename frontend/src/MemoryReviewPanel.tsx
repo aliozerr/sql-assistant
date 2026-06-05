@@ -158,6 +158,11 @@ export function MemoryReviewPanel({
                 <span>Feedback</span>
                 <strong>{formatFeedbackSummary(candidate.feedback_summary)}</strong>
               </div>
+              <div>
+                <span>Health</span>
+                <strong>{formatMemoryHealth(candidate.review_metadata).label}</strong>
+                <small>{formatMemoryHealth(candidate.review_metadata).hint}</small>
+              </div>
               <div className="memory-recommendation-cell">
                 <span>Recommendation</span>
                 <strong>{formatReviewRecommendation(candidate.review_metadata).label}</strong>
@@ -231,6 +236,49 @@ type ReviewRecommendationDisplay = {
   hint: string;
   label: string;
 };
+
+function formatMemoryHealth(metadata: Record<string, unknown>): ReviewRecommendationDisplay {
+  const health =
+    typeof metadata.health === "object" &&
+    metadata.health !== null &&
+    !Array.isArray(metadata.health)
+      ? (metadata.health as Record<string, unknown>)
+      : null;
+  if (health === null) {
+    return {
+      label: "unknown",
+      hint: "Health has not been computed for this memory.",
+    };
+  }
+
+  const status = typeof health.status === "string" ? health.status : "unknown";
+  const reasons = Array.isArray(health.reasons)
+    ? health.reasons.filter((reason): reason is string => typeof reason === "string")
+    : [];
+  return {
+    label: status.replaceAll("_", " "),
+    hint: reasons.length > 0 ? formatRecommendationReasons(reasons) : memoryHealthHint(status),
+  };
+}
+
+function memoryHealthHint(status: string): string {
+  if (status === "healthy") {
+    return "No review pressure detected.";
+  }
+  if (status === "stale_schema") {
+    return "Schema hash changed since approval.";
+  }
+  if (status === "negative_feedback") {
+    return "Negative feedback exists for the answer.";
+  }
+  if (status === "judge_warning") {
+    return "Judge metadata asks for attention.";
+  }
+  if (status === "quality_warning") {
+    return "Deterministic quality checks ask for attention.";
+  }
+  return "Not enough health evidence is available.";
+}
 
 function formatReviewRecommendation(metadata: Record<string, unknown>): ReviewRecommendationDisplay {
   const recommendation =

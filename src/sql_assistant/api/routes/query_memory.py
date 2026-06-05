@@ -137,7 +137,7 @@ def filter_query_memory_review_queue(
 ) -> list[QueryMemoryCandidateResponse]:
     """Filter query memory responses by computed review queue recommendation."""
 
-    if review_filter in (None, QueryMemoryReviewFilter.ALL):
+    if review_filter is None or review_filter == QueryMemoryReviewFilter.ALL:
         return candidates
 
     return [
@@ -161,9 +161,28 @@ def query_memory_candidate_matches_review_filter(
     if review_filter == QueryMemoryReviewFilter.REJECTION_CANDIDATE:
         return recommendation_status == "reject_candidate"
     if review_filter == QueryMemoryReviewFilter.APPROVED_NEEDS_REVIEW:
-        needs_attention = recommendation_status in {"needs_review", "reject_candidate"}
+        health_status = query_memory_candidate_health_status(candidate)
+        needs_attention = (
+            recommendation_status in {"needs_review", "reject_candidate"}
+            or health_status not in {"healthy", "unknown"}
+        )
         return candidate.status == QueryMemoryCandidateStatus.APPROVED and needs_attention
     return True
+
+
+def query_memory_candidate_health_status(
+    candidate: QueryMemoryCandidateResponse,
+) -> str:
+    """Extract the normalized health status from review metadata."""
+
+    health = candidate.review_metadata.get("health")
+    if not isinstance(health, dict):
+        return "unknown"
+
+    health_status = health.get("status")
+    if not isinstance(health_status, str):
+        return "unknown"
+    return health_status
 
 
 def query_memory_candidate_recommendation_status(
