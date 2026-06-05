@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sql_assistant.platform.models import (
+    User,
+    Workspace,
+    WorkspaceInvitation,
+    WorkspaceMember,
+    WorkspaceRole,
+)
+from sql_assistant.platform.session_service import WORKSPACE_ROLE_RANKS
+
+DEFAULT_INVITATION_EXPIRE_DAYS = 7
+
+
+class WorkspaceInvitationError(ValueError):
+    """Base error for workspace invitation workflows."""
+
+
+class DuplicateWorkspaceInvitationError(WorkspaceInvitationError):
+    """Raised when an active invitation already exists for an email."""
+
+
+class WorkspaceMemberAlreadyExistsError(WorkspaceInvitationError):
+    """Raised when the invited email already belongs to the workspace."""
+
+
+class WorkspaceInvitationNotFoundError(WorkspaceInvitationError):
+    """Raised when an invitation token or id cannot be resolved."""
+
+
+class WorkspaceInvitationUnavailableError(WorkspaceInvitationError):
+    """Raised when an invitation is revoked, accepted, or expired."""
+
+
+class WorkspaceInvitationEmailMismatchError(WorkspaceInvitationError):
+    """Raised when the current user does not match an invitation email."""
+
+
+@dataclass(frozen=True)
+class WorkspaceInvitationCreation:
+    """Invitation plus the one-time raw token returned to the caller."""
+
+    invitation: WorkspaceInvitation
+    token: str
+
+
+def normalize_invitation_email(email: str) -> str:
+    """Normalize email addresses used for workspace invitations."""
+
+    return email.strip().lower()
+
+
+def create_workspace_invitation(
+    session: Session,
+    *,
+    workspace: Workspace,
+    invited_by: User,
+    email: str,
+    role: WorkspaceRole,
+    now: datetime | None = None,
+) -> WorkspaceInvitationCreation:
+    """Create a workspace invitation with a hashed token."""
+
+    if role == WorkspaceRole.OWNER:
+        raise WorkspaceInvitationError("Workspace owner role cannot be invited.")
+
+    normalized_email = normalize_invitation_email(email)
+    resolved_now = now or datetime.now(UTC)
+    existing_user = _get_user_by_email(session, normalized_email)
+    if existing_user is not None and _get_workspace_member(session, workspace, existing_user):
+        raise WorkspaceMemberAlreadyExistsError("User already belongs to this workspace.")
+
+    if _get_active_invitation(session, workspace, normalized_email, now=resolved_now):
+        raise DuplicateWorkspaceInvitationError("An active invitation already exists.")
+
+    token = secrets.token_urlsafe(32)
+    invitation = WorkspaceInvitation(
+        workspace=workspace,
+        invited_by_user=invited_by,
+        email=normalized_email,
+        role=role,
+        token_hash=hash_workspace_invitation_token(token),
+        expires_at=resolved_now + timedelta(days=DEFAULT_INVITATION_EXPIRE_DAYS),
+    )
+    session.add(invitation)
+    session.flush()
+    return WorkspaceInvitationCreation(invitation=invitation, token=token)
+
+
+def list_workspace_invitations(
+    session: Session,
+    workspace: Workspace,
+) -> list[WorkspaceInvitation]:
+    """Return workspace invitations newest first."""
+
+    statement = (
+        select(WorkspaceInvitation)
+        .where(WorkspaceInvitation.workspace_id == workspace.id)
+        .order_by(WorkspaceInvitation.created_at.desc(), WorkspaceInvitation.id.desc())
+    )
+    return list(session.scalars(statement).all())
+
+
+def get_workspace_invitation(
+    session: Session,
+    workspace: Workspace,
+    invitation_id: UUID,
+) -> WorkspaceInvitation | None:
+    """Return an invitation inside a workspace by id."""
+
+    statement = select(WorkspaceInvitation).where(
+        WorkspaceInvitation.id == invitation_id,
+        WorkspaceInvitation.workspace_id == workspace.id,
+    )
+    return session.scalars(statement).one_or_none()
+
+
+def get_workspace_invitation_by_token(
+    session: Session,
+    token: str,
+) -> WorkspaceInvitation | None:
+    """Return an invitation by raw token without exposing stored token hashes."""
+
+    token_hash = hash_workspace_invitation_token(token)
+    statement = select(WorkspaceInvitation).where(WorkspaceInvitation.token_hash == token_hash)
+    invitation = session.scalars(statement).one_or_none()
+    if invitation is None:
+        return None
+    if not hmac.compare_digest(invitation.token_hash, token_hash):
+        return None
+    return invitation
+
+
+def revoke_workspace_invitation(
+    session: Session,
+    invitation: WorkspaceInvitation,
+    *,
+    now: datetime | None = None,
+) -> WorkspaceInvitation:
+    """Revoke a pending workspace invitation."""
+
+    if invitation.accepted_at is not None:
+        raise WorkspaceInvitationUnavailableError("Accepted invitations cannot be revoked.")
+    if invitation.revoked_at is None:
+        invitation.revoked_at = now or datetime.now(UTC)
+    session.add(invitation)
+    session.flush()
+    return invitation
+
+
+def accept_workspace_invitation(
+    session: Session,
+    *,
+    invitation: WorkspaceInvitation,
+    user: User,
+    now: datetime | None = None,
+) -> WorkspaceMember:
+    """Accept an invitation and create or upgrade workspace membership."""
+
+    resolved_now = now or datetime.now(UTC)
+    if invitation.email != normalize_invitation_email(user.email):
+        raise WorkspaceInvitationEmailMismatchError("Invitation email does not match user.")
+    if invitation_status(invitation, now=resolved_now) != "pending":
+        raise WorkspaceInvitationUnavailableError("Invitation is no longer available.")
+
+    membership = _get_workspace_member(session, invitation.workspace, user)
+    if membership is None:
+        membership = WorkspaceMember(
+            workspace=invitation.workspace,
+            user=user,
+            role=invitation.role,
+        )
+        session.add(membership)
+    elif WORKSPACE_ROLE_RANKS[membership.role] < WORKSPACE_ROLE_RANKS[invitation.role]:
+        membership.role = invitation.role
+
+    invitation.accepted_by_user = user
+    invitation.accepted_at = resolved_now
+    session.add(invitation)
+    session.flush()
+    return membership
+
+
+def invitation_status(
+    invitation: WorkspaceInvitation,
+    *,
+    now: datetime | None = None,
+) -> str:
+    """Return the public lifecycle status for an invitation."""
+
+    resolved_now = _as_utc_aware(now or datetime.now(UTC))
+    if invitation.accepted_at is not None:
+        return "accepted"
+    if invitation.revoked_at is not None:
+        return "revoked"
+    if _as_utc_aware(invitation.expires_at) <= resolved_now:
+        return "expired"
+    return "pending"
+
+
+def hash_workspace_invitation_token(token: str) -> str:
+    """Return the stable hash stored for a raw invitation token."""
+
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _as_utc_aware(value: datetime) -> datetime:
+    """Return a timezone-aware UTC datetime for DB backends that drop tzinfo."""
+
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _get_user_by_email(session: Session, email: str) -> User | None:
+    statement = select(User).where(User.email == email)
+    return session.scalars(statement).one_or_none()
+
+
+def _get_workspace_member(
+    session: Session,
+    workspace: Workspace,
+    user: User,
+) -> WorkspaceMember | None:
+    statement = select(WorkspaceMember).where(
+        WorkspaceMember.workspace_id == workspace.id,
+        WorkspaceMember.user_id == user.id,
+    )
+    return session.scalars(statement).one_or_none()
+
+
+def _get_active_invitation(
+    session: Session,
+    workspace: Workspace,
+    email: str,
+    *,
+    now: datetime,
+) -> WorkspaceInvitation | None:
+    statement = select(WorkspaceInvitation).where(
+        WorkspaceInvitation.workspace_id == workspace.id,
+        WorkspaceInvitation.email == email,
+        WorkspaceInvitation.accepted_at.is_(None),
+        WorkspaceInvitation.revoked_at.is_(None),
+        WorkspaceInvitation.expires_at > now,
+    )
+    return session.scalars(statement).first()

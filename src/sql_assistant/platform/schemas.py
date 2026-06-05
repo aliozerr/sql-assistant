@@ -32,6 +32,66 @@ class WorkspaceResponse(BaseModel):
     role: WorkspaceRole
 
 
+class WorkspaceInvitationCreateRequest(BaseModel):
+    """Payload for inviting a user to a workspace."""
+
+    email: str = Field(min_length=3, max_length=320)
+    role: WorkspaceRole = WorkspaceRole.MEMBER
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        """Normalize invitation email addresses."""
+
+        normalized_value = value.strip().lower()
+        if "@" not in normalized_value:
+            raise ValueError("Invitation email must be valid.")
+        return normalized_value
+
+    @field_validator("role")
+    @classmethod
+    def reject_owner_role(cls, value: WorkspaceRole) -> WorkspaceRole:
+        """Prevent invitations from assigning workspace ownership."""
+
+        if value == WorkspaceRole.OWNER:
+            raise ValueError("Workspace owner role cannot be assigned by invitation.")
+        return value
+
+
+class WorkspaceInvitationResponse(BaseModel):
+    """Workspace invitation fields returned to workspace admins."""
+
+    id: UUID
+    workspace_id: UUID
+    email: str
+    role: WorkspaceRole
+    status: str
+    expires_at: datetime
+    accepted_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    invitation_token: str | None = None
+
+
+class WorkspaceInvitationPublicResponse(BaseModel):
+    """Public, secretless invitation details for onboarding screens."""
+
+    workspace_id: UUID
+    workspace_name: str
+    email: str
+    role: WorkspaceRole
+    status: str
+    expires_at: datetime
+
+
+class WorkspaceInvitationAcceptResponse(BaseModel):
+    """Response returned after accepting a workspace invitation."""
+
+    workspace: WorkspaceResponse
+    invitation: WorkspaceInvitationResponse
+
+
 class ChatSessionCreateRequest(BaseModel):
     """Payload for creating a workspace-scoped chat session."""
 
