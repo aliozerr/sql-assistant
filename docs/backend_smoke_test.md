@@ -78,7 +78,36 @@ curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID \
 
 Expected: the session response contains `Smoke chat`.
 
-## 4. Check Provider Capabilities
+## 4. Workspace Invitations
+
+Create a member invitation:
+
+```bash
+INVITATION_TOKEN=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/invitations \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"email":"invitee@example.com","role":"member"}' \
+  | python -c "import sys,json; print(json.load(sys.stdin)['invitation_token'])")
+```
+
+List invitations:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/invitations \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Fetch public invitation details:
+
+```bash
+curl -s http://127.0.0.1:8000/workspace-invitations/$INVITATION_TOKEN
+```
+
+Expected: create returns a one-time raw token, list responses never include raw
+tokens, and public lookup returns workspace name, invited email, role, status,
+and expiration without secret data.
+
+## 5. Check Provider Capabilities
 
 ```bash
 curl -s http://127.0.0.1:8000/capabilities/providers
@@ -86,7 +115,7 @@ curl -s http://127.0.0.1:8000/capabilities/providers
 
 Expected: response includes LLM providers and database providers.
 
-## 5. Create Connections
+## 6. Create Connections
 
 ```bash
 LLM_PROVIDER_ID=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/llm-providers \
@@ -106,7 +135,7 @@ DATABASE_CONNECTION_ID=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKS
 
 Expected: both commands print a UUID.
 
-## 6. Discover Metadata And Audit Logs
+## 7. Discover Metadata And Audit Logs
 
 ```bash
 curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/database-connections/$DATABASE_CONNECTION_ID/schema \
@@ -132,7 +161,7 @@ The schema response should include `snapshot_source` and `schema_hash`. The
 routines response should include `snapshot_source` and `routine_hash`. A second
 request without `refresh=true` should use the cached snapshot when one exists.
 
-## 7. Ask A Chat Question
+## 8. Ask A Chat Question
 
 This step requires the LLM provider credentials and SQLite database path to be
 valid for the local environment.
@@ -177,10 +206,17 @@ curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/mess
 Expected: feedback is scoped to the assistant message, returns the selected
 rating/reason, and creates a `chat_message.feedback_recorded` audit event.
 
-## 8. Review Query Memory Candidates
+## 9. Review Query Memory Candidates
 
 ```bash
 curl -s "http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/candidates?status=candidate" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Filter by advisory review queue:
+
+```bash
+curl -s "http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/candidates?status=candidate&review_filter=approval_candidate" \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
@@ -204,11 +240,11 @@ curl -s -X PATCH http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/query-memory/can
 
 Expected: candidate list returns secretless question, SQL, answer, generation
 metadata, execution metadata, feedback summary, review metadata with advisory
-recommendation, and embedding health fields such as `embedding_status` and
-`embedding_error_code`. Positive feedback can make the advisory recommendation
-move toward `approve_candidate`, but the review PATCH is still required for any
-status change. The review PATCH returns the updated status and creates a
-`query_memory_candidate.reviewed` audit event.
+recommendation, `review_metadata.health`, and embedding fields such as
+`embedding_status` and `embedding_error_code`. Positive feedback can make the
+advisory recommendation move toward `approve_candidate`, but the review PATCH
+is still required for any status change. The review PATCH returns the updated
+status and creates a `query_memory_candidate.reviewed` audit event.
 When embedding provider settings are not configured, approval should still
 succeed and the audit metadata may report `embedding_status` as `failed`.
 
@@ -223,7 +259,7 @@ Expected: the response includes `attempted`, `embedded`, `failed`, and `skipped`
 counts. Backfill is idempotent: already embedded records are skipped, and
 provider/configuration failures remain non-blocking.
 
-## 9. Phase 4 Metadata Checks
+## 10. Phase 4 Metadata Checks
 
 After asking at least one question, fetch messages:
 
@@ -253,7 +289,7 @@ Expected: assistant message metadata is bounded, credential-free, and includes:
 If no approved embedded memory exists, `memory_retrieval.status` should be a
 cold-start value such as `no_embedding`, `no_match`, or `not_configured`.
 
-## 10. Phase 5 pgvector Retrieval
+## 11. Phase 5 pgvector Retrieval
 
 Phase 5 moves approved-memory retrieval toward PostgreSQL `pgvector`. The local
 compose image is expected to support the extension. In managed PostgreSQL,
@@ -277,9 +313,9 @@ The Phase 5 vector storage migration should also be at head:
 uv run alembic current
 ```
 
-Expected: the current revision is the latest Alembic head, currently
-`0016_chat_message_feedback`. ANN vector indexing is intentionally deferred
-while the app supports configurable embedding dimensions.
+Expected: the current revision is the latest Alembic head. ANN vector indexing
+is intentionally deferred while the app supports configurable embedding
+dimensions.
 
 After at least one approved memory has an embedded vector, ask a similar chat
 question and inspect the assistant message metadata:
@@ -292,7 +328,7 @@ curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/mess
 Expected: `memory_retrieval.backend` is `pgvector` when vector retrieval ran, or
 `json_python` with a fallback reason when pgvector was unavailable.
 
-## 11. Retrieval Evaluation Fixture
+## 12. Retrieval Evaluation Fixture
 
 Run the local Northwind-style retrieval evaluation:
 
@@ -314,7 +350,7 @@ uv run sql-assistant-evaluate-memory --recommendations-only
 Expected: the command prints JSON with pass rate, false allow/reject counts,
 warning count, average score, and per-case recommendation outcomes.
 
-## 12. LLM Judge Evaluation Fixture
+## 13. LLM Judge Evaluation Fixture
 
 Run the local judge contract fixture:
 
@@ -326,3 +362,15 @@ Expected: the command prints JSON with action accuracy, false-allow rate,
 false-reject rate, warning count, error count, average score, and per-case
 results. The fixture parses saved judge outputs and does not call an external
 LLM provider.
+
+## 14. Audit Retention
+
+Run the audit retention command with a short window in a disposable local
+environment:
+
+```bash
+uv run sql-assistant-prune-audit-logs --retention-days 1
+```
+
+Expected: the command prints a bounded deletion summary and can be re-run
+safely. It should not delete query memory or connection records.

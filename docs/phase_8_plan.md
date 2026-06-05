@@ -56,10 +56,9 @@ Still intentionally not implemented:
 - Automatic memory approval.
 - Direct SQL reuse or execution from approved memory.
 - Production judge analytics dashboard.
-- Review queue workflow for judge/feedback/safety warnings.
 - Visualization/chart spec generation.
 - MCP server wrappers.
-- Scheduled maintenance/runtime retention orchestration.
+- Scheduled maintenance orchestration.
 
 ## Phase 8 Goal
 
@@ -294,7 +293,7 @@ Frontend:
 7. `Add workspace invitation management`
    - Backend invitation model/API, admin UI, and invitation tests.
 
-7. `Refresh smoke docs`
+8. `Refresh smoke docs`
    - README and smoke checklist updates.
 
 ## Acceptance Criteria
@@ -325,6 +324,38 @@ Phase 8 can be considered complete when:
 - **Retention mistakes:** Maintenance paths must be idempotent and must never
   prune approved memory by accident.
 
+## Phase 8 Completion Notes
+
+Completed in `feature/review-operations`:
+
+- Workspace invitation management with owner/admin create, list, revoke, public
+  lookup, and authenticated accept flows.
+- Frontend Workspace access UI with explicit `member`/`admin` role selection,
+  one-time invitation link display, pending invitation revocation, and
+  invite-aware login/register routing.
+- Memory review queue filters for approval candidates, review-needed memories,
+  rejection candidates, and approved memories that need attention.
+- Approved-memory health signals for healthy, stale schema, negative feedback,
+  judge warning, quality warning, safety warning, and unknown states.
+- Deterministic recommendation calibration reporting through the memory
+  evaluation command.
+- Memory review polish for filter density, scanability, detail sections,
+  copyable SQL, loading, empty, and error states.
+- Audit retention smoke coverage for the explicit maintenance command.
+- README plus backend/frontend smoke coverage for invitations, memory review,
+  and retention checks.
+
+Operational decisions:
+
+- Manual review remains the only path that changes memory status.
+- Approved-memory health and recommendation signals are advisory; they do not
+  delete, rewrite, or automatically disable memories.
+- Audit retention has an explicit maintenance command and smoke coverage.
+  Scheduling that command is an operations/deployment concern deferred beyond
+  this phase.
+- Query-memory pruning remains deferred because approved examples are product
+  knowledge, not ordinary short-lived logs.
+
 ## Deferred Beyond Phase 8
 
 - Automatic memory approval with guardrails.
@@ -332,3 +363,5 @@ Phase 8 can be considered complete when:
 - Visualization/chart spec generation.
 - MCP wrappers.
 - Production analytics dashboard for judge/recommendation trends.
+- Product documentation surface inside the app.
+- Metrics dashboard for token usage, model performance, latency, and cost.

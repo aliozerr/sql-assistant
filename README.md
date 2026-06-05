@@ -43,6 +43,8 @@ The application uses two database categories:
   verification, token refresh, logout, and current-user lookup.
 - SMTP delivery for email verification codes.
 - Workspace creation, listing, deletion, and owner/admin/member role foundation.
+- Workspace invitation management for owner/admin users, including explicit
+  `member` or `admin` role assignment and authenticated invite acceptance.
 - Encrypted workspace-scoped LLM provider and database connections.
 - Provider capability metadata for frontend connection forms.
 - Database connection testing, cached schema discovery, and stored routine
@@ -56,10 +58,13 @@ The application uses two database categories:
   timeout protection but cannot enforce the same statement timeout semantics.
 - Query memory candidate capture, manual approval/rejection, embedding storage,
   embedding backfill, pgvector-backed retrieval, and approved-memory examples.
+- Memory review queue filters, approved-memory health signals, and deterministic
+  recommendation calibration fixtures.
 - Platform-managed embedding provider support for fake, local HTTP, and
   OpenAI-compatible embedding endpoints.
 - Bounded recent-conversation context for follow-up questions.
 - Deterministic query safety and quality metadata for generated answers.
+- Optional, non-blocking LLM judge metadata for successful answers.
 - User feedback capture for assistant answers.
 - Feedback-aware memory review recommendations that guide manual approval
   without changing candidate status automatically.
@@ -73,7 +78,7 @@ The application uses two database categories:
 - Google OAuth.
 - Automatic memory approval.
 - Direct SQL reuse or direct execution from approved memory.
-- LLM-based answer judging and judge gating.
+- Blocking judge gates for user answers.
 - Chart/visualization generation.
 - MCP server wrappers.
 
@@ -281,6 +286,16 @@ GET  /workspaces
 DELETE /workspaces/{workspace_id}
 ```
 
+Workspace invitations:
+
+```text
+POST   /workspaces/{workspace_id}/invitations
+GET    /workspaces/{workspace_id}/invitations
+DELETE /workspaces/{workspace_id}/invitations/{invitation_id}
+GET    /workspace-invitations/{invitation_token}
+POST   /workspace-invitations/{invitation_token}/accept
+```
+
 Chat sessions:
 
 ```text
@@ -342,6 +357,11 @@ GET  /workspaces/{workspace_id}/query-memory/candidates
 POST /workspaces/{workspace_id}/query-memory/embeddings/backfill
 PATCH /workspaces/{workspace_id}/query-memory/candidates/{candidate_id}
 ```
+
+`GET /workspaces/{workspace_id}/query-memory/candidates` accepts
+`database_connection_id`, `status`, and `review_filter` query parameters.
+Review filters include `approval_candidate`, `needs_review`,
+`rejection_candidate`, and `approved_needs_review`.
 
 Users create workspaces explicitly after registration/login. A default workspace
 is not auto-created.
