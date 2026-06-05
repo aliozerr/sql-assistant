@@ -421,7 +421,7 @@ def upsert_chat_message_feedback_endpoint(
             "chat_session_id": str(chat_session.id),
             "chat_message_id": str(message.id),
             "rating": payload.rating.value,
-            "reason": payload.reason,
+            "reason_present": payload.reason is not None,
         },
     )
     session.commit()

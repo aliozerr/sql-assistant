@@ -30,6 +30,8 @@ type PipelineBadge = {
   value: string;
 };
 
+const MAX_DECIMAL_DISPLAY_DIGITS = 4;
+
 type QueryResultPreview = {
   columns: string[];
   durationMs: number | null;
@@ -286,7 +288,11 @@ export function ChatSessionShell({
                       aria-label="Chat message"
                       onChange={(event) => onChatMessageDraftChange(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter" && !event.shiftKey) {
+                        if (
+                          event.key === "Enter" &&
+                          !event.shiftKey &&
+                          !event.nativeEvent.isComposing
+                        ) {
                           event.preventDefault();
                           event.currentTarget.form?.requestSubmit();
                         }
@@ -934,10 +940,10 @@ export function formatCellValue(value: unknown): string {
     return "NULL";
   }
   if (typeof value === "number") {
-    return formatNumericCellValue(value);
+    return truncateDecimalDisplay(String(value));
   }
   if (typeof value === "string") {
-    return formatNumericStringCellValue(value);
+    return truncateDecimalDisplay(value);
   }
   if (typeof value === "boolean") {
     return String(value);
@@ -945,26 +951,17 @@ export function formatCellValue(value: unknown): string {
   return "Structured value";
 }
 
-function formatNumericCellValue(value: number): string {
-  if (!Number.isFinite(value)) {
-    return String(value);
-  }
-  if (Number.isInteger(value)) {
-    return String(value);
-  }
-  return new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 0,
-    useGrouping: false,
-  }).format(value);
-}
-
-function formatNumericStringCellValue(value: string): string {
-  if (!/^-?\d+\.\d{4,}$/.test(value.trim())) {
+function truncateDecimalDisplay(value: string): string {
+  const trimmedValue = value.trim();
+  const match = trimmedValue.match(/^(-?\d+)\.(\d+)$/);
+  if (match === null || match[2].length <= MAX_DECIMAL_DISPLAY_DIGITS) {
     return value;
   }
-  const numericValue = Number(value);
-  return Number.isFinite(numericValue) ? formatNumericCellValue(numericValue) : value;
+
+  const truncatedFraction = match[2]
+    .slice(0, MAX_DECIMAL_DISPLAY_DIGITS)
+    .replace(/0+$/, "");
+  return truncatedFraction ? `${match[1]}.${truncatedFraction}` : match[1];
 }
 
 function renderChatMessageContent(message: ChatMessage): ReactNode[] {

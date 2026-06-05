@@ -614,7 +614,7 @@ def test_upsert_chat_message_feedback_records_audit_and_updates_existing_feedbac
         "chat_session_id": chat_session["id"],
         "chat_message_id": assistant_message_id,
         "rating": "negative",
-        "reason": "wrong_data",
+        "reason_present": True,
     }
 
 
