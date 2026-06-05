@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   askChatQuestion,
+  acceptWorkspaceInvitation,
   authHeaders,
   buildApiUrl,
   clearChatMessages,
@@ -19,6 +20,7 @@ import {
   extractApiErrorMessage,
   getApiErrorMessage,
   getChatSession,
+  getWorkspaceInvitation,
   listChatMessages,
   listChatSessions,
   listQueryMemoryCandidates,
@@ -284,6 +286,50 @@ describe("workspace and connection requests", () => {
       "http://127.0.0.1:8000/workspaces/workspace-1/invitations/invitation-1",
       {
         method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("loads public workspace invitation details", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ workspace_name: "Acme" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getWorkspaceInvitation("invite-token");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspace-invitations/invite-token",
+      {
+        headers: {
+          "Content-Type": "application/json",
+        },
+      },
+    );
+  });
+
+  it("accepts workspace invitations with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ workspace: { id: "workspace-1" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await acceptWorkspaceInvitation("token-123", "invite-token");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspace-invitations/invite-token/accept",
+      {
+        method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: "Bearer token-123",

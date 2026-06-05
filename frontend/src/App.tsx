@@ -33,6 +33,7 @@ import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
 import { WorkspaceAccessPanel } from "./WorkspaceAccessPanel";
 import {
   ApiError,
+  acceptWorkspaceInvitation,
   askChatQuestion,
   clearChatMessages,
   createChatSession,
@@ -46,6 +47,7 @@ import {
   deleteWorkspace,
   discoverDatabaseRoutines,
   discoverDatabaseSchema,
+  getWorkspaceInvitation,
   getProviderCapabilities,
   listChatMessages,
   listChatSessions,
@@ -84,6 +86,7 @@ import type {
   QueryMemoryCandidateStatus,
   Workspace,
   WorkspaceInvitation,
+  WorkspaceInvitationPublic,
   WorkspaceInvitationRole,
 } from "./types";
 
@@ -99,11 +102,108 @@ const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: n
 
 type ThemeMode = "light" | "dark";
 
+function getInvitationTokenFromHash(): string | null {
+  const hash = window.location.hash.replace(/^#/, "");
+  if (!hash.startsWith("invite/")) {
+    return null;
+  }
+  return decodeURIComponent(hash.replace(/^invite\//, "")).trim() || null;
+}
+
 function App() {
   const [authState, setAuthState] = useState<AuthSession | null>(() => loadRememberedAuth());
+  const [invitationToken, setInvitationToken] = useState<string | null>(() =>
+    getInvitationTokenFromHash(),
+  );
+  const [invitation, setInvitation] = useState<WorkspaceInvitationPublic | null>(null);
+  const [invitationError, setInvitationError] = useState<string | null>(null);
+  const [acceptedWorkspaceId, setAcceptedWorkspaceId] = useState<string | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() =>
     window.localStorage.getItem("sql-assistant-theme") === "dark" ? "dark" : "light",
   );
+
+  useEffect(() => {
+    function handleHashChange(): void {
+      setInvitationToken(getInvitationTokenFromHash());
+    }
+
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadInvitation(token: string): Promise<void> {
+      setInvitationError(null);
+      try {
+        const publicInvitation = await getWorkspaceInvitation(token);
+        if (!isMounted) {
+          return;
+        }
+        setInvitation(publicInvitation);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setInvitation(null);
+        setInvitationError(
+          error instanceof ApiError ? error.message : "Could not load workspace invitation.",
+        );
+      }
+    }
+
+    if (invitationToken === null) {
+      setInvitation(null);
+      setInvitationError(null);
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadInvitation(invitationToken);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [invitationToken]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function acceptInvitation(authSession: AuthSession, token: string): Promise<void> {
+      try {
+        const response = await acceptWorkspaceInvitation(authSession.accessToken, token);
+        if (!isMounted) {
+          return;
+        }
+        setAcceptedWorkspaceId(response.workspace.id);
+        setInvitationToken(null);
+        setInvitation(null);
+        setInvitationError(null);
+        window.history.replaceState(null, "", `${window.location.pathname}#overview`);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setInvitationError(
+          error instanceof ApiError ? error.message : "Could not accept workspace invitation.",
+        );
+      }
+    }
+
+    if (authState === null || invitationToken === null) {
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void acceptInvitation(authState, invitationToken);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [authState, invitationToken]);
 
   useEffect(() => {
     window.localStorage.setItem("sql-assistant-theme", themeMode);
@@ -133,6 +233,7 @@ function App() {
   if (authState) {
     return (
       <Dashboard
+        acceptedWorkspaceId={acceptedWorkspaceId}
         authState={authState}
         onToggleTheme={toggleThemeMode}
         onAuthSessionRefreshed={handleAuthSessionRefreshed}
@@ -144,6 +245,8 @@ function App() {
 
   return (
     <AuthScreen
+      invitation={invitation}
+      invitationError={invitationError}
       onAuthenticated={handleAuthenticated}
       onToggleTheme={toggleThemeMode}
       themeMode={themeMode}
@@ -152,12 +255,14 @@ function App() {
 }
 
 function Dashboard({
+  acceptedWorkspaceId,
   authState,
   onToggleTheme,
   onAuthSessionRefreshed,
   onLogout,
   themeMode,
 }: {
+  acceptedWorkspaceId: string | null;
   authState: AuthSession;
   onToggleTheme: () => void;
   onAuthSessionRefreshed: (authSession: AuthSession) => void;
@@ -478,6 +583,13 @@ function Dashboard({
         }
         setWorkspaces(workspaceList);
         setSelectedWorkspace((currentWorkspace) => {
+          if (acceptedWorkspaceId !== null) {
+            return (
+              workspaceList.find((workspace) => workspace.id === acceptedWorkspaceId) ??
+              currentWorkspace ??
+              getInitialWorkspace(workspaceList)
+            );
+          }
           if (currentWorkspace !== null) {
             return workspaceList.find((workspace) => workspace.id === currentWorkspace.id) ?? null;
           }
@@ -502,7 +614,7 @@ function Dashboard({
     return () => {
       isMounted = false;
     };
-  }, [authState.accessToken]);
+  }, [acceptedWorkspaceId, authState.accessToken]);
 
   useEffect(() => {
     let isMounted = true;

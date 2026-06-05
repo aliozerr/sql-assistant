@@ -58,6 +58,20 @@ export type WorkspaceInvitation = {
   invitation_token: string | null;
 };
 
+export type WorkspaceInvitationPublic = {
+  workspace_id: string;
+  workspace_name: string;
+  email: string;
+  role: WorkspaceInvitationRole;
+  status: WorkspaceInvitationStatus;
+  expires_at: string;
+};
+
+export type WorkspaceInvitationAcceptResponse = {
+  workspace: Workspace;
+  invitation: WorkspaceInvitation;
+};
+
 export type AuditLog = {
   id: string;
   user_id: string | null;

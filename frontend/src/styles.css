@@ -692,6 +692,29 @@ h3 {
   color: var(--text);
 }
 
+.invitation-summary {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid var(--success-border);
+  border-radius: 4px;
+  background: var(--success-surface);
+  color: var(--success-text);
+}
+
+.invitation-summary strong,
+.invitation-summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.invitation-summary span {
+  font-size: 0.86rem;
+  font-weight: 750;
+}
+
 .local-code {
   display: flex;
   align-items: center;

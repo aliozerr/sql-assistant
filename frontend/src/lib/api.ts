@@ -20,6 +20,8 @@ import type {
   User,
   Workspace,
   WorkspaceInvitation,
+  WorkspaceInvitationAcceptResponse,
+  WorkspaceInvitationPublic,
   WorkspaceInvitationRole,
 } from "../types";
 
@@ -394,6 +396,25 @@ export function revokeWorkspaceInvitation(
     `/workspaces/${workspaceId}/invitations/${invitationId}`,
     {
       method: "DELETE",
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function getWorkspaceInvitation(
+  invitationToken: string,
+): Promise<WorkspaceInvitationPublic> {
+  return request<WorkspaceInvitationPublic>(`/workspace-invitations/${invitationToken}`);
+}
+
+export function acceptWorkspaceInvitation(
+  accessToken: string,
+  invitationToken: string,
+): Promise<WorkspaceInvitationAcceptResponse> {
+  return request<WorkspaceInvitationAcceptResponse>(
+    `/workspace-invitations/${invitationToken}/accept`,
+    {
+      method: "POST",
       headers: authHeaders(accessToken),
     },
   );

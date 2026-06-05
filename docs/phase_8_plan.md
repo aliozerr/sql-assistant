@@ -268,9 +268,6 @@ Frontend:
 - Let admins create invites by email and selected role (`member` or `admin`).
 - Show the one-time invitation link immediately after creation.
 - List invitations and allow pending invitations to be revoked.
-
-Remaining follow-up:
-
 - Add the public accept-invite UI flow that handles both existing-account and
   new-account users, then redirects into the accepted workspace.
 
