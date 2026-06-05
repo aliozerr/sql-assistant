@@ -15,6 +15,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Users,
 } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState, type ComponentType } from "react";
 
@@ -29,6 +30,7 @@ import { ChatSessionShell } from "./ChatSessionShell";
 import { ConnectionList } from "./ConnectionList";
 import { MemoryReviewPanel } from "./MemoryReviewPanel";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
+import { WorkspaceAccessPanel } from "./WorkspaceAccessPanel";
 import {
   ApiError,
   askChatQuestion,
@@ -37,6 +39,7 @@ import {
   createDatabaseConnection,
   createLlmProviderConnection,
   createWorkspace,
+  createWorkspaceInvitation,
   deleteChatSession,
   deleteDatabaseConnection,
   deleteLlmProviderConnection,
@@ -50,9 +53,11 @@ import {
   listLlmProviderConnections,
   listQueryMemoryCandidates,
   listWorkspaceAuditLogs,
+  listWorkspaceInvitations,
   listWorkspaces,
   refreshAuth,
   reviewQueryMemoryCandidate,
+  revokeWorkspaceInvitation,
   testDatabaseConnection,
   testLlmProviderConnection,
   updateDatabaseConnection,
@@ -78,6 +83,8 @@ import type {
   QueryMemoryCandidate,
   QueryMemoryCandidateStatus,
   Workspace,
+  WorkspaceInvitation,
+  WorkspaceInvitationRole,
 } from "./types";
 
 const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: number }>> = {
@@ -87,6 +94,7 @@ const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: n
   audit: ScrollText,
   chat: MessageSquare,
   memory: Brain,
+  workspace: Users,
 };
 
 type ThemeMode = "light" | "dark";
@@ -200,6 +208,19 @@ function Dashboard({
   const [queryMemoryStatus, setQueryMemoryStatus] = useState<QueryMemoryCandidateStatus | "all">(
     "candidate",
   );
+  const [workspaceInvitations, setWorkspaceInvitations] = useState<WorkspaceInvitation[]>([]);
+  const [workspaceInvitationEmail, setWorkspaceInvitationEmail] = useState("");
+  const [workspaceInvitationRole, setWorkspaceInvitationRole] =
+    useState<WorkspaceInvitationRole>("member");
+  const [workspaceInvitationError, setWorkspaceInvitationError] = useState<string | null>(null);
+  const [isLoadingWorkspaceInvitations, setIsLoadingWorkspaceInvitations] = useState(false);
+  const [isCreatingWorkspaceInvitation, setIsCreatingWorkspaceInvitation] = useState(false);
+  const [revokingWorkspaceInvitationIds, setRevokingWorkspaceInvitationIds] = useState<string[]>(
+    [],
+  );
+  const [latestWorkspaceInvitationToken, setLatestWorkspaceInvitationToken] = useState<
+    string | null
+  >(null);
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
   const [selectedChatSession, setSelectedChatSession] = useState<ChatSession | null>(null);
   const [chatSessionTitle, setChatSessionTitle] = useState("");
@@ -320,6 +341,14 @@ function Dashboard({
     setIsLoadingQueryMemory(false);
     setReviewingQueryMemoryCandidateIds([]);
     setQueryMemoryDatabaseConnectionId("");
+    setWorkspaceInvitations([]);
+    setWorkspaceInvitationEmail("");
+    setWorkspaceInvitationRole("member");
+    setWorkspaceInvitationError(null);
+    setIsLoadingWorkspaceInvitations(false);
+    setIsCreatingWorkspaceInvitation(false);
+    setRevokingWorkspaceInvitationIds([]);
+    setLatestWorkspaceInvitationToken(null);
     setChatSessions([]);
     setSelectedChatSession(null);
     setChatSessionTitle("");
@@ -877,6 +906,56 @@ function Dashboard({
   useEffect(() => {
     let isMounted = true;
 
+    async function loadWorkspaceInvitations(workspace: Workspace) {
+      setWorkspaceInvitationError(null);
+      setIsLoadingWorkspaceInvitations(true);
+
+      try {
+        const invitations = await withAuthenticatedSession((accessToken) =>
+          listWorkspaceInvitations(accessToken, workspace.id),
+        );
+        if (!isMounted) {
+          return;
+        }
+        setWorkspaceInvitations(invitations);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setWorkspaceInvitationError(
+          error instanceof ApiError ? error.message : "Could not load workspace invitations.",
+        );
+      } finally {
+        if (isMounted) {
+          setIsLoadingWorkspaceInvitations(false);
+        }
+      }
+    }
+
+    if (
+      activeSection !== "workspace" ||
+      selectedWorkspace === null ||
+      !canManageSelectedWorkspace
+    ) {
+      if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+        setWorkspaceInvitations([]);
+        setWorkspaceInvitationError(null);
+      }
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadWorkspaceInvitations(selectedWorkspace);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeSection, authState.accessToken, canManageSelectedWorkspace, selectedWorkspace]);
+
+  useEffect(() => {
+    let isMounted = true;
+
     async function loadAuditLogs(workspace: Workspace) {
       setAuditLogError(null);
       setIsLoadingAuditLogs(true);
@@ -1035,6 +1114,109 @@ function Dashboard({
     } finally {
       setDeletingWorkspaceIds((currentIds) =>
         currentIds.filter((currentId) => currentId !== workspace.id),
+      );
+    }
+  }
+
+  async function handleCreateWorkspaceInvitation(
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> {
+    event.preventDefault();
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+      return;
+    }
+
+    const email = workspaceInvitationEmail.trim().toLowerCase();
+    if (!email) {
+      return;
+    }
+    const workspaceAtSubmit = selectedWorkspace;
+
+    setWorkspaceInvitationError(null);
+    setIsCreatingWorkspaceInvitation(true);
+
+    try {
+      const invitation = await withAuthenticatedSession((accessToken) =>
+        createWorkspaceInvitation(accessToken, workspaceAtSubmit.id, {
+          email,
+          role: workspaceInvitationRole,
+        }),
+      );
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
+      setWorkspaceInvitations((currentInvitations) => [invitation, ...currentInvitations]);
+      setLatestWorkspaceInvitationToken(invitation.invitation_token);
+      setWorkspaceInvitationEmail("");
+      setWorkspaceInvitationRole("member");
+      await refreshAuditLogs(workspaceAtSubmit);
+    } catch (error) {
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
+      setWorkspaceInvitationError(
+        error instanceof ApiError ? error.message : "Could not create workspace invitation.",
+      );
+    } finally {
+      setIsCreatingWorkspaceInvitation(false);
+    }
+  }
+
+  async function handleCopyLatestWorkspaceInvitation(): Promise<void> {
+    if (latestWorkspaceInvitationToken === null) {
+      return;
+    }
+    const invitationUrl = `${window.location.origin}${window.location.pathname}#invite/${latestWorkspaceInvitationToken}`;
+    try {
+      await navigator.clipboard.writeText(invitationUrl);
+      setWorkspaceInvitationError(null);
+    } catch {
+      setWorkspaceInvitationError("Could not copy invitation link.");
+    }
+  }
+
+  async function handleRevokeWorkspaceInvitation(
+    invitation: WorkspaceInvitation,
+  ): Promise<void> {
+    if (
+      selectedWorkspace === null ||
+      !canManageSelectedWorkspace ||
+      invitation.status !== "pending"
+    ) {
+      return;
+    }
+    const confirmed = window.confirm(`Revoke invitation for ${invitation.email}?`);
+    if (!confirmed) {
+      return;
+    }
+    const workspaceAtSubmit = selectedWorkspace;
+
+    setWorkspaceInvitationError(null);
+    setRevokingWorkspaceInvitationIds((currentIds) => [...currentIds, invitation.id]);
+
+    try {
+      const revokedInvitation = await withAuthenticatedSession((accessToken) =>
+        revokeWorkspaceInvitation(accessToken, workspaceAtSubmit.id, invitation.id),
+      );
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
+      setWorkspaceInvitations((currentInvitations) =>
+        currentInvitations.map((currentInvitation) =>
+          currentInvitation.id === revokedInvitation.id ? revokedInvitation : currentInvitation,
+        ),
+      );
+      await refreshAuditLogs(workspaceAtSubmit);
+    } catch (error) {
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
+      setWorkspaceInvitationError(
+        error instanceof ApiError ? error.message : "Could not revoke workspace invitation.",
+      );
+    } finally {
+      setRevokingWorkspaceInvitationIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== invitation.id),
       );
     }
   }
@@ -2260,6 +2442,29 @@ function Dashboard({
               reviewingCandidateIds={reviewingQueryMemoryCandidateIds}
               selectedDatabaseConnectionId={queryMemoryDatabaseConnectionId}
               selectedStatus={queryMemoryStatus}
+            />
+          )
+        ) : null}
+
+        {activeSection === "workspace" ? (
+          !canManageSelectedWorkspace ? (
+            <AccessNotice message="Workspace admin access is required to manage workspace invitations." />
+          ) : (
+            <WorkspaceAccessPanel
+              error={workspaceInvitationError}
+              invitations={workspaceInvitations}
+              inviteEmail={workspaceInvitationEmail}
+              inviteRole={workspaceInvitationRole}
+              isCreating={isCreatingWorkspaceInvitation}
+              isLoading={isLoadingWorkspaceInvitations}
+              latestInvitationToken={latestWorkspaceInvitationToken}
+              onCopyInvitationLink={() => void handleCopyLatestWorkspaceInvitation()}
+              onCreateInvitation={(event) => void handleCreateWorkspaceInvitation(event)}
+              onInviteEmailChange={setWorkspaceInvitationEmail}
+              onInviteRoleChange={setWorkspaceInvitationRole}
+              onRevokeInvitation={(invitation) => void handleRevokeWorkspaceInvitation(invitation)}
+              revokingInvitationIds={revokingWorkspaceInvitationIds}
+              workspace={selectedWorkspace}
             />
           )
         ) : null}

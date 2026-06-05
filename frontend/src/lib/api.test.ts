@@ -9,6 +9,7 @@ import {
   createChatSession,
   createDatabaseConnection,
   createLlmProviderConnection,
+  createWorkspaceInvitation,
   deleteChatSession,
   deleteDatabaseConnection,
   deleteLlmProviderConnection,
@@ -22,10 +23,12 @@ import {
   listChatSessions,
   listQueryMemoryCandidates,
   listWorkspaceAuditLogs,
+  listWorkspaceInvitations,
   refreshAuth,
   reviewQueryMemoryCandidate,
   resendEmailVerification,
   listWorkspaces,
+  revokeWorkspaceInvitation,
   testDatabaseConnection,
   testLlmProviderConnection,
   updateDatabaseConnection,
@@ -209,6 +212,78 @@ describe("workspace and connection requests", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/workspaces/workspace-1/audit-logs",
       {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("lists workspace invitations with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listWorkspaceInvitations("token-123", "workspace-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/invitations",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("creates workspace invitations with selected roles", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "invitation-1" }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createWorkspaceInvitation("token-123", "workspace-1", {
+      email: "ada@example.com",
+      role: "admin",
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/invitations",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({ email: "ada@example.com", role: "admin" }),
+      },
+    );
+  });
+
+  it("revokes workspace invitations with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "invitation-1", status: "revoked" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await revokeWorkspaceInvitation("token-123", "workspace-1", "invitation-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/invitations/invitation-1",
+      {
+        method: "DELETE",
         headers: {
           "Content-Type": "application/json",
           Authorization: "Bearer token-123",

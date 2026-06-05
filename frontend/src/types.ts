@@ -35,7 +35,27 @@ export type Workspace = {
   id: string;
   name: string;
   slug: string;
-  role: "owner" | "admin" | "member";
+  role: WorkspaceRole;
+};
+
+export type WorkspaceRole = "owner" | "admin" | "member";
+
+export type WorkspaceInvitationRole = Exclude<WorkspaceRole, "owner">;
+
+export type WorkspaceInvitationStatus = "pending" | "accepted" | "revoked" | "expired";
+
+export type WorkspaceInvitation = {
+  id: string;
+  workspace_id: string;
+  email: string;
+  role: WorkspaceInvitationRole;
+  status: WorkspaceInvitationStatus;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  updated_at: string;
+  invitation_token: string | null;
 };
 
 export type AuditLog = {

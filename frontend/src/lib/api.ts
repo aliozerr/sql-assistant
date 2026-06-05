@@ -19,6 +19,8 @@ import type {
   QueryMemoryCandidateStatus,
   User,
   Workspace,
+  WorkspaceInvitation,
+  WorkspaceInvitationRole,
 } from "../types";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
@@ -360,6 +362,41 @@ export function deleteWorkspace(accessToken: string, workspaceId: string): Promi
     method: "DELETE",
     headers: authHeaders(accessToken),
   });
+}
+
+export function listWorkspaceInvitations(
+  accessToken: string,
+  workspaceId: string,
+): Promise<WorkspaceInvitation[]> {
+  return request<WorkspaceInvitation[]>(`/workspaces/${workspaceId}/invitations`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createWorkspaceInvitation(
+  accessToken: string,
+  workspaceId: string,
+  payload: { email: string; role: WorkspaceInvitationRole },
+): Promise<WorkspaceInvitation> {
+  return request<WorkspaceInvitation>(`/workspaces/${workspaceId}/invitations`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokeWorkspaceInvitation(
+  accessToken: string,
+  workspaceId: string,
+  invitationId: string,
+): Promise<WorkspaceInvitation> {
+  return request<WorkspaceInvitation>(
+    `/workspaces/${workspaceId}/invitations/${invitationId}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(accessToken),
+    },
+  );
 }
 
 export function getProviderCapabilities(): Promise<ProviderCapabilities> {
