@@ -83,6 +83,7 @@ import type {
   LlmProviderType,
   ProviderCapabilities,
   QueryMemoryCandidate,
+  QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
   Workspace,
   WorkspaceInvitation,
@@ -313,6 +314,8 @@ function Dashboard({
   const [queryMemoryStatus, setQueryMemoryStatus] = useState<QueryMemoryCandidateStatus | "all">(
     "candidate",
   );
+  const [queryMemoryReviewFilter, setQueryMemoryReviewFilter] =
+    useState<QueryMemoryReviewFilter>("all");
   const [workspaceInvitations, setWorkspaceInvitations] = useState<WorkspaceInvitation[]>([]);
   const [workspaceInvitationEmail, setWorkspaceInvitationEmail] = useState("");
   const [workspaceInvitationRole, setWorkspaceInvitationRole] =
@@ -446,6 +449,7 @@ function Dashboard({
     setIsLoadingQueryMemory(false);
     setReviewingQueryMemoryCandidateIds([]);
     setQueryMemoryDatabaseConnectionId("");
+    setQueryMemoryReviewFilter("all");
     setWorkspaceInvitations([]);
     setWorkspaceInvitationEmail("");
     setWorkspaceInvitationRole("member");
@@ -713,6 +717,7 @@ function Dashboard({
       setDatabaseConnections([]);
       setMetadataConnectionId("");
       setQueryMemoryDatabaseConnectionId("");
+      setQueryMemoryReviewFilter("all");
       setDatabaseSchema(null);
       setDatabaseRoutines(null);
       setConnectionError(null);
@@ -896,6 +901,7 @@ function Dashboard({
       const candidates = await withAuthenticatedSession((accessToken) =>
         listQueryMemoryCandidates(accessToken, workspaceId, {
           database_connection_id: queryMemoryDatabaseConnectionId || undefined,
+          review_filter: queryMemoryReviewFilter,
           status: queryMemoryStatus === "all" ? undefined : queryMemoryStatus,
         }),
       );
@@ -1120,6 +1126,7 @@ function Dashboard({
         const candidates = await withAuthenticatedSession((accessToken) =>
           listQueryMemoryCandidates(accessToken, workspace.id, {
             database_connection_id: queryMemoryDatabaseConnectionId || undefined,
+            review_filter: queryMemoryReviewFilter,
             status: queryMemoryStatus === "all" ? undefined : queryMemoryStatus,
           }),
         );
@@ -1165,6 +1172,7 @@ function Dashboard({
     authState.accessToken,
     canManageSelectedWorkspace,
     queryMemoryDatabaseConnectionId,
+    queryMemoryReviewFilter,
     queryMemoryStatus,
     selectedWorkspace,
   ]);
@@ -2547,12 +2555,14 @@ function Dashboard({
               error={queryMemoryError}
               isLoading={isLoadingQueryMemory}
               onDatabaseConnectionChange={setQueryMemoryDatabaseConnectionId}
+              onReviewFilterChange={setQueryMemoryReviewFilter}
               onReviewCandidate={(candidate, status) =>
                 void handleReviewQueryMemoryCandidate(candidate, status)
               }
               onStatusChange={setQueryMemoryStatus}
               reviewingCandidateIds={reviewingQueryMemoryCandidateIds}
               selectedDatabaseConnectionId={queryMemoryDatabaseConnectionId}
+              selectedReviewFilter={queryMemoryReviewFilter}
               selectedStatus={queryMemoryStatus}
             />
           )

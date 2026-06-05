@@ -16,6 +16,7 @@ import type {
   LlmProviderType,
   ProviderCapabilities,
   QueryMemoryCandidate,
+  QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
   User,
   Workspace,
@@ -313,6 +314,7 @@ export function listQueryMemoryCandidates(
   workspaceId: string,
   filters: {
     database_connection_id?: string;
+    review_filter?: QueryMemoryReviewFilter;
     status?: QueryMemoryCandidateStatus;
   } = {},
 ): Promise<QueryMemoryCandidate[]> {
@@ -322,6 +324,9 @@ export function listQueryMemoryCandidates(
   }
   if (filters.status) {
     params.set("status", filters.status);
+  }
+  if (filters.review_filter && filters.review_filter !== "all") {
+    params.set("review_filter", filters.review_filter);
   }
   const queryString = params.toString();
   return request<QueryMemoryCandidate[]>(

@@ -3,6 +3,7 @@ import { Check, X } from "lucide-react";
 import type {
   DatabaseConnection,
   QueryMemoryCandidate,
+  QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
 } from "./types";
 
@@ -13,8 +14,10 @@ type MemoryReviewPanelProps = {
   isLoading: boolean;
   reviewingCandidateIds: string[];
   selectedDatabaseConnectionId: string;
+  selectedReviewFilter: QueryMemoryReviewFilter;
   selectedStatus: QueryMemoryCandidateStatus | "all";
   onDatabaseConnectionChange: (connectionId: string) => void;
+  onReviewFilterChange: (reviewFilter: QueryMemoryReviewFilter) => void;
   onReviewCandidate: (candidate: QueryMemoryCandidate, status: QueryMemoryCandidateStatus) => void;
   onStatusChange: (status: QueryMemoryCandidateStatus | "all") => void;
 };
@@ -26,8 +29,10 @@ export function MemoryReviewPanel({
   isLoading,
   reviewingCandidateIds,
   selectedDatabaseConnectionId,
+  selectedReviewFilter,
   selectedStatus,
   onDatabaseConnectionChange,
+  onReviewFilterChange,
   onReviewCandidate,
   onStatusChange,
 }: MemoryReviewPanelProps) {
@@ -72,6 +77,21 @@ export function MemoryReviewPanel({
             <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
             <option value="all">All</option>
+          </select>
+        </label>
+        <label>
+          Queue
+          <select
+            onChange={(event) =>
+              onReviewFilterChange(event.target.value as QueryMemoryReviewFilter)
+            }
+            value={selectedReviewFilter}
+          >
+            <option value="all">All signals</option>
+            <option value="approval_candidate">Ready to approve</option>
+            <option value="needs_review">Needs review</option>
+            <option value="rejection_candidate">Likely reject</option>
+            <option value="approved_needs_review">Approved at risk</option>
           </select>
         </label>
       </div>

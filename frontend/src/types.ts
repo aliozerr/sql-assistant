@@ -121,6 +121,13 @@ export type ChatQuestionResponse = {
 
 export type QueryMemoryCandidateStatus = "candidate" | "approved" | "rejected";
 
+export type QueryMemoryReviewFilter =
+  | "all"
+  | "needs_review"
+  | "approval_candidate"
+  | "rejection_candidate"
+  | "approved_needs_review";
+
 export type QueryMemoryCandidate = {
   id: string;
   workspace_id: string;

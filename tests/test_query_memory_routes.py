@@ -256,6 +256,23 @@ def test_query_memory_candidate_review_flow(client: TestClient, session: Session
         ],
     }
 
+    approval_queue_response = client.get(
+        (
+            f"/workspaces/{workspace['id']}/query-memory/candidates"
+            "?review_filter=approval_candidate"
+        ),
+        headers=auth_headers(token),
+    )
+    assert approval_queue_response.status_code == 200, approval_queue_response.text
+    assert [item["id"] for item in approval_queue_response.json()] == [str(candidate.id)]
+
+    needs_review_queue_response = client.get(
+        f"/workspaces/{workspace['id']}/query-memory/candidates?review_filter=needs_review",
+        headers=auth_headers(token),
+    )
+    assert needs_review_queue_response.status_code == 200, needs_review_queue_response.text
+    assert needs_review_queue_response.json() == []
+
     approved_empty_response = client.get(
         f"/workspaces/{workspace['id']}/query-memory/candidates?status=approved",
         headers=auth_headers(token),

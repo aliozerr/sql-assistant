@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Self
 from uuid import UUID
 
@@ -210,6 +211,16 @@ class QueryMemoryCandidateReviewRequest(BaseModel):
 
     status: QueryMemoryCandidateStatus
     review_note: str | None = Field(default=None, max_length=1000)
+
+
+class QueryMemoryReviewFilter(StrEnum):
+    """Review queue filters derived from query memory recommendation metadata."""
+
+    ALL = "all"
+    NEEDS_REVIEW = "needs_review"
+    APPROVAL_CANDIDATE = "approval_candidate"
+    REJECTION_CANDIDATE = "rejection_candidate"
+    APPROVED_NEEDS_REVIEW = "approved_needs_review"
 
 
 class QueryMemoryCandidateResponse(BaseModel):

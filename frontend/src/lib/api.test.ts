@@ -570,11 +570,12 @@ describe("workspace and connection requests", () => {
 
     await listQueryMemoryCandidates("token-123", "workspace-1", {
       database_connection_id: "db-1",
+      review_filter: "approval_candidate",
       status: "approved",
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:8000/workspaces/workspace-1/query-memory/candidates?database_connection_id=db-1&status=approved",
+      "http://127.0.0.1:8000/workspaces/workspace-1/query-memory/candidates?database_connection_id=db-1&status=approved&review_filter=approval_candidate",
       {
         headers: {
           "Content-Type": "application/json",
