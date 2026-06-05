@@ -51,6 +51,35 @@ def test_recommendation_uses_passed_llm_judge_as_supporting_signal() -> None:
     assert "llm_judge_passed" in result.reasons
 
 
+def test_recommendation_ignores_not_run_llm_judge_action() -> None:
+    result = compute_query_memory_review_recommendation(
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "sql_execution_status": "succeeded",
+            "sql_validation": {"is_valid": True},
+            "quality_judge": {"status": "passed", "score": 0.9},
+            "llm_judge": {
+                "status": "not_run",
+                "score": 0.0,
+                "recommended_action": "needs_review",
+            },
+        },
+        feedback_summary={"positive": 1, "negative": 0},
+    )
+
+    assert serialize_query_memory_review_recommendation(result) == {
+        "recommendation": "approve_candidate",
+        "score": 1.0,
+        "reasons": [
+            "pipeline_answered",
+            "execution_succeeded",
+            "validation_passed",
+            "quality_passed",
+            "positive_feedback_present",
+        ],
+    }
+
+
 def test_recommendation_keeps_warning_llm_judge_in_review() -> None:
     result = compute_query_memory_review_recommendation(
         pipeline_metadata={

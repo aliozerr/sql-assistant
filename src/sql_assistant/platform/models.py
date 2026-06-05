@@ -529,6 +529,15 @@ class QueryMemoryCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Candidate question-to-SQL memory captured from successful chat queries."""
 
     __tablename__ = "query_memory_candidates"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "database_connection_id",
+            "question_hash",
+            "sql_hash",
+            name="uq_query_memory_candidates_workspace_db_question_sql",
+        ),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),
@@ -570,6 +579,11 @@ class QueryMemoryCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     question: Mapped[str] = mapped_column(String(12000), nullable=False)
+    question_hash: Mapped[str | None] = mapped_column(
+        String(64),
+        index=True,
+        nullable=True,
+    )
     sql: Mapped[str] = mapped_column(String(12000), nullable=False)
     sql_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     answer: Mapped[str] = mapped_column(String(12000), nullable=False)

@@ -52,6 +52,9 @@ def compute_query_memory_review_recommendation(
     llm_judge_requires_review = False
     llm_judge_rejects_candidate = False
 
+    if llm_judge_status == "not_run":
+        llm_judge_action = None
+        llm_judge_score = None
     if llm_judge_status == "passed":
         score += 0.1
         reasons.append("llm_judge_passed")

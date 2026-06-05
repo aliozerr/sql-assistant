@@ -20,6 +20,7 @@ from sql_assistant.platform.models import (
 from sql_assistant.platform.query_memory_embedding_service import ensure_query_memory_embedding
 from sql_assistant.platform.query_memory_service import (
     get_query_memory_candidate,
+    hash_query_memory_question,
     list_query_memory_candidates,
     maybe_create_query_memory_candidate,
     update_query_memory_candidate_review,
@@ -110,6 +111,9 @@ def test_maybe_create_query_memory_candidate_stores_safe_successful_query(
     assert candidate is not None
     assert candidate.status == QueryMemoryCandidateStatus.CANDIDATE
     assert candidate.question == "Show revenue by country"
+    assert candidate.question_hash == hash_query_memory_question(
+        "Show revenue by country"
+    )
     assert candidate.sql_hash == "sql-hash-123"
     assert candidate.schema_hash == "schema-hash-123"
     assert candidate.confidence == 0.82
