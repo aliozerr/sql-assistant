@@ -27,7 +27,11 @@ from sql_assistant.platform.schemas import (
     WorkspaceInvitationResponse,
     WorkspaceResponse,
 )
-from sql_assistant.platform.session_service import WorkspaceRoleError, require_workspace_role
+from sql_assistant.platform.session_service import (
+    WorkspaceAccessError,
+    WorkspaceRoleError,
+    require_workspace_role,
+)
 from sql_assistant.platform.workspace_invitation_service import (
     DuplicateWorkspaceInvitationError,
     WorkspaceInvitationEmailMismatchError,
@@ -107,6 +111,8 @@ def create_workspace_invitation_endpoint(
             email=payload.email,
             role=payload.role,
         )
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
     except WorkspaceMemberAlreadyExistsError as error:
@@ -180,6 +186,8 @@ def list_workspace_invitations_endpoint(
     workspace = get_workspace_or_404(session, workspace_id)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
 
@@ -202,6 +210,8 @@ def revoke_workspace_invitation_endpoint(
     workspace = get_workspace_or_404(session, workspace_id)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
 

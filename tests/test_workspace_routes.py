@@ -395,6 +395,67 @@ def test_workspace_invitation_rejects_non_admin_creator(
     assert response.status_code == 403
 
 
+def test_workspace_invitation_rejects_non_member_creator(client: TestClient) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    outsider_token = register_and_get_token(client, email="outsider@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "new@example.com", "role": "member"},
+        headers=auth_headers(outsider_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_workspace_invitation_rejects_non_member_list(client: TestClient) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    outsider_token = register_and_get_token(client, email="outsider@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace_id}/invitations",
+        headers=auth_headers(outsider_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_workspace_invitation_rejects_non_member_revoke(client: TestClient) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    outsider_token = register_and_get_token(client, email="outsider@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    create_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    invitation_id = create_response.json()["id"]
+
+    response = client.delete(
+        f"/workspaces/{workspace_id}/invitations/{invitation_id}",
+        headers=auth_headers(outsider_token),
+    )
+
+    assert response.status_code == 403
+
+
 def test_workspace_invitation_rejects_email_mismatch(client: TestClient) -> None:
     owner_token = register_and_get_token(client, email="owner@example.com")
     other_token = register_and_get_token(client, email="other@example.com")
