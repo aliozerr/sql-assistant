@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from sql_assistant.api.app import create_app
+from sql_assistant.api.routes import workspace_invitations as invitation_routes
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
@@ -254,8 +255,14 @@ def test_workspace_admin_can_create_and_list_invitation(
         .one()
     )
     assert audit_log.metadata_json["email"] == "member@example.com"
-    assert audit_log.metadata_json["email_sent"] is False
+    assert audit_log.metadata_json["email_delivery_status"] == "pending"
     assert "token" not in audit_log.metadata_json
+    delivery_audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="workspace_invitation.email_delivery")
+        .one()
+    )
+    assert delivery_audit_log.metadata_json["status"] == "skipped"
 
 
 def test_workspace_invitation_create_sends_email_when_smtp_is_configured(
@@ -312,7 +319,117 @@ def test_workspace_invitation_create_sends_email_when_smtp_is_configured(
         .filter_by(event_type="workspace_invitation.created")
         .one()
     )
-    assert audit_log.metadata_json["email_sent"] is True
+    assert audit_log.metadata_json["email_delivery_status"] == "pending"
+    delivery_audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="workspace_invitation.email_delivery")
+        .one()
+    )
+    assert delivery_audit_log.metadata_json["status"] == "sent"
+    assert delivery_audit_log.metadata_json["error_code"] is None
+
+
+def test_workspace_invitation_does_not_send_email_before_audit_succeeds(
+    client: TestClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_messages: list[EmailMessage] = []
+
+    class FakeSmtp:
+        def __init__(self, host: str, port: int, timeout: int) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+
+        def __enter__(self) -> FakeSmtp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def starttls(self) -> None:
+            return None
+
+        def send_message(self, message: EmailMessage) -> None:
+            sent_messages.append(message)
+
+    def fail_audit(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("audit failed")
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    monkeypatch.setattr(invitation_routes, "create_audit_log", fail_audit)
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    settings.email_from_address = "noreply@example.com"
+    settings.smtp_host = "smtp.example.com"
+    settings.frontend_base_url = "https://app.example.com"
+
+    with pytest.raises(RuntimeError, match="audit failed"):
+        client.post(
+            f"/workspaces/{workspace_id}/invitations",
+            json={"email": "member@example.com", "role": "member"},
+            headers=auth_headers(owner_token),
+        )
+
+    assert sent_messages == []
+
+
+def test_workspace_invitation_does_not_send_email_before_commit_succeeds(
+    client: TestClient,
+    settings: Settings,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_messages: list[EmailMessage] = []
+
+    class FakeSmtp:
+        def __init__(self, host: str, port: int, timeout: int) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+
+        def __enter__(self) -> FakeSmtp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def starttls(self) -> None:
+            return None
+
+        def send_message(self, message: EmailMessage) -> None:
+            sent_messages.append(message)
+
+    def fail_commit() -> None:
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    settings.email_from_address = "noreply@example.com"
+    settings.smtp_host = "smtp.example.com"
+    settings.frontend_base_url = "https://app.example.com"
+    monkeypatch.setattr(session, "commit", fail_commit)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        client.post(
+            f"/workspaces/{workspace_id}/invitations",
+            json={"email": "member@example.com", "role": "member"},
+            headers=auth_headers(owner_token),
+        )
+
+    assert sent_messages == []
 
 
 def test_workspace_invitation_token_lookup_and_accept_adds_member(

@@ -131,26 +131,6 @@ def create_workspace_invitation_endpoint(
             detail=str(error),
         ) from error
 
-    try:
-        email_sent = send_workspace_invitation_email(
-            settings,
-            recipient_email=created.invitation.email,
-            workspace_name=workspace.name,
-            inviter_email=current_user.email,
-            role=created.invitation.role.value,
-            invitation_token=created.token,
-        )
-    except EmailDeliveryConfigurationError as error:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Email delivery is not configured.",
-        ) from error
-    except EmailDeliveryError as error:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Could not send workspace invitation email.",
-        ) from error
-
     create_audit_log(
         session,
         event_type="workspace_invitation.created",
@@ -161,7 +141,41 @@ def create_workspace_invitation_endpoint(
             "email": created.invitation.email,
             "role": created.invitation.role.value,
             "expires_at": created.invitation.expires_at.isoformat(),
-            "email_sent": email_sent,
+            "email_delivery_status": "pending",
+        },
+    )
+    session.commit()
+    session.refresh(created.invitation)
+    email_delivery_status = "skipped"
+    email_error_code = None
+    try:
+        email_sent = send_workspace_invitation_email(
+            settings,
+            recipient_email=created.invitation.email,
+            workspace_name=workspace.name,
+            inviter_email=current_user.email,
+            role=created.invitation.role.value,
+            invitation_token=created.token,
+        )
+        if email_sent:
+            email_delivery_status = "sent"
+    except EmailDeliveryConfigurationError:
+        email_delivery_status = "failed"
+        email_error_code = "not_configured"
+    except EmailDeliveryError:
+        email_delivery_status = "failed"
+        email_error_code = "delivery_failed"
+
+    create_audit_log(
+        session,
+        event_type="workspace_invitation.email_delivery",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "invitation_id": str(created.invitation.id),
+            "email": created.invitation.email,
+            "status": email_delivery_status,
+            "error_code": email_error_code,
         },
     )
     session.commit()
