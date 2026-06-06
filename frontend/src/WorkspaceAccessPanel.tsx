@@ -135,9 +135,13 @@ export function WorkspaceAccessPanel({
             const isPending = invitation.status === "pending";
             const isRevoking = revokingInvitationIds.includes(invitation.id);
             return (
-              <article key={invitation.id}>
+              <article
+                className={isPending ? "workspace-invitation-actionable" : undefined}
+                data-status={invitation.status}
+                key={invitation.id}
+              >
                 <div>
-                  <strong>{invitation.email}</strong>
+                  <strong title={invitation.email}>{invitation.email}</strong>
                   <small>
                     {invitation.role} · expires {new Date(invitation.expires_at).toLocaleString()}
                   </small>
@@ -145,15 +149,17 @@ export function WorkspaceAccessPanel({
                 <span className={`workspace-invitation-status ${invitation.status}`}>
                   {invitation.status}
                 </span>
-                <button
-                  aria-label={`Revoke invitation for ${invitation.email}`}
-                  className="connection-icon-button danger"
-                  disabled={!isPending || isRevoking}
-                  onClick={() => onRevokeInvitation(invitation)}
-                  type="button"
-                >
-                  <Trash2 size={16} />
-                </button>
+                {isPending ? (
+                  <button
+                    aria-label={`Revoke invitation for ${invitation.email}`}
+                    className="connection-icon-button danger"
+                    disabled={isRevoking}
+                    onClick={() => onRevokeInvitation(invitation)}
+                    type="button"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                ) : null}
               </article>
             );
           })}
