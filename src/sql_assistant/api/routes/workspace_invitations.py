@@ -11,6 +11,12 @@ from sql_assistant.api.routes.workspace_common import (
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.auth.email_delivery import (
+    EmailDeliveryConfigurationError,
+    EmailDeliveryError,
+    send_workspace_invitation_email,
+)
+from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.models import User, WorkspaceInvitation, WorkspaceRole
@@ -87,6 +93,7 @@ def create_workspace_invitation_endpoint(
     payload: WorkspaceInvitationCreateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> WorkspaceInvitationResponse:
     """Create a workspace invitation when the user can manage the workspace."""
 
@@ -118,6 +125,26 @@ def create_workspace_invitation_endpoint(
             detail=str(error),
         ) from error
 
+    try:
+        email_sent = send_workspace_invitation_email(
+            settings,
+            recipient_email=created.invitation.email,
+            workspace_name=workspace.name,
+            inviter_email=current_user.email,
+            role=created.invitation.role.value,
+            invitation_token=created.token,
+        )
+    except EmailDeliveryConfigurationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured.",
+        ) from error
+    except EmailDeliveryError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not send workspace invitation email.",
+        ) from error
+
     create_audit_log(
         session,
         event_type="workspace_invitation.created",
@@ -128,6 +155,7 @@ def create_workspace_invitation_endpoint(
             "email": created.invitation.email,
             "role": created.invitation.role.value,
             "expires_at": created.invitation.expires_at.isoformat(),
+            "email_sent": email_sent,
         },
     )
     session.commit()

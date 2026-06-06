@@ -54,6 +54,51 @@ def build_email_verification_message(
     return message
 
 
+def build_workspace_invitation_url(settings: Settings, invitation_token: str) -> str:
+    """Build the frontend URL used by workspace invitation emails."""
+
+    return f"{settings.frontend_base_url.rstrip('/')}/#invite/{invitation_token}"
+
+
+def build_workspace_invitation_message(
+    settings: Settings,
+    *,
+    recipient_email: str,
+    workspace_name: str,
+    inviter_email: str,
+    role: str,
+    invitation_token: str,
+) -> EmailMessage:
+    """Build the email message used for workspace invitations."""
+
+    if not settings.email_from_address:
+        raise EmailDeliveryConfigurationError("EMAIL_FROM_ADDRESS must be configured.")
+
+    invitation_url = build_workspace_invitation_url(settings, invitation_token)
+    message = EmailMessage()
+    message["Subject"] = f"You have been invited to {workspace_name} on SQL Assistant"
+    message["From"] = settings.email_from_address
+    message["To"] = recipient_email
+    message.set_content(
+        "\n".join(
+            [
+                f"{inviter_email} invited you to join {workspace_name} on SQL Assistant.",
+                "",
+                f"Role: {role}",
+                "",
+                "Open this invitation link to sign in or create an account:",
+                invitation_url,
+                "",
+                (
+                    "This invitation expires soon. If you did not expect this email, "
+                    "you can ignore it."
+                ),
+            ]
+        )
+    )
+    return message
+
+
 def send_email_verification_code(
     settings: Settings,
     recipient_email: str,
@@ -65,11 +110,43 @@ def send_email_verification_code(
         if is_local_email_environment(settings):
             return False
         raise EmailDeliveryConfigurationError("SMTP email delivery is not configured.")
+    message = build_email_verification_message(settings, recipient_email, verification_code)
+    return _send_email_message(settings, message)
+
+
+def send_workspace_invitation_email(
+    settings: Settings,
+    *,
+    recipient_email: str,
+    workspace_name: str,
+    inviter_email: str,
+    role: str,
+    invitation_token: str,
+) -> bool:
+    """Send a workspace invitation by SMTP, or skip only in local/test environments."""
+
+    if not is_email_delivery_configured(settings):
+        if is_local_email_environment(settings):
+            return False
+        raise EmailDeliveryConfigurationError("SMTP email delivery is not configured.")
+    message = build_workspace_invitation_message(
+        settings,
+        recipient_email=recipient_email,
+        workspace_name=workspace_name,
+        inviter_email=inviter_email,
+        role=role,
+        invitation_token=invitation_token,
+    )
+    return _send_email_message(settings, message)
+
+
+def _send_email_message(settings: Settings, message: EmailMessage) -> bool:
+    """Send an email message through the configured SMTP server."""
+
     smtp_host = settings.smtp_host
     if smtp_host is None:
         raise EmailDeliveryConfigurationError("SMTP email delivery is not configured.")
 
-    message = build_email_verification_message(settings, recipient_email, verification_code)
     try:
         with smtplib.SMTP(smtp_host, settings.smtp_port, timeout=10) as smtp:
             if settings.smtp_use_tls:
@@ -78,6 +155,6 @@ def send_email_verification_code(
                 smtp.login(settings.smtp_username, settings.smtp_password)
             smtp.send_message(message)
     except OSError as error:
-        raise EmailDeliveryError("Could not send verification email.") from error
+        raise EmailDeliveryError("Could not send email.") from error
 
     return True

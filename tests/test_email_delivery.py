@@ -10,8 +10,11 @@ from sql_assistant.auth.email_delivery import (
     EmailDeliveryConfigurationError,
     EmailDeliveryError,
     build_email_verification_message,
+    build_workspace_invitation_message,
+    build_workspace_invitation_url,
     is_email_delivery_configured,
     send_email_verification_code,
+    send_workspace_invitation_email,
 )
 from sql_assistant.core.config import Settings
 
@@ -50,6 +53,38 @@ def test_build_email_verification_message_contains_code() -> None:
     assert message["From"] == "noreply@example.com"
     assert message["To"] == "ada@example.com"
     assert "123456" in message.get_content()
+
+
+def test_build_workspace_invitation_url_uses_frontend_base_url() -> None:
+    settings = Settings(frontend_base_url="https://app.example.com/")
+
+    invitation_url = build_workspace_invitation_url(settings, "invite-token")
+
+    assert invitation_url == "https://app.example.com/#invite/invite-token"
+
+
+def test_build_workspace_invitation_message_contains_link_and_role() -> None:
+    settings = Settings(
+        email_from_address="noreply@example.com",
+        frontend_base_url="https://app.example.com",
+    )
+
+    message = build_workspace_invitation_message(
+        settings,
+        recipient_email="member@example.com",
+        workspace_name="Ada Analytics",
+        inviter_email="owner@example.com",
+        role="admin",
+        invitation_token="invite-token",
+    )
+
+    content = message.get_content()
+    assert message["From"] == "noreply@example.com"
+    assert message["To"] == "member@example.com"
+    assert "Ada Analytics" in message["Subject"]
+    assert "owner@example.com invited you" in content
+    assert "Role: admin" in content
+    assert "https://app.example.com/#invite/invite-token" in content
 
 
 def test_send_email_verification_code_skips_missing_smtp_in_local() -> None:
@@ -115,6 +150,47 @@ def test_send_email_verification_code_uses_smtp(monkeypatch: pytest.MonkeyPatch)
     assert tls_calls == 1
     assert login_calls == [("smtp-user", "smtp-password")]
     assert sent_messages[0]["To"] == "ada@example.com"
+
+
+def test_send_workspace_invitation_email_uses_smtp(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent_messages: list[EmailMessage] = []
+
+    class FakeSmtp:
+        def __init__(self, host: str, port: int, timeout: int) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+
+        def __enter__(self) -> FakeSmtp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def starttls(self) -> None:
+            return None
+
+        def send_message(self, message: EmailMessage) -> None:
+            sent_messages.append(message)
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+
+    result = send_workspace_invitation_email(
+        settings_without_smtp(
+            email_from_address="noreply@example.com",
+            smtp_host="smtp.example.com",
+            frontend_base_url="https://app.example.com",
+        ),
+        recipient_email="member@example.com",
+        workspace_name="Ada Analytics",
+        inviter_email="owner@example.com",
+        role="member",
+        invitation_token="invite-token",
+    )
+
+    assert result is True
+    assert sent_messages[0]["To"] == "member@example.com"
+    assert "https://app.example.com/#invite/invite-token" in sent_messages[0].get_content()
 
 
 def test_send_email_verification_code_wraps_smtp_errors(

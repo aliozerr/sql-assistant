@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import smtplib
 from collections.abc import Generator
+from email.message import EmailMessage
 from uuid import UUID
 
 import pytest
@@ -252,7 +254,65 @@ def test_workspace_admin_can_create_and_list_invitation(
         .one()
     )
     assert audit_log.metadata_json["email"] == "member@example.com"
+    assert audit_log.metadata_json["email_sent"] is False
     assert "token" not in audit_log.metadata_json
+
+
+def test_workspace_invitation_create_sends_email_when_smtp_is_configured(
+    client: TestClient,
+    settings: Settings,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_messages: list[EmailMessage] = []
+
+    class FakeSmtp:
+        def __init__(self, host: str, port: int, timeout: int) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+
+        def __enter__(self) -> FakeSmtp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def starttls(self) -> None:
+            return None
+
+        def send_message(self, message: EmailMessage) -> None:
+            sent_messages.append(message)
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    settings.email_from_address = "noreply@example.com"
+    settings.smtp_host = "smtp.example.com"
+    settings.frontend_base_url = "https://app.example.com"
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201
+    invitation_token = response.json()["invitation_token"]
+    assert sent_messages[0]["To"] == "member@example.com"
+    assert "Ada Analytics" in sent_messages[0]["Subject"]
+    assert f"https://app.example.com/#invite/{invitation_token}" in sent_messages[0].get_content()
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="workspace_invitation.created")
+        .one()
+    )
+    assert audit_log.metadata_json["email_sent"] is True
 
 
 def test_workspace_invitation_token_lookup_and_accept_adds_member(
