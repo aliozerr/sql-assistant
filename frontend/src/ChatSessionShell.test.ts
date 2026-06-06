@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { formatCellValue } from "./ChatSessionShell";
+import {
+  canRenderVisualization,
+  formatCellValue,
+  getPhaseFourTraceInsights,
+  getVisualizationPlanPreview,
+  numericValue,
+} from "./ChatSessionShell";
+import { chartRows, chartSeriesKeys } from "./ChatVisualizationChart";
 
 describe("formatCellValue", () => {
   it("keeps integers unchanged", () => {
@@ -27,5 +34,214 @@ describe("formatCellValue", () => {
 
   it("keeps ordinary strings unchanged", () => {
     expect(formatCellValue("Margaret Peacock")).toBe("Margaret Peacock");
+  });
+});
+
+describe("visualization metadata helpers", () => {
+  const result = {
+    columns: ["country", "revenue"],
+    durationMs: 12,
+    rowCount: 2,
+    rowLimit: 100,
+    rows: [
+      { country: "TR", revenue: 120 },
+      { country: "US", revenue: "90" },
+    ],
+  };
+
+  it("extracts backend-validated chart metadata", () => {
+    const visualization = getVisualizationPlanPreview({
+      visualization: {
+        status: "chart",
+        chart_type: "bar",
+        confidence: 0.86,
+        title: "Revenue by country",
+        reason: "The result compares revenue by country.",
+        encoding: {
+          x: { field: "country", type: "nominal" },
+          y: { field: "revenue", type: "quantitative" },
+        },
+        sort: { field: "revenue", direction: "descending" },
+        limits: { max_categories: 10 },
+      },
+    });
+
+    expect(visualization).toEqual({
+      chartType: "bar",
+      confidence: 0.86,
+      encoding: {
+        x: { field: "country", type: "nominal" },
+        y: { field: "revenue", type: "quantitative" },
+      },
+      limits: { max_categories: 10 },
+      reason: "The result compares revenue by country.",
+      sort: { field: "revenue", direction: "descending" },
+      title: "Revenue by country",
+    });
+    expect(visualization && canRenderVisualization(visualization, result)).toBe(true);
+  });
+
+  it("ignores table fallback visualization metadata", () => {
+    expect(
+      getVisualizationPlanPreview({
+        visualization: {
+          status: "table_only",
+          chart_type: "table",
+          confidence: 0,
+          title: "Result table",
+          reason: "Fallback.",
+          encoding: {},
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it("does not render charts that reference missing fields", () => {
+    const visualization = getVisualizationPlanPreview({
+      visualization: {
+        status: "chart",
+        chart_type: "bar",
+        confidence: 0.86,
+        title: "Revenue by country",
+        reason: "The result compares revenue by country.",
+        encoding: {
+          x: { field: "country", type: "nominal" },
+          y: { field: "profit", type: "quantitative" },
+        },
+      },
+    });
+
+    expect(visualization).not.toBeNull();
+    expect(visualization && canRenderVisualization(visualization, result)).toBe(false);
+  });
+
+  it("does not render table chart metadata as a chart", () => {
+    const visualization = getVisualizationPlanPreview({
+      visualization: {
+        status: "chart",
+        chart_type: "table",
+        confidence: 0.4,
+        title: "Result table",
+        reason: "The planner requested a table chart.",
+        encoding: {},
+      },
+    });
+
+    expect(visualization).not.toBeNull();
+    expect(visualization && canRenderVisualization(visualization, result)).toBe(false);
+  });
+
+  it("requires a single numeric row before rendering metric charts", () => {
+    const visualization = getVisualizationPlanPreview({
+      visualization: {
+        status: "chart",
+        chart_type: "metric",
+        confidence: 0.9,
+        title: "Revenue",
+        reason: "The result is a KPI.",
+        encoding: {
+          value: { field: "revenue", type: "quantitative" },
+        },
+      },
+    });
+
+    expect(visualization).not.toBeNull();
+    expect(visualization && canRenderVisualization(visualization, result)).toBe(false);
+    expect(
+      visualization &&
+        canRenderVisualization(visualization, {
+          ...result,
+          rowCount: 1,
+          rows: [{ country: "TR", revenue: 120 }],
+        }),
+    ).toBe(true);
+  });
+
+  it("loads the lazy chart module path", async () => {
+    const module = await import("./ChatVisualizationChart");
+
+    expect(module.VisualizationChart).toBeTypeOf("function");
+  });
+
+  it("sorts, limits, and groups series chart rows", () => {
+    const rows = chartRows(
+      {
+        columns: ["quarter", "region", "revenue"],
+        durationMs: 12,
+        rowCount: 4,
+        rowLimit: 100,
+        rows: [
+          { quarter: "Q1", region: "TR", revenue: 120 },
+          { quarter: "Q1", region: "US", revenue: 90 },
+          { quarter: "Q2", region: "TR", revenue: 140 },
+          { quarter: "Q2", region: "US", revenue: 110 },
+        ],
+      },
+      {
+        chartType: "bar",
+        confidence: 0.86,
+        encoding: {
+          x: { field: "quarter", type: "nominal" },
+          y: { field: "revenue", type: "quantitative" },
+          series: { field: "region", type: "nominal" },
+        },
+        limits: { max_categories: 1 },
+        reason: "The result compares revenue by quarter and region.",
+        sort: { field: "quarter", direction: "descending" },
+        title: "Revenue by quarter",
+      },
+      ["quarter", "revenue"],
+      "region",
+    );
+
+    expect(rows).toEqual([{ quarter: "Q2", TR: 140, US: 110 }]);
+    expect(chartSeriesKeys(rows, "quarter")).toEqual(["TR", "US"]);
+  });
+
+  it("parses finite numeric values only", () => {
+    expect(numericValue(42)).toBe(42);
+    expect(numericValue("42.5")).toBe(42.5);
+    expect(numericValue("not a number")).toBeNull();
+    expect(numericValue(Number.NaN)).toBeNull();
+  });
+
+  it("shows visualization status in trace insights", () => {
+    const insights = getPhaseFourTraceInsights({
+      visualization: {
+        status: "chart",
+        chart_type: "bar",
+        confidence: 0.86,
+        fallback_reason: null,
+        validation_warnings: [],
+      },
+    });
+
+    expect(insights).toContainEqual({
+      label: "Visualization",
+      tone: "success",
+      value: "Bar · 86%",
+      detail: undefined,
+      notes: [],
+    });
+  });
+
+  it("shows visualization fallback reasons in trace insights", () => {
+    const insights = getPhaseFourTraceInsights({
+      visualization: {
+        status: "table_only",
+        chart_type: "table",
+        confidence: 0,
+        fallback_reason: "Visualization planner is disabled.",
+        validation_warnings: ["Visualization planner is disabled."],
+      },
+    });
+
+    expect(insights).toContainEqual({
+      label: "Visualization",
+      tone: "neutral",
+      value: "Table Only",
+      detail: "Visualization planner is disabled.",
+      notes: ["Visualization planner is disabled."],
+    });
   });
 });

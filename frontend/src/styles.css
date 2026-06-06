@@ -2923,6 +2923,129 @@ h3 {
   border-top: 1px solid var(--border);
 }
 
+.chat-result-panel {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chat-result-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.chat-result-toolbar > div:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.chat-result-toolbar strong,
+.chat-result-toolbar small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-result-toolbar strong {
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 850;
+  text-transform: none;
+}
+
+.chat-result-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.chat-result-toggle button {
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.76rem;
+  font-weight: 850;
+}
+
+.chat-result-toggle button.active,
+.chat-result-toggle button:hover {
+  background: var(--accent);
+  color: white;
+}
+
+.chat-chart-frame {
+  min-width: 0;
+  height: 308px;
+  padding: 14px 8px 8px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-strong);
+}
+
+.chat-chart-frame .recharts-cartesian-grid line {
+  stroke: var(--border);
+}
+
+.chat-chart-frame .recharts-text,
+.chat-chart-frame .recharts-default-tooltip {
+  font-family: var(--sans);
+}
+
+.chat-chart-frame .recharts-text {
+  fill: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 750;
+}
+
+.chat-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.chat-metric-tile {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-strong);
+}
+
+.chat-metric-tile span,
+.chat-metric-tile strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-metric-tile span {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.chat-metric-tile strong {
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 850;
+}
+
 .chat-table-scroll {
   min-width: 0;
   max-width: 100%;
@@ -3178,6 +3301,15 @@ h3 {
 
   .sidebar-account-card {
     grid-template-columns: 32px minmax(0, 1fr) 28px;
+  }
+
+  .chat-result-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .chat-result-toggle {
+    width: max-content;
   }
 
   .signal-row {
