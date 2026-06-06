@@ -310,6 +310,15 @@ class LLMProviderConnectionResponse(BaseModel):
     updated_at: datetime
 
 
+class LLMProviderConnectionSelectorResponse(BaseModel):
+    """Member-safe LLM provider fields used for chat selection."""
+
+    id: UUID
+    name: str
+    provider_type: LLMProviderType
+    is_active: bool
+
+
 class LLMProviderConnectionTestResponse(BaseModel):
     """LLM provider connection health check result returned by test endpoints."""
 
@@ -361,6 +370,15 @@ class DatabaseConnectionResponse(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+
+class DatabaseConnectionSelectorResponse(BaseModel):
+    """Member-safe database connection fields used for chat selection."""
+
+    id: UUID
+    name: str
+    provider_type: DatabaseProviderType
+    is_active: bool
 
 
 class DatabaseConnectionTestResponse(BaseModel):

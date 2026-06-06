@@ -440,6 +440,9 @@ def test_list_database_connections_returns_workspace_connections(client: TestCli
 
     assert response.status_code == 200
     assert [connection["name"] for connection in response.json()] == ["Production DB"]
+    assert response.json()[0]["database_name"] == "analytics"
+    assert "host" in response.json()[0]
+    assert "connection_options" in response.json()[0]
     assert "password" not in response.json()[0]
     assert "encrypted_password" not in response.json()[0]
 
@@ -473,8 +476,7 @@ def test_list_database_connections_allows_workspace_member(
 
     assert response.status_code == 200
     assert [connection["name"] for connection in response.json()] == ["Production DB"]
-    assert "password" not in response.json()[0]
-    assert "encrypted_password" not in response.json()[0]
+    assert set(response.json()[0]) == {"id", "name", "provider_type", "is_active"}
 
 
 def test_create_database_connection_rejects_workspace_member(

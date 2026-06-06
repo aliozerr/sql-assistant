@@ -606,7 +606,7 @@ function Dashboard({
     setDatabaseForm({
       name: connection.name,
       providerType: connection.provider_type,
-      databaseName: connection.database_name,
+      databaseName: connection.database_name ?? "",
       host: connection.host ?? "",
       port: connection.port?.toString() ?? "",
       username: connection.username ?? "",

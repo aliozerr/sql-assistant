@@ -193,30 +193,30 @@ export type ProviderCapabilities = {
 
 export type LlmProviderConnection = {
   id: string;
-  workspace_id: string;
+  workspace_id?: string;
   name: string;
   provider_type: LlmProviderType;
-  base_url: string | null;
-  default_model: string | null;
+  base_url?: string | null;
+  default_model?: string | null;
   is_active: boolean;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 };
 
 export type DatabaseConnection = {
   id: string;
-  workspace_id: string;
+  workspace_id?: string;
   name: string;
   provider_type: DatabaseProviderType;
-  database_name: string;
-  host: string | null;
-  port: number | null;
-  username: string | null;
-  ssl_mode: string | null;
-  connection_options: Record<string, unknown>;
+  database_name?: string;
+  host?: string | null;
+  port?: number | null;
+  username?: string | null;
+  ssl_mode?: string | null;
+  connection_options?: Record<string, unknown>;
   is_active: boolean;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 };
 
 export type ConnectionTestResponse = {

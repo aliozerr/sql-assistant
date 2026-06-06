@@ -363,6 +363,9 @@ def test_list_llm_provider_connections_returns_workspace_connections(
 
     assert response.status_code == 200
     assert [connection["name"] for connection in response.json()] == ["OpenAI"]
+    assert response.json()[0]["default_model"] == "gpt-4.1"
+    assert "base_url" in response.json()[0]
+    assert "created_at" in response.json()[0]
     assert "api_key" not in response.json()[0]
     assert "encrypted_api_key" not in response.json()[0]
 
@@ -397,8 +400,7 @@ def test_list_llm_provider_connections_allows_workspace_member(
 
     assert response.status_code == 200
     assert [connection["name"] for connection in response.json()] == ["OpenAI"]
-    assert "api_key" not in response.json()[0]
-    assert "encrypted_api_key" not in response.json()[0]
+    assert set(response.json()[0]) == {"id", "name", "provider_type", "is_active"}
 
 
 def test_create_llm_provider_connection_rejects_workspace_member(
