@@ -49,8 +49,37 @@ def test_sleep_function_is_rejected() -> None:
     assert "pg_sleep" in result.errors[0]
 
 
+def test_postgres_backend_termination_function_is_rejected() -> None:
+    result = validate_readonly_sql(
+        "select pg_terminate_backend(pg_backend_pid())",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "pg_terminate_backend" in result.errors[0]
+
+
+def test_postgres_admin_functions_are_rejected() -> None:
+    result = validate_readonly_sql(
+        "select pg_cancel_backend(123), pg_reload_conf(), pg_switch_wal()",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "pg_cancel_backend" in result.errors[0]
+    assert "pg_reload_conf" in result.errors[0]
+    assert "pg_switch_wal" in result.errors[0]
+
+
 def test_file_read_function_is_rejected() -> None:
     result = validate_readonly_sql("select load_file('/etc/passwd')", dialect="mysql")
 
     assert not result.is_valid
     assert "load_file" in result.errors[0]
+
+
+def test_mysql_lock_function_is_rejected() -> None:
+    result = validate_readonly_sql("select get_lock('sql-assistant', 10)", dialect="mysql")
+
+    assert not result.is_valid
+    assert "get_lock" in result.errors[0]
