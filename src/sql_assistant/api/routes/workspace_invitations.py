@@ -229,7 +229,12 @@ def revoke_workspace_invitation_endpoint(
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
 
-    invitation = get_workspace_invitation(session, workspace, invitation_id)
+    invitation = get_workspace_invitation(
+        session,
+        workspace,
+        invitation_id,
+        for_update=True,
+    )
     if invitation is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -288,7 +293,11 @@ def accept_workspace_invitation_endpoint(
 ) -> WorkspaceInvitationAcceptResponse:
     """Accept a workspace invitation as the authenticated invited user."""
 
-    invitation = get_workspace_invitation_by_token(session, invitation_token)
+    invitation = get_workspace_invitation_by_token(
+        session,
+        invitation_token,
+        for_update=True,
+    )
     if invitation is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

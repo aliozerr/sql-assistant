@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sql_assistant.platform.models import (
@@ -93,7 +94,10 @@ def create_workspace_invitation(
         expires_at=resolved_now + timedelta(days=DEFAULT_INVITATION_EXPIRE_DAYS),
     )
     session.add(invitation)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError as error:
+        raise DuplicateWorkspaceInvitationError("An active invitation already exists.") from error
     return WorkspaceInvitationCreation(invitation=invitation, token=token)
 
 
@@ -115,6 +119,8 @@ def get_workspace_invitation(
     session: Session,
     workspace: Workspace,
     invitation_id: UUID,
+    *,
+    for_update: bool = False,
 ) -> WorkspaceInvitation | None:
     """Return an invitation inside a workspace by id."""
 
@@ -122,17 +128,23 @@ def get_workspace_invitation(
         WorkspaceInvitation.id == invitation_id,
         WorkspaceInvitation.workspace_id == workspace.id,
     )
+    if for_update:
+        statement = statement.with_for_update()
     return session.scalars(statement).one_or_none()
 
 
 def get_workspace_invitation_by_token(
     session: Session,
     token: str,
+    *,
+    for_update: bool = False,
 ) -> WorkspaceInvitation | None:
     """Return an invitation by raw token without exposing stored token hashes."""
 
     token_hash = hash_workspace_invitation_token(token)
     statement = select(WorkspaceInvitation).where(WorkspaceInvitation.token_hash == token_hash)
+    if for_update:
+        statement = statement.with_for_update()
     invitation = session.scalars(statement).one_or_none()
     if invitation is None:
         return None
@@ -171,6 +183,9 @@ def accept_workspace_invitation(
     if invitation.email != normalize_invitation_email(user.email):
         raise WorkspaceInvitationEmailMismatchError("Invitation email does not match user.")
     if invitation_status(invitation, now=resolved_now) != "pending":
+        membership = _get_workspace_member(session, invitation.workspace, user)
+        if invitation.accepted_by_user_id == user.id and membership is not None:
+            return membership
         raise WorkspaceInvitationUnavailableError("Invitation is no longer available.")
 
     membership = _get_workspace_member(session, invitation.workspace, user)
@@ -187,7 +202,10 @@ def accept_workspace_invitation(
     invitation.accepted_by_user = user
     invitation.accepted_at = resolved_now
     session.add(invitation)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError as error:
+        raise WorkspaceInvitationUnavailableError("Invitation is no longer available.") from error
     return membership
 
 

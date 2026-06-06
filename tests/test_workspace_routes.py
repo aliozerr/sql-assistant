@@ -481,6 +481,64 @@ def test_workspace_invitation_token_lookup_and_accept_adds_member(
     assert audit_log.metadata_json["role"] == "admin"
 
 
+def test_workspace_invitation_rejects_duplicate_pending_invitation(
+    client: TestClient,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    first_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    second_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": " MEMBER@example.com ", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 409
+
+
+def test_workspace_invitation_accept_is_idempotent_for_invited_user(
+    client: TestClient,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    member_token = register_and_get_token(client, email="member@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    create_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    invitation_token = create_response.json()["invitation_token"]
+
+    first_accept_response = client.post(
+        f"/workspace-invitations/{invitation_token}/accept",
+        headers=auth_headers(member_token),
+    )
+    second_accept_response = client.post(
+        f"/workspace-invitations/{invitation_token}/accept",
+        headers=auth_headers(member_token),
+    )
+
+    assert first_accept_response.status_code == 200
+    assert second_accept_response.status_code == 200
+    assert second_accept_response.json()["workspace"]["role"] == "member"
+    assert second_accept_response.json()["invitation"]["status"] == "accepted"
+
+
 def test_workspace_invitation_rejects_non_admin_creator(
     client: TestClient,
     session: Session,
