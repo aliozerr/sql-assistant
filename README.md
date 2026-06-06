@@ -90,6 +90,15 @@ workspace. The backend keeps generated SQL validation and bounded execution in
 the platform service layer so the REST API, frontend, and future integrations
 can reuse the same safety contract.
 
+LLM provider and database connections are shared workspace resources. Owners
+and admins manage the credentials; members can use existing workspace
+connections in chat but cannot create, update, test, or delete them. This keeps
+setup centralized while allowing invited reviewers or analysts to ask questions
+against approved workspace connections. For deployed multi-user workspaces,
+connected databases must be reachable from the backend service. Local SQLite
+paths are useful for development and demos, but they are not a reliable
+collaboration model unless the SQLite file is available on the backend host.
+
 ## Stack
 
 - Python 3.12
@@ -151,10 +160,10 @@ The API starts on `http://127.0.0.1:8000`.
 Start the frontend:
 
 ```bash
-npm --prefix frontend run dev -- --host 127.0.0.1 --port 5174
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173
 ```
 
-The frontend starts on `http://127.0.0.1:5174`.
+The frontend starts on `http://127.0.0.1:5173`.
 
 ## Email Verification
 
@@ -172,10 +181,12 @@ SMTP_PORT=587
 SMTP_USERNAME=your-address@gmail.com
 SMTP_PASSWORD=your-google-app-password
 SMTP_USE_TLS=true
+FRONTEND_BASE_URL=https://your-sql-assistant-app.example.com
 ```
 
 For Gmail, `SMTP_PASSWORD` must be a Google App Password, not the normal Google
-account password.
+account password. `FRONTEND_BASE_URL` is used in workspace invitation emails;
+for local development it can stay at `http://127.0.0.1:5173`.
 
 ## Embeddings And Retrieval
 

@@ -333,6 +333,12 @@ Completed in `feature/review-operations`:
 - Frontend Workspace access UI with explicit `member`/`admin` role selection,
   one-time invitation link display, pending invitation revocation, and
   invite-aware login/register routing.
+- Invitation links require the signed-in account email to match the invited
+  email; otherwise the frontend asks the current user to sign out and continue
+  with the invited account.
+- Workspace LLM provider and database connections remain admin-managed shared
+  resources. Members can use existing workspace connections in chat, but cannot
+  create, update, test, or delete them.
 - Memory review queue filters for approval candidates, review-needed memories,
   rejection candidates, and approved memories that need attention.
 - Approved-memory health signals for healthy, stale schema, negative feedback,
@@ -355,6 +361,9 @@ Operational decisions:
   this phase.
 - Query-memory pruning remains deferred because approved examples are product
   knowledge, not ordinary short-lived logs.
+- Local SQLite database paths are treated as development/demo convenience, not
+  a production collaboration model, unless the file is available on the backend
+  host.
 
 ## Deferred Beyond Phase 8
 

@@ -15,13 +15,13 @@ uv run sql-assistant
 Start the frontend:
 
 ```bash
-npm --prefix frontend run dev -- --host 127.0.0.1 --port 5174
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173
 ```
 
 Open:
 
 ```text
-http://127.0.0.1:5174
+http://127.0.0.1:5173
 ```
 
 ## Authentication
@@ -77,7 +77,10 @@ Expected:
    accepted workspace becomes selected.
 10. For a new account, register and verify email from the invite screen, then
     confirm the accepted workspace becomes selected.
-11. Sign in as a non-admin member and revisit the workspace area.
+11. While signed in as a different email address, open the invitation link and
+    confirm the app asks you to sign out and use the invited email before
+    accepting the invite.
+12. Sign in as a non-admin member and revisit the workspace area.
 
 Expected:
 
@@ -85,6 +88,7 @@ Expected:
 - `owner` is not offered as an invite role.
 - Raw invitation tokens appear only immediately after create.
 - Revoked or expired invitations cannot be accepted.
+- Invitation links cannot be silently accepted by a different signed-in email.
 - Non-admin members cannot see or use workspace access management actions.
 
 ## Connections
@@ -164,6 +168,8 @@ Expected:
 
 - New sessions appear in the list.
 - Selected session details render on the right.
+- Non-admin members can use admin-created workspace LLM/database connections in
+  chat, but they cannot manage those connections from Connections or Metadata.
 - If LLM/database setup is incomplete, setup requirements are shown.
 - Enter sends the message; Shift+Enter keeps a new line in the input.
 - Successful responses show structured result metadata when available.

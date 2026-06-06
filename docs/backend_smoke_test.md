@@ -105,7 +105,13 @@ curl -s http://127.0.0.1:8000/workspace-invitations/$INVITATION_TOKEN
 
 Expected: create returns a one-time raw token, list responses never include raw
 tokens, and public lookup returns workspace name, invited email, role, status,
-and expiration without secret data.
+and expiration without secret data. When SMTP is configured, creating an
+invitation also sends an email containing the frontend invite link.
+
+Accepted `member` invitations grant workspace access but not setup ownership:
+members can list existing LLM provider and database connections for chat use,
+while create, update, test, delete, metadata discovery, audit review, and memory
+review remain owner/admin operations.
 
 ## 5. Check Provider Capabilities
 
@@ -134,6 +140,11 @@ DATABASE_CONNECTION_ID=$(curl -s -X POST http://127.0.0.1:8000/workspaces/$WORKS
 ```
 
 Expected: both commands print a UUID.
+
+For collaborative workspaces, create these connections as an owner/admin before
+asking invited members to use chat. The connection target must be reachable by
+the backend service. Local SQLite file paths are suitable for local development
+only unless the file exists on the backend host.
 
 ## 7. Discover Metadata And Audit Logs
 
