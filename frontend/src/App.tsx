@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   Brain,
   Cable,
   Check,
@@ -239,6 +240,13 @@ function App() {
     setAuthState(null);
   }
 
+  function handleDismissInvitationError(): void {
+    setInvitationToken(null);
+    setInvitation(null);
+    setInvitationError(null);
+    window.history.replaceState(null, "", `${window.location.pathname}#overview`);
+  }
+
   function handleAuthSessionRefreshed(authSession: AuthSession): void {
     setAuthState(authSession);
     saveRememberedAuth(authSession);
@@ -255,6 +263,18 @@ function App() {
         invitation={invitation}
         invitationError={invitationError}
         onLogout={handleLogout}
+        onToggleTheme={toggleThemeMode}
+        themeMode={themeMode}
+      />
+    );
+  }
+
+  if (authState && invitationToken !== null && invitationError !== null) {
+    return (
+      <InvitationErrorScreen
+        invitation={invitation}
+        invitationError={invitationError}
+        onDismiss={handleDismissInvitationError}
         onToggleTheme={toggleThemeMode}
         themeMode={themeMode}
       />
@@ -282,6 +302,57 @@ function App() {
       onToggleTheme={toggleThemeMode}
       themeMode={themeMode}
     />
+  );
+}
+
+function InvitationErrorScreen({
+  invitation,
+  invitationError,
+  onDismiss,
+  onToggleTheme,
+  themeMode,
+}: {
+  invitation: WorkspaceInvitationPublic | null;
+  invitationError: string;
+  onDismiss: () => void;
+  onToggleTheme: () => void;
+  themeMode: ThemeMode;
+}) {
+  return (
+    <main className="auth-page auth-page-session">
+      <button
+        aria-label={`Switch to ${themeMode === "dark" ? "light" : "dark"} theme`}
+        className="theme-toggle auth-theme-toggle"
+        onClick={onToggleTheme}
+        title={`Switch to ${themeMode === "dark" ? "light" : "dark"} theme`}
+        type="button"
+      >
+        {themeMode === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+      </button>
+      <section className="auth-card" aria-label="Invitation error">
+        <div className="auth-card-header">
+          <div>
+            <p className="eyebrow">Workspace invitation</p>
+            <h2>Invitation unavailable.</h2>
+          </div>
+        </div>
+        {invitation ? (
+          <div className="invitation-summary">
+            <strong>{invitation.workspace_name}</strong>
+            <span>
+              Invited as {invitation.role} · expires{" "}
+              {new Date(invitation.expires_at).toLocaleString()}
+            </span>
+          </div>
+        ) : null}
+        <p className="form-error">{invitationError}</p>
+        <button className="primary-button" onClick={onDismiss} type="button">
+          Continue to dashboard
+          <ArrowRight size={18} />
+        </button>
+      </section>
+      <footer className="auth-footer">SQL_Assistant · v1.0</footer>
+    </main>
   );
 }
 
