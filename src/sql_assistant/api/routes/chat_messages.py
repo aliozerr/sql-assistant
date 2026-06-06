@@ -162,6 +162,8 @@ def build_chat_query_audit_metadata(
     sql_execution_metadata = sql_execution if isinstance(sql_execution, dict) else {}
     llm_judge = pipeline_metadata.get("llm_judge")
     llm_judge_metadata = llm_judge if isinstance(llm_judge, dict) else {}
+    visualization = pipeline_metadata.get("visualization")
+    visualization_metadata = visualization if isinstance(visualization, dict) else {}
     return {
         "user_message_id": str(user_message.id),
         "assistant_message_id": str(assistant_message.id),
@@ -176,6 +178,10 @@ def build_chat_query_audit_metadata(
         "llm_judge_status": llm_judge_metadata.get("status"),
         "llm_judge_score": llm_judge_metadata.get("score"),
         "llm_judge_recommended_action": llm_judge_metadata.get("recommended_action"),
+        "visualization_status": visualization_metadata.get("status"),
+        "visualization_chart_type": visualization_metadata.get("chart_type"),
+        "visualization_confidence": visualization_metadata.get("confidence"),
+        "visualization_fallback_reason": visualization_metadata.get("fallback_reason"),
         "query_memory_candidate_id": (
             str(query_memory_candidate_id) if query_memory_candidate_id is not None else None
         ),
@@ -491,6 +497,7 @@ def ask_chat_question_endpoint(
         payload.question,
         metadata=request_metadata,
     )
+    session.commit()
     pipeline_result = run_sql_pipeline_skeleton(
         question=payload.question,
         llm_connection=llm_connection,

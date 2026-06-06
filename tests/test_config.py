@@ -15,6 +15,12 @@ def test_settings_allow_placeholder_secrets_in_local_environment() -> None:
     assert settings.fernet_key == "change-me-before-use"
 
 
+def test_settings_default_visualization_planner_timeout_is_short() -> None:
+    settings = Settings()
+
+    assert settings.visualization_planner_timeout_seconds == 5
+
+
 def test_settings_reject_placeholder_secrets_outside_development() -> None:
     with pytest.raises(ValidationError, match="must be configured"):
         Settings(app_env="production")

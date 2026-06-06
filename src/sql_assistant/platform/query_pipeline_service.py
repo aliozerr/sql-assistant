@@ -59,6 +59,10 @@ from sql_assistant.platform.schema_snapshot_service import (
     deserialize_database_schema_metadata,
     get_latest_database_schema_snapshot,
 )
+from sql_assistant.platform.visualization_service import (
+    VisualizationPlannerContext,
+    run_visualization_planner,
+)
 from sql_assistant.prompts import PromptName, render_prompt
 from sql_assistant.sql.validator import validate_readonly_sql
 
@@ -437,6 +441,17 @@ def run_sql_pipeline_skeleton(
         settings=settings,
         send_llm_chat=send_llm_chat,
     )
+    visualization_plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question=question,
+            sql_summary=draft.explanation,
+            columns=execution.columns,
+            rows=execution.rows,
+        ),
+        llm_connection=llm_connection,
+        settings=settings,
+        send_llm_chat=send_llm_chat,
+    )
 
     return QueryPipelineSkeletonResult(
         assistant_content=answer_content,
@@ -456,6 +471,7 @@ def run_sql_pipeline_skeleton(
             "query_safety": serialized_query_safety,
             "quality_judge": serialized_quality_judge,
             "llm_judge": serialize_llm_judge_metadata(llm_judge),
+            "visualization": visualization_plan.to_dict(),
             "sql_execution_status": "succeeded",
             "sql_execution": execution_metadata,
             "answer_synthesis_status": "succeeded",

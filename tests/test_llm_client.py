@@ -114,6 +114,65 @@ def test_send_chat_request_uses_connection_default_model(
     assert '"model":"gpt-default"' in str(seen_request["body"])
 
 
+def test_send_chat_request_applies_request_timeout(
+    session: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen_client: dict[str, object] = {}
+
+    class FakeHTTPResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"choices": [{"message": {"content": "SELECT 1"}}]}
+
+    class FakeHTTPClient:
+        def __init__(self, *, timeout: float) -> None:
+            seen_client["timeout"] = timeout
+
+        def post(
+            self,
+            _url: str,
+            *,
+            headers: dict[str, str],
+            json: dict[str, object],
+        ) -> FakeHTTPResponse:
+            seen_client["authorization"] = headers["Authorization"]
+            seen_client["body"] = json
+            return FakeHTTPResponse()
+
+        def close(self) -> None:
+            seen_client["closed"] = True
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+    )
+    monkeypatch.setattr("sql_assistant.llm.client.httpx.Client", FakeHTTPClient)
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="gpt-4.1",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+            timeout_seconds=2.5,
+        ),
+    )
+
+    assert result.content == "SELECT 1"
+    assert seen_client["timeout"] == 2.5
+    assert seen_client["closed"] is True
+
+
 def test_send_chat_request_extracts_anthropic_content(
     session: Session,
     settings: Settings,

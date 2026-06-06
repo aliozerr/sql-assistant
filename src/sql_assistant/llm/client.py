@@ -40,7 +40,8 @@ def send_chat_request(
     url = _join_base_url(_resolve_base_url(connection), payload.path)
 
     owns_client = client is None
-    http_client = client or httpx.Client(timeout=30)
+    timeout_seconds = resolved_request.timeout_seconds or 30
+    http_client = client or httpx.Client(timeout=timeout_seconds)
     try:
         response = http_client.post(url, headers=payload.headers, json=payload.json_body)
         response.raise_for_status()

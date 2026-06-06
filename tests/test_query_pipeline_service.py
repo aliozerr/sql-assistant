@@ -62,11 +62,21 @@ def session() -> Generator[Session]:
         yield db_session
 
 
+@pytest.fixture(autouse=True)
+def disable_visualization_planner_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep query pipeline tests isolated from local visualization planner env."""
+
+    monkeypatch.setenv("VISUALIZATION_PLANNER_ENABLED", "false")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_RESULT_ROWS", "20")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_TOKENS", "700")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_TIMEOUT_SECONDS", "5")
+
+
 def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key")
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -171,6 +181,18 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         "summary": "LLM judge is disabled.",
         "recommended_action": "needs_review",
     }
+    assert result.metadata["visualization"] == {
+        "status": "table_only",
+        "chart_type": "table",
+        "confidence": 0.0,
+        "title": "Result table",
+        "reason": "Visualization planner fell back to a table.",
+        "encoding": {},
+        "sort": None,
+        "limits": {},
+        "validation_warnings": ["Visualization planner is disabled."],
+        "fallback_reason": "Visualization planner is disabled.",
+    }
     execution_metadata = result.metadata["sql_execution"]
     assert isinstance(execution_metadata, dict)
     assert execution_metadata["columns"] == ["country", "total_revenue"]
@@ -189,7 +211,11 @@ def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", llm_judge_enabled=True)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        llm_judge_enabled=True,
+        visualization_planner_enabled=False,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -268,11 +294,121 @@ def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(
     assert "TR" in seen_judge_prompts[0]
 
 
+def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=True,
+        visualization_planner_max_result_rows=1,
+    )
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE orders (
+                    id INTEGER PRIMARY KEY,
+                    country TEXT NOT NULL,
+                    revenue NUMERIC NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text("INSERT INTO orders (country, revenue) VALUES ('TR', 120), ('US', 80)")
+        )
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    seen_visualization_prompts: list[str] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if request.response_format == "json":
+            if "visualization planner" in request.messages[1].content:
+                seen_visualization_prompts.append(request.messages[1].content)
+                return LLMChatResult(
+                    content=(
+                        '{"status":"chart","chart_type":"bar","confidence":0.86,'
+                        '"title":"Revenue by country",'
+                        '"reason":"The result compares revenue by country.",'
+                        '"encoding":{"x":{"field":"country","type":"nominal"},'
+                        '"y":{"field":"revenue","type":"quantitative"}},'
+                        '"sort":{"field":"revenue","direction":"descending"},'
+                        '"limits":{"max_categories":10}}'
+                    )
+                )
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country, revenue FROM orders ORDER BY revenue DESC",'
+                    '"confidence":0.9,"explanation":"Lists revenue by country."}'
+                )
+            )
+        return LLMChatResult(content="TR has 120 total revenue.")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show revenue by country",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        send_llm_chat=fake_send_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["visualization"] == {
+        "status": "chart",
+        "chart_type": "bar",
+        "confidence": 0.86,
+        "title": "Revenue by country",
+        "reason": "The result compares revenue by country.",
+        "encoding": {
+            "x": {"field": "country", "type": "nominal"},
+            "y": {"field": "revenue", "type": "quantitative"},
+        },
+        "sort": {"field": "revenue", "direction": "descending"},
+        "limits": {"max_categories": 10},
+        "validation_warnings": [],
+        "fallback_reason": None,
+    }
+    assert seen_visualization_prompts
+    assert '"sample_row_limit": 1' in seen_visualization_prompts[0]
+    assert '"country": "TR"' in seen_visualization_prompts[0]
+    assert '"country": "US"' not in seen_visualization_prompts[0]
+    assert "sk-test-secret" not in seen_visualization_prompts[0]
+
+
 def test_run_sql_pipeline_skeleton_keeps_answer_when_llm_judge_fails(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", llm_judge_enabled=True)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        llm_judge_enabled=True,
+        visualization_planner_enabled=False,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -341,7 +477,7 @@ def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key")
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:

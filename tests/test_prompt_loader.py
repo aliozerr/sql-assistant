@@ -20,6 +20,15 @@ def test_load_prompt_reads_llm_judge_template() -> None:
     assert "advisory only" in prompt
 
 
+def test_load_prompt_reads_visualization_planner_template() -> None:
+    prompt = load_prompt(PromptName.VISUALIZATION_PLANNER)
+
+    assert "You are a SQL Assistant visualization planner" in prompt
+    assert "Return only one JSON object" in prompt
+    assert "{result_profile}" in prompt
+    assert "JavaScript" in prompt
+
+
 def test_render_prompt_fills_template_context() -> None:
     prompt = render_prompt(
         PromptName.SQL_GENERATION,

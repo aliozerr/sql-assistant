@@ -23,6 +23,19 @@ EMBEDDING_MODEL=text-embedding-bge-m3
 EMBEDDING_DIMENSIONS=1024
 ```
 
+LLM-guided visualization is default-disabled. To smoke test planner metadata,
+set:
+
+```env
+VISUALIZATION_PLANNER_ENABLED=true
+VISUALIZATION_PLANNER_MAX_RESULT_ROWS=20
+VISUALIZATION_PLANNER_MAX_TOKENS=700
+VISUALIZATION_PLANNER_TIMEOUT_SECONDS=5
+```
+
+Keep the visualization timeout short because chart planning runs after answer
+synthesis and should not hold up the chat response for long.
+
 ## 1. Health
 
 ```bash
@@ -188,7 +201,12 @@ Expected: the response contains both `user_message` and `assistant_message`.
 For successful read-only SQL runs, assistant metadata includes
 `query_pipeline_status`, `schema_source`, `schema_hash`, `memory_retrieval`,
 `conversation_context`, `sql_generation`, `sql_validation`, `query_safety`,
-`quality_judge`, `sql_execution_status`, and `sql_execution`.
+`quality_judge`, `visualization`, `sql_execution_status`, and `sql_execution`.
+
+With visualization disabled, `visualization.status` should be `table_only` with
+a disabled fallback reason. With visualization enabled, the metadata may contain
+`status=chart` only after backend validation of the planner JSON; invalid
+planner output should still return the chat answer and table fallback metadata.
 
 Capture the assistant message id:
 

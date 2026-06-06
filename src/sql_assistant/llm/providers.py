@@ -45,6 +45,7 @@ class LLMChatRequest:
     temperature: float = 0
     response_format: str | None = None
     max_tokens: int | None = None
+    timeout_seconds: float | None = None
 
 
 @dataclass(frozen=True)

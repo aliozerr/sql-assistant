@@ -1,0 +1,760 @@
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from math import isfinite
+from typing import Literal
+
+from sql_assistant.core.config import Settings
+from sql_assistant.llm.client import LLMClientError, send_chat_request
+from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMMessage
+from sql_assistant.platform.models import LLMProviderConnection
+from sql_assistant.prompts import PromptName, render_prompt
+
+VisualizationColumnType = Literal["quantitative", "temporal", "nominal", "boolean", "unknown"]
+VisualizationSuggestionType = Literal["table", "metric", "bar", "line", "pie", "donut", "histogram"]
+VisualizationPlannerStatus = Literal["chart", "table_only", "not_applicable", "error"]
+VisualizationSortDirection = Literal["ascending", "descending"]
+VisualizationCellValue = str | int | float | bool | None
+
+ALLOWED_VISUALIZATION_STATUSES = {"chart", "table_only", "not_applicable", "error"}
+ALLOWED_VISUALIZATION_CHART_TYPES = {"metric", "bar", "line", "pie", "donut", "histogram"}
+TABLE_VISUALIZATION_CHART_TYPE = "table"
+ALLOWED_VISUALIZATION_ENCODING_KEYS = {"x", "y", "series", "category", "value"}
+ALLOWED_VISUALIZATION_ENCODING_TYPES = {"nominal", "quantitative", "temporal", "boolean"}
+ALLOWED_VISUALIZATION_SORT_DIRECTIONS = {"ascending", "descending"}
+MAX_VISUALIZATION_TITLE_LENGTH = 120
+MAX_VISUALIZATION_REASON_LENGTH = 240
+DEFAULT_VISUALIZATION_SAMPLE_ROW_LIMIT = 20
+DEFAULT_VISUALIZATION_COLUMN_LIMIT = 12
+DEFAULT_VISUALIZATION_TEXT_LIMIT = 120
+DEFAULT_VISUALIZATION_CATEGORY_LIMIT = 10
+DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
+    "metric",
+    "bar",
+    "line",
+    "pie",
+    "donut",
+    "histogram",
+]
+VISUALIZATION_PLANNER_SYSTEM_PROMPT = "Return only the requested JSON object."
+
+VisualizationPlannerChatSender = Callable[
+    [LLMProviderConnection, Settings, LLMChatRequest],
+    LLMChatResult,
+]
+
+
+@dataclass(frozen=True)
+class VisualizationColumnProfile:
+    """Deterministic profile for one query result column."""
+
+    name: str
+    inferred_type: VisualizationColumnType
+    null_count: int
+    distinct_count: int
+    sample_values: list[VisualizationCellValue] = field(default_factory=list)
+    numeric_min: float | None = None
+    numeric_max: float | None = None
+
+
+@dataclass(frozen=True)
+class VisualizationSuggestion:
+    """Deterministic chart candidate derived from a result profile."""
+
+    chart_type: VisualizationSuggestionType
+    confidence: float
+    reason: str
+    fields: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class VisualizationResultProfile:
+    """Stable, JSON-safe planner input for bounded query results."""
+
+    row_count: int
+    sample_row_limit: int
+    columns: list[VisualizationColumnProfile]
+    sample_rows: list[dict[str, VisualizationCellValue]]
+    suggestions: list[VisualizationSuggestion]
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize the profile into the strict planner contract."""
+
+        return {
+            "row_count": self.row_count,
+            "sample_row_limit": self.sample_row_limit,
+            "columns": [
+                {
+                    "name": column.name,
+                    "inferred_type": column.inferred_type,
+                    "null_count": column.null_count,
+                    "distinct_count": column.distinct_count,
+                    "sample_values": column.sample_values,
+                    "numeric_min": column.numeric_min,
+                    "numeric_max": column.numeric_max,
+                }
+                for column in self.columns
+            ],
+            "sample_rows": self.sample_rows,
+            "suggestions": [
+                {
+                    "chart_type": suggestion.chart_type,
+                    "confidence": suggestion.confidence,
+                    "reason": suggestion.reason,
+                    "fields": suggestion.fields,
+                }
+                for suggestion in self.suggestions
+            ],
+            "warnings": self.warnings,
+        }
+
+
+@dataclass(frozen=True)
+class VisualizationEncodingField:
+    """Validated chart encoding field."""
+
+    field: str
+    type: VisualizationColumnType
+
+    def to_dict(self) -> dict[str, str]:
+        """Serialize an encoding field for frontend chart rendering."""
+
+        return {"field": self.field, "type": self.type}
+
+
+@dataclass(frozen=True)
+class VisualizationSort:
+    """Validated chart sort instruction."""
+
+    field: str
+    direction: VisualizationSortDirection
+
+    def to_dict(self) -> dict[str, str]:
+        """Serialize a sort instruction for frontend chart rendering."""
+
+        return {"field": self.field, "direction": self.direction}
+
+
+@dataclass(frozen=True)
+class VisualizationPlan:
+    """Backend-validated visualization planner decision."""
+
+    status: VisualizationPlannerStatus
+    chart_type: VisualizationSuggestionType
+    confidence: float
+    title: str
+    reason: str
+    encoding: dict[str, VisualizationEncodingField] = field(default_factory=dict)
+    sort: VisualizationSort | None = None
+    limits: dict[str, int] = field(default_factory=dict)
+    validation_warnings: list[str] = field(default_factory=list)
+    fallback_reason: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize the validated plan for assistant metadata and UI use."""
+
+        return {
+            "status": self.status,
+            "chart_type": self.chart_type,
+            "confidence": self.confidence,
+            "title": self.title,
+            "reason": self.reason,
+            "encoding": {
+                key: value.to_dict()
+                for key, value in sorted(self.encoding.items())
+            },
+            "sort": self.sort.to_dict() if self.sort is not None else None,
+            "limits": self.limits,
+            "validation_warnings": self.validation_warnings,
+            "fallback_reason": self.fallback_reason,
+        }
+
+
+@dataclass(frozen=True)
+class VisualizationPlannerContext:
+    """Bounded query result context used for visualization planning."""
+
+    question: str
+    sql_summary: str
+    columns: list[str]
+    rows: list[dict[str, object]]
+
+
+def profile_query_result(
+    *,
+    columns: list[str],
+    rows: list[dict[str, object]],
+    sample_row_limit: int = DEFAULT_VISUALIZATION_SAMPLE_ROW_LIMIT,
+    column_limit: int = DEFAULT_VISUALIZATION_COLUMN_LIMIT,
+    text_limit: int = DEFAULT_VISUALIZATION_TEXT_LIMIT,
+    category_limit: int = DEFAULT_VISUALIZATION_CATEGORY_LIMIT,
+) -> VisualizationResultProfile:
+    """Build a deterministic, bounded visualization profile for query results."""
+
+    normalized_columns = _bounded_columns(columns, column_limit=column_limit)
+    warnings: list[str] = []
+    if len(columns) > len(normalized_columns):
+        warnings.append(f"Profiled first {len(normalized_columns)} of {len(columns)} columns.")
+
+    bounded_row_limit = max(sample_row_limit, 0)
+    normalized_rows = [
+        _normalize_row(row, normalized_columns, text_limit=text_limit)
+        for row in rows[:bounded_row_limit]
+    ]
+    if len(rows) > len(normalized_rows):
+        warnings.append(f"Sampled first {len(normalized_rows)} of {len(rows)} rows.")
+
+    column_profiles = [
+        _profile_column(column, normalized_rows, category_limit=category_limit)
+        for column in normalized_columns
+    ]
+    suggestions = _build_suggestions(column_profiles, row_count=len(rows))
+    if not suggestions:
+        suggestions = [
+            VisualizationSuggestion(
+                chart_type="table",
+                confidence=1.0,
+                reason="Table fallback is safest for this result shape.",
+            )
+        ]
+
+    return VisualizationResultProfile(
+        row_count=len(rows),
+        sample_row_limit=bounded_row_limit,
+        columns=column_profiles,
+        sample_rows=normalized_rows,
+        suggestions=suggestions,
+        warnings=warnings,
+    )
+
+
+def run_visualization_planner(
+    *,
+    context: VisualizationPlannerContext,
+    llm_connection: LLMProviderConnection,
+    settings: Settings,
+    send_llm_chat: VisualizationPlannerChatSender = send_chat_request,
+) -> VisualizationPlan:
+    """Run the optional visualization planner with safe table fallback."""
+
+    profile = profile_query_result(
+        columns=context.columns,
+        rows=context.rows,
+        sample_row_limit=settings.visualization_planner_max_result_rows,
+    )
+    if not settings.visualization_planner_enabled:
+        return _fallback_plan("Visualization planner is disabled.")
+
+    allowed_chart_types = DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES
+    prompt = render_visualization_planner_prompt(
+        question=context.question,
+        sql_summary=context.sql_summary,
+        profile=profile,
+        allowed_chart_types=allowed_chart_types,
+    )
+    try:
+        planner_response = send_llm_chat(
+            llm_connection,
+            settings,
+            LLMChatRequest(
+                model="",
+                messages=[
+                    LLMMessage(role="system", content=VISUALIZATION_PLANNER_SYSTEM_PROMPT),
+                    LLMMessage(role="user", content=prompt),
+                ],
+                temperature=0,
+                response_format="json",
+                max_tokens=settings.visualization_planner_max_tokens,
+                timeout_seconds=settings.visualization_planner_timeout_seconds,
+            ),
+        )
+    except LLMClientError:
+        return _fallback_plan("Visualization planner provider request failed.")
+
+    return parse_visualization_planner_response(
+        planner_response.content,
+        profile=profile,
+        allowed_chart_types=allowed_chart_types,
+    )
+
+
+def render_visualization_planner_prompt(
+    *,
+    question: str,
+    sql_summary: str,
+    profile: VisualizationResultProfile,
+    allowed_chart_types: list[str] | None = None,
+) -> str:
+    """Render the visualization planner prompt with the deterministic profile."""
+
+    return render_prompt(
+        PromptName.VISUALIZATION_PLANNER,
+        {
+            "question": question,
+            "sql_summary": sql_summary,
+            "allowed_chart_types": _json_dump(
+                allowed_chart_types or DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES
+            ),
+            "result_profile": _json_dump(profile.to_dict()),
+        },
+    )
+
+
+def parse_visualization_planner_response(
+    response_text: str,
+    *,
+    profile: VisualizationResultProfile,
+    allowed_chart_types: list[str] | None = None,
+) -> VisualizationPlan:
+    """Parse and validate a visualization planner JSON response."""
+
+    try:
+        payload = json.loads(_strip_fenced_json(response_text))
+    except json.JSONDecodeError:
+        return _fallback_plan("Planner response was not valid JSON.")
+
+    if not isinstance(payload, dict):
+        return _fallback_plan("Planner response was not a JSON object.")
+
+    validation_error = _validate_visualization_payload(
+        payload,
+        profile=profile,
+        allowed_chart_types=allowed_chart_types,
+    )
+    if validation_error is not None:
+        return _fallback_plan(validation_error)
+
+    encoding = _parse_encoding(payload["encoding"])
+    sort = _parse_sort(payload["sort"])
+    return VisualizationPlan(
+        status=payload["status"],
+        chart_type=payload["chart_type"],
+        confidence=round(float(payload["confidence"]), 4),
+        title=_bounded_text(str(payload["title"]), MAX_VISUALIZATION_TITLE_LENGTH),
+        reason=_bounded_text(str(payload["reason"]), MAX_VISUALIZATION_REASON_LENGTH),
+        encoding=encoding,
+        sort=sort,
+        limits=_parse_limits(payload["limits"]),
+        validation_warnings=[],
+        fallback_reason=None,
+    )
+
+
+def _bounded_columns(columns: list[str], *, column_limit: int) -> list[str]:
+    seen_columns: set[str] = set()
+    bounded_columns: list[str] = []
+    for raw_column in columns:
+        column = str(raw_column)
+        if column in seen_columns:
+            continue
+        seen_columns.add(column)
+        bounded_columns.append(column)
+        if len(bounded_columns) >= max(column_limit, 0):
+            break
+    return bounded_columns
+
+
+def _normalize_row(
+    row: Mapping[str, object],
+    columns: Iterable[str],
+    *,
+    text_limit: int,
+) -> dict[str, VisualizationCellValue]:
+    return {
+        column: _normalize_cell(row.get(column), text_limit=text_limit)
+        for column in columns
+    }
+
+
+def _normalize_cell(value: object, *, text_limit: int) -> VisualizationCellValue:
+    if value is None or isinstance(value, bool | int):
+        return value
+    if isinstance(value, float):
+        return value if isfinite(value) else None
+    if isinstance(value, date | datetime):
+        return value.isoformat()
+    text = str(value)
+    if len(text) <= text_limit:
+        return text
+    return f"{text[: max(text_limit - 3, 0)]}..."
+
+
+def _profile_column(
+    column: str,
+    rows: list[dict[str, VisualizationCellValue]],
+    *,
+    category_limit: int,
+) -> VisualizationColumnProfile:
+    values = [row.get(column) for row in rows]
+    non_null_values = [value for value in values if value is not None]
+    numeric_values = [
+        float(value)
+        for value in non_null_values
+        if isinstance(value, int | float) and not isinstance(value, bool)
+    ]
+    inferred_type = _infer_column_type(non_null_values)
+    sample_values = _sample_distinct_values(non_null_values, category_limit=category_limit)
+    return VisualizationColumnProfile(
+        name=column,
+        inferred_type=inferred_type,
+        null_count=len(values) - len(non_null_values),
+        distinct_count=len({str(value) for value in non_null_values}),
+        sample_values=sample_values,
+        numeric_min=min(numeric_values) if numeric_values else None,
+        numeric_max=max(numeric_values) if numeric_values else None,
+    )
+
+
+def _infer_column_type(values: Sequence[VisualizationCellValue]) -> VisualizationColumnType:
+    if not values:
+        return "unknown"
+    if all(isinstance(value, bool) for value in values):
+        return "boolean"
+    if all(isinstance(value, int | float) and not isinstance(value, bool) for value in values):
+        return "quantitative"
+    if all(isinstance(value, str) and _looks_temporal(value) for value in values):
+        return "temporal"
+    if all(isinstance(value, str | bool | int | float) for value in values):
+        return "nominal"
+    return "unknown"
+
+
+def _looks_temporal(value: str) -> bool:
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
+def _sample_distinct_values(
+    values: Sequence[VisualizationCellValue],
+    *,
+    category_limit: int,
+) -> list[VisualizationCellValue]:
+    samples: list[VisualizationCellValue] = []
+    seen_values: set[str] = set()
+    for value in values:
+        key = str(value)
+        if key in seen_values:
+            continue
+        seen_values.add(key)
+        samples.append(value)
+        if len(samples) >= max(category_limit, 0):
+            break
+    return samples
+
+
+def _build_suggestions(
+    columns: list[VisualizationColumnProfile],
+    *,
+    row_count: int,
+) -> list[VisualizationSuggestion]:
+    if row_count == 0 or not columns:
+        return [
+            VisualizationSuggestion(
+                chart_type="table",
+                confidence=1.0,
+                reason="Empty or columnless results should stay as a table.",
+            )
+        ]
+
+    quantitative_columns = [
+        column for column in columns if column.inferred_type == "quantitative"
+    ]
+    temporal_columns = [column for column in columns if column.inferred_type == "temporal"]
+    categorical_columns = [
+        column
+        for column in columns
+        if column.inferred_type in {"nominal", "boolean"} and column.distinct_count <= 10
+    ]
+    suggestions: list[VisualizationSuggestion] = []
+
+    if row_count == 1 and 1 <= len(quantitative_columns) <= 3:
+        suggestions.append(
+            VisualizationSuggestion(
+                chart_type="metric",
+                confidence=0.9,
+                reason="Single-row quantitative results are suitable for KPI metrics.",
+                fields={"values": ",".join(column.name for column in quantitative_columns)},
+            )
+        )
+    if temporal_columns and quantitative_columns:
+        suggestions.append(
+            VisualizationSuggestion(
+                chart_type="line",
+                confidence=0.82,
+                reason="Temporal and quantitative fields support a trend chart.",
+                fields={"x": temporal_columns[0].name, "y": quantitative_columns[0].name},
+            )
+        )
+    if categorical_columns and quantitative_columns and row_count > 1:
+        suggestions.append(
+            VisualizationSuggestion(
+                chart_type="bar",
+                confidence=0.8,
+                reason="Categorical and quantitative fields support comparison.",
+                fields={"x": categorical_columns[0].name, "y": quantitative_columns[0].name},
+            )
+        )
+        if categorical_columns[0].distinct_count <= 7:
+            suggestions.append(
+                VisualizationSuggestion(
+                    chart_type="donut",
+                    confidence=0.62,
+                    reason="A small category count can support a share chart.",
+                    fields={
+                        "category": categorical_columns[0].name,
+                        "value": quantitative_columns[0].name,
+                    },
+                )
+            )
+    if len(columns) == 1 and quantitative_columns and row_count > 1:
+        suggestions.append(
+            VisualizationSuggestion(
+                chart_type="histogram",
+                confidence=0.7,
+                reason="A single quantitative field can support a distribution view.",
+                fields={"value": quantitative_columns[0].name},
+            )
+        )
+
+    suggestions.append(
+        VisualizationSuggestion(
+            chart_type="table",
+            confidence=0.55,
+            reason="Table fallback remains available for exact result inspection.",
+        )
+    )
+    return suggestions
+
+
+def _strip_fenced_json(response_text: str) -> str:
+    stripped_response = response_text.strip()
+    fenced_match = re.fullmatch(
+        r"```(?:json)?\s*(?P<payload>.*?)\s*```",
+        stripped_response,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    if fenced_match is None:
+        return stripped_response
+    return fenced_match.group("payload").strip()
+
+
+def _json_dump(value: object) -> str:
+    return json.dumps(value, sort_keys=True)
+
+
+def _validate_visualization_payload(
+    payload: dict[str, object],
+    *,
+    profile: VisualizationResultProfile,
+    allowed_chart_types: list[str] | None,
+) -> str | None:
+    expected_keys = {
+        "status",
+        "chart_type",
+        "confidence",
+        "title",
+        "reason",
+        "encoding",
+        "sort",
+        "limits",
+    }
+    payload_keys = set(payload)
+    missing_keys = sorted(expected_keys - payload_keys)
+    if missing_keys:
+        return f"Planner response was missing required fields: {', '.join(missing_keys)}."
+    extra_keys = sorted(payload_keys - expected_keys)
+    if extra_keys:
+        return f"Planner response included unsupported fields: {', '.join(extra_keys)}."
+
+    status = payload["status"]
+    if status not in ALLOWED_VISUALIZATION_STATUSES:
+        return "Planner response included an unsupported status."
+
+    chart_type = payload["chart_type"]
+    renderable_chart_types = set(
+        allowed_chart_types or DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES
+    ) & ALLOWED_VISUALIZATION_CHART_TYPES
+    if status == "chart" and chart_type not in renderable_chart_types:
+        return "Chart planner responses must use a renderable chart type."
+    if status != "chart" and chart_type != TABLE_VISUALIZATION_CHART_TYPE:
+        return "Non-chart planner responses must use the table chart type."
+
+    confidence = payload["confidence"]
+    if isinstance(confidence, bool) or not isinstance(confidence, int | float):
+        return "Planner response confidence was not a number."
+    if not 0 <= float(confidence) <= 1:
+        return "Planner response confidence was outside the allowed range."
+
+    for key in ("title", "reason"):
+        value = payload[key]
+        if not isinstance(value, str) or not value.strip():
+            return f"Planner response {key} must be a non-empty string."
+        if _contains_unsafe_text(value):
+            return f"Planner response {key} included unsafe text."
+
+    encoding_error = _validate_encoding(payload["encoding"], profile=profile)
+    if encoding_error is not None:
+        return encoding_error
+
+    sort_error = _validate_sort(payload["sort"], profile=profile)
+    if sort_error is not None:
+        return sort_error
+
+    limits_error = _validate_limits(payload["limits"])
+    if limits_error is not None:
+        return limits_error
+
+    return None
+
+
+def _validate_encoding(
+    value: object,
+    *,
+    profile: VisualizationResultProfile,
+) -> str | None:
+    if not isinstance(value, dict):
+        return "Planner response encoding must be an object."
+    extra_keys = sorted(set(value) - ALLOWED_VISUALIZATION_ENCODING_KEYS)
+    if extra_keys:
+        return f"Planner response encoding included unsupported keys: {', '.join(extra_keys)}."
+
+    profile_columns = {column.name: column.inferred_type for column in profile.columns}
+    for key, encoding_value in value.items():
+        if not isinstance(key, str):
+            return "Planner response encoding keys must be strings."
+        if not isinstance(encoding_value, dict):
+            return "Planner response encoding entries must be objects."
+        encoding_keys = set(encoding_value)
+        if encoding_keys != {"field", "type"}:
+            return "Planner response encoding entries must include exactly field and type."
+        field_name = encoding_value["field"]
+        if not isinstance(field_name, str) or field_name not in profile_columns:
+            return "Planner response referenced an unknown result field."
+        field_type = encoding_value["type"]
+        if field_type not in ALLOWED_VISUALIZATION_ENCODING_TYPES:
+            return "Planner response included an unsupported encoding type."
+        if field_type != profile_columns[field_name]:
+            return "Planner response encoding type did not match the result profile."
+        if key in {"y", "value"} and field_type != "quantitative":
+            return "Planner response measure encodings must be quantitative."
+
+    return None
+
+
+def _validate_sort(
+    value: object,
+    *,
+    profile: VisualizationResultProfile,
+) -> str | None:
+    if value == {}:
+        return None
+    if not isinstance(value, dict):
+        return "Planner response sort must be an object."
+    if set(value) != {"field", "direction"}:
+        return "Planner response sort must include exactly field and direction."
+    field_name = value["field"]
+    profile_column_names = {column.name for column in profile.columns}
+    if not isinstance(field_name, str) or field_name not in profile_column_names:
+        return "Planner response sort referenced an unknown result field."
+    if value["direction"] not in ALLOWED_VISUALIZATION_SORT_DIRECTIONS:
+        return "Planner response sort included an unsupported direction."
+    return None
+
+
+def _validate_limits(value: object) -> str | None:
+    if not isinstance(value, dict):
+        return "Planner response limits must be an object."
+    allowed_keys = {"max_categories"}
+    extra_keys = sorted(set(value) - allowed_keys)
+    if extra_keys:
+        return f"Planner response limits included unsupported keys: {', '.join(extra_keys)}."
+    max_categories = value.get("max_categories")
+    if max_categories is None:
+        return None
+    if isinstance(max_categories, bool) or not isinstance(max_categories, int):
+        return "Planner response max_categories must be an integer."
+    if not 1 <= max_categories <= DEFAULT_VISUALIZATION_CATEGORY_LIMIT:
+        return "Planner response max_categories was outside the allowed range."
+    return None
+
+
+def _parse_encoding(value: object) -> dict[str, VisualizationEncodingField]:
+    if not isinstance(value, dict):
+        return {}
+    encoding: dict[str, VisualizationEncodingField] = {}
+    for key, encoding_value in value.items():
+        if not isinstance(key, str) or not isinstance(encoding_value, dict):
+            continue
+        field_name = encoding_value.get("field")
+        field_type = encoding_value.get("type")
+        if isinstance(field_name, str) and field_type in ALLOWED_VISUALIZATION_ENCODING_TYPES:
+            encoding[key] = VisualizationEncodingField(
+                field=field_name,
+                type=field_type,
+            )
+    return encoding
+
+
+def _parse_sort(value: object) -> VisualizationSort | None:
+    if not isinstance(value, dict) or value == {}:
+        return None
+    field_name = value.get("field")
+    direction = value.get("direction")
+    if isinstance(field_name, str) and direction in ALLOWED_VISUALIZATION_SORT_DIRECTIONS:
+        return VisualizationSort(field=field_name, direction=direction)
+    return None
+
+
+def _parse_limits(value: object) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    max_categories = value.get("max_categories")
+    if isinstance(max_categories, int) and not isinstance(max_categories, bool):
+        return {"max_categories": max_categories}
+    return {}
+
+
+def _fallback_plan(reason: str) -> VisualizationPlan:
+    return VisualizationPlan(
+        status="table_only",
+        chart_type="table",
+        confidence=0.0,
+        title="Result table",
+        reason="Visualization planner fell back to a table.",
+        encoding={},
+        sort=None,
+        limits={},
+        validation_warnings=[reason],
+        fallback_reason=reason,
+    )
+
+
+def _bounded_text(value: str, max_length: int) -> str:
+    stripped_value = value.strip()
+    if len(stripped_value) <= max_length:
+        return stripped_value
+    return stripped_value[: max(max_length - 3, 0)].rstrip() + "..."
+
+
+def _contains_unsafe_text(value: str) -> bool:
+    lowered_value = value.lower()
+    unsafe_patterns = (
+        "<script",
+        "</script",
+        "javascript:",
+        "function(",
+        "=>",
+        "document.",
+        "window.",
+        "<iframe",
+        "<svg",
+    )
+    return any(pattern in lowered_value for pattern in unsafe_patterns)
