@@ -1,8 +1,11 @@
-import { Check, X } from "lucide-react";
+import { useState } from "react";
+
+import { Check, Copy, X } from "lucide-react";
 
 import type {
   DatabaseConnection,
   QueryMemoryCandidate,
+  QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
 } from "./types";
 
@@ -13,8 +16,10 @@ type MemoryReviewPanelProps = {
   isLoading: boolean;
   reviewingCandidateIds: string[];
   selectedDatabaseConnectionId: string;
+  selectedReviewFilter: QueryMemoryReviewFilter;
   selectedStatus: QueryMemoryCandidateStatus | "all";
   onDatabaseConnectionChange: (connectionId: string) => void;
+  onReviewFilterChange: (reviewFilter: QueryMemoryReviewFilter) => void;
   onReviewCandidate: (candidate: QueryMemoryCandidate, status: QueryMemoryCandidateStatus) => void;
   onStatusChange: (status: QueryMemoryCandidateStatus | "all") => void;
 };
@@ -26,14 +31,27 @@ export function MemoryReviewPanel({
   isLoading,
   reviewingCandidateIds,
   selectedDatabaseConnectionId,
+  selectedReviewFilter,
   selectedStatus,
   onDatabaseConnectionChange,
+  onReviewFilterChange,
   onReviewCandidate,
   onStatusChange,
 }: MemoryReviewPanelProps) {
+  const [copiedCandidateId, setCopiedCandidateId] = useState<string | null>(null);
   const selectedDatabaseName =
     databaseConnections.find((connection) => connection.id === selectedDatabaseConnectionId)
       ?.name ?? "All databases";
+
+  function copyCandidateSql(candidate: QueryMemoryCandidate): void {
+    if (!navigator.clipboard) {
+      return;
+    }
+    void navigator.clipboard.writeText(candidate.sql).then(() => {
+      setCopiedCandidateId(candidate.id);
+      window.setTimeout(() => setCopiedCandidateId(null), 1600);
+    });
+  }
 
   return (
     <section className="memory-section" id="memory" aria-label="Query memory review">
@@ -74,6 +92,21 @@ export function MemoryReviewPanel({
             <option value="all">All</option>
           </select>
         </label>
+        <label>
+          Queue
+          <select
+            onChange={(event) =>
+              onReviewFilterChange(event.target.value as QueryMemoryReviewFilter)
+            }
+            value={selectedReviewFilter}
+          >
+            <option value="all">All signals</option>
+            <option value="approval_candidate">Ready to approve</option>
+            <option value="needs_review">Needs review</option>
+            <option value="rejection_candidate">Likely reject</option>
+            <option value="approved_needs_review">Approved at risk</option>
+          </select>
+        </label>
       </div>
 
       {error ? <p className="form-error">{error}</p> : null}
@@ -104,7 +137,17 @@ export function MemoryReviewPanel({
             <details className="memory-details">
               <summary>SQL and answer</summary>
               <div>
-                <strong>SQL</strong>
+                <div className="memory-details-heading">
+                  <strong>SQL</strong>
+                  <button
+                    className="ghost-button compact"
+                    onClick={() => copyCandidateSql(candidate)}
+                    type="button"
+                  >
+                    <Copy size={14} />
+                    {copiedCandidateId === candidate.id ? "Copied" : "Copy"}
+                  </button>
+                </div>
                 <pre>{candidate.sql}</pre>
               </div>
               <div>
@@ -137,6 +180,11 @@ export function MemoryReviewPanel({
               <div>
                 <span>Feedback</span>
                 <strong>{formatFeedbackSummary(candidate.feedback_summary)}</strong>
+              </div>
+              <div>
+                <span>Health</span>
+                <strong>{formatMemoryHealth(candidate.review_metadata).label}</strong>
+                <small>{formatMemoryHealth(candidate.review_metadata).hint}</small>
               </div>
               <div className="memory-recommendation-cell">
                 <span>Recommendation</span>
@@ -211,6 +259,49 @@ type ReviewRecommendationDisplay = {
   hint: string;
   label: string;
 };
+
+function formatMemoryHealth(metadata: Record<string, unknown>): ReviewRecommendationDisplay {
+  const health =
+    typeof metadata.health === "object" &&
+    metadata.health !== null &&
+    !Array.isArray(metadata.health)
+      ? (metadata.health as Record<string, unknown>)
+      : null;
+  if (health === null) {
+    return {
+      label: "unknown",
+      hint: "Health has not been computed for this memory.",
+    };
+  }
+
+  const status = typeof health.status === "string" ? health.status : "unknown";
+  const reasons = Array.isArray(health.reasons)
+    ? health.reasons.filter((reason): reason is string => typeof reason === "string")
+    : [];
+  return {
+    label: status.replaceAll("_", " "),
+    hint: reasons.length > 0 ? formatRecommendationReasons(reasons) : memoryHealthHint(status),
+  };
+}
+
+function memoryHealthHint(status: string): string {
+  if (status === "healthy") {
+    return "No review pressure detected.";
+  }
+  if (status === "stale_schema") {
+    return "Schema hash changed since approval.";
+  }
+  if (status === "negative_feedback") {
+    return "Negative feedback exists for the answer.";
+  }
+  if (status === "judge_warning") {
+    return "Judge metadata asks for attention.";
+  }
+  if (status === "quality_warning") {
+    return "Deterministic quality checks ask for attention.";
+  }
+  return "Not enough health evidence is available.";
+}
 
 function formatReviewRecommendation(metadata: Record<string, unknown>): ReviewRecommendationDisplay {
   const recommendation =

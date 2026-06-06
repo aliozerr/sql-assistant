@@ -15,13 +15,13 @@ uv run sql-assistant
 Start the frontend:
 
 ```bash
-npm --prefix frontend run dev -- --host 127.0.0.1 --port 5174
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173
 ```
 
 Open:
 
 ```text
-http://127.0.0.1:5174
+http://127.0.0.1:5173
 ```
 
 ## Authentication
@@ -61,6 +61,35 @@ Expected:
 - Same user cannot create duplicate workspace slugs.
 - Different users can create the same workspace name/slug.
 - Workspace delete updates the UI without a full page reload.
+
+## Workspace Access
+
+1. Sign in as a workspace owner or admin.
+2. Open the Workspace access section.
+3. Create an invitation for an email address with the `member` role.
+4. Create a second invitation with the `admin` role if available.
+5. Confirm the one-time invitation link appears after creation and can be
+   copied.
+6. Confirm pending invitations show email, role, status, and expiration.
+7. Revoke a pending invitation.
+8. Open a valid invitation link in another browser session.
+9. For an existing account, sign in from the invite screen and confirm the
+   accepted workspace becomes selected.
+10. For a new account, register and verify email from the invite screen, then
+    confirm the accepted workspace becomes selected.
+11. While signed in as a different email address, open the invitation link and
+    confirm the app asks you to sign out and use the invited email before
+    accepting the invite.
+12. Sign in as a non-admin member and revisit the workspace area.
+
+Expected:
+
+- Role selection is explicit and limited to `member` or `admin`.
+- `owner` is not offered as an invite role.
+- Raw invitation tokens appear only immediately after create.
+- Revoked or expired invitations cannot be accepted.
+- Invitation links cannot be silently accepted by a different signed-in email.
+- Non-admin members cannot see or use workspace access management actions.
 
 ## Connections
 
@@ -139,6 +168,8 @@ Expected:
 
 - New sessions appear in the list.
 - Selected session details render on the right.
+- Non-admin members can use admin-created workspace LLM/database connections in
+  chat, but they cannot manage those connections from Connections or Metadata.
 - If LLM/database setup is incomplete, setup requirements are shown.
 - Enter sends the message; Shift+Enter keeps a new line in the input.
 - Successful responses show structured result metadata when available.
@@ -157,18 +188,25 @@ Expected:
 1. Open the Memory section after at least one successful chat query.
 2. Filter by database connection.
 3. Filter by candidate, approved, rejected, and all statuses.
-4. Open SQL and answer details for a candidate.
-5. Confirm feedback summary is visible when the source assistant answer has
+4. Filter by review queue: Ready to approve, Needs review, Likely reject, and
+   Approved at risk.
+5. Open SQL and answer details for a candidate.
+6. Copy generated SQL from the details section.
+7. Confirm feedback summary is visible when the source assistant answer has
    Useful, Neutral, or Not useful feedback.
-6. Confirm recommendation label and review hint explain what to inspect before
+8. Confirm recommendation label and review hint explain what to inspect before
    approval.
-7. Approve a candidate.
-8. Reject another candidate if available.
+9. Approve a candidate.
+10. Reject another candidate if available.
 
 Expected:
 
 - Candidate rows show question, SQL hash, schema hash, confidence, row count,
-- duration, feedback summary, and advisory recommendation.
+- duration, health, feedback summary, and advisory recommendation.
+- Queue filters narrow the list without changing memory status.
+- Health can show healthy, stale schema, negative feedback, judge warning,
+  quality warning, safety warning, or unknown.
+- SQL copy copies the generated memory SQL.
 - Approved/rejected rows update without a full page reload.
 - Review actions create audit log entries.
 

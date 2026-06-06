@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Self
 from uuid import UUID
 
@@ -30,6 +31,66 @@ class WorkspaceResponse(BaseModel):
     name: str
     slug: str
     role: WorkspaceRole
+
+
+class WorkspaceInvitationCreateRequest(BaseModel):
+    """Payload for inviting a user to a workspace."""
+
+    email: str = Field(min_length=3, max_length=320)
+    role: WorkspaceRole = WorkspaceRole.MEMBER
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        """Normalize invitation email addresses."""
+
+        normalized_value = value.strip().lower()
+        if "@" not in normalized_value:
+            raise ValueError("Invitation email must be valid.")
+        return normalized_value
+
+    @field_validator("role")
+    @classmethod
+    def reject_owner_role(cls, value: WorkspaceRole) -> WorkspaceRole:
+        """Prevent invitations from assigning workspace ownership."""
+
+        if value == WorkspaceRole.OWNER:
+            raise ValueError("Workspace owner role cannot be assigned by invitation.")
+        return value
+
+
+class WorkspaceInvitationResponse(BaseModel):
+    """Workspace invitation fields returned to workspace admins."""
+
+    id: UUID
+    workspace_id: UUID
+    email: str
+    role: WorkspaceRole
+    status: str
+    expires_at: datetime
+    accepted_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    invitation_token: str | None = None
+
+
+class WorkspaceInvitationPublicResponse(BaseModel):
+    """Public, secretless invitation details for onboarding screens."""
+
+    workspace_id: UUID
+    workspace_name: str
+    email: str
+    role: WorkspaceRole
+    status: str
+    expires_at: datetime
+
+
+class WorkspaceInvitationAcceptResponse(BaseModel):
+    """Response returned after accepting a workspace invitation."""
+
+    workspace: WorkspaceResponse
+    invitation: WorkspaceInvitationResponse
 
 
 class ChatSessionCreateRequest(BaseModel):
@@ -152,6 +213,16 @@ class QueryMemoryCandidateReviewRequest(BaseModel):
     review_note: str | None = Field(default=None, max_length=1000)
 
 
+class QueryMemoryReviewFilter(StrEnum):
+    """Review queue filters derived from query memory recommendation metadata."""
+
+    ALL = "all"
+    NEEDS_REVIEW = "needs_review"
+    APPROVAL_CANDIDATE = "approval_candidate"
+    REJECTION_CANDIDATE = "rejection_candidate"
+    APPROVED_NEEDS_REVIEW = "approved_needs_review"
+
+
 class QueryMemoryCandidateResponse(BaseModel):
     """Query memory candidate fields returned for review workflows."""
 
@@ -239,6 +310,15 @@ class LLMProviderConnectionResponse(BaseModel):
     updated_at: datetime
 
 
+class LLMProviderConnectionSelectorResponse(BaseModel):
+    """Member-safe LLM provider fields used for chat selection."""
+
+    id: UUID
+    name: str
+    provider_type: LLMProviderType
+    is_active: bool
+
+
 class LLMProviderConnectionTestResponse(BaseModel):
     """LLM provider connection health check result returned by test endpoints."""
 
@@ -290,6 +370,15 @@ class DatabaseConnectionResponse(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+
+class DatabaseConnectionSelectorResponse(BaseModel):
+    """Member-safe database connection fields used for chat selection."""
+
+    id: UUID
+    name: str
+    provider_type: DatabaseProviderType
+    is_active: bool
 
 
 class DatabaseConnectionTestResponse(BaseModel):

@@ -692,6 +692,29 @@ h3 {
   color: var(--text);
 }
 
+.invitation-summary {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid var(--success-border);
+  border-radius: 4px;
+  background: var(--success-surface);
+  color: var(--success-text);
+}
+
+.invitation-summary strong,
+.invitation-summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.invitation-summary span {
+  font-size: 0.86rem;
+  font-weight: 750;
+}
+
 .local-code {
   display: flex;
   align-items: center;
@@ -1400,6 +1423,116 @@ h3 {
 
 .access-notice p {
   margin: 0;
+}
+
+.workspace-access-section {
+  margin-bottom: 18px;
+}
+
+.workspace-access-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 0.45fr) minmax(0, 0.55fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.workspace-invite-fields {
+  grid-template-columns: minmax(220px, 1fr) minmax(140px, 0.35fr);
+}
+
+.workspace-invite-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.workspace-invitation-list {
+  display: grid;
+  max-height: clamp(220px, calc(100vh - 300px), 560px);
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 6px 2px 0;
+  scrollbar-gutter: stable;
+}
+
+.workspace-invitation-list article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 58px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-translucent);
+}
+
+.workspace-invitation-list .workspace-invitation-actionable {
+  grid-template-columns: minmax(0, 1fr) auto 34px;
+}
+
+.workspace-invitation-list article[data-status="accepted"],
+.workspace-invitation-list article[data-status="revoked"],
+.workspace-invitation-list article[data-status="expired"] {
+  min-height: 50px;
+  background: var(--surface);
+}
+
+.workspace-invitation-list article > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.workspace-invitation-list strong,
+.workspace-invitation-list small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-invitation-list small {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+
+.workspace-invitation-status {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  justify-content: center;
+  min-width: 76px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.workspace-invitation-status.pending {
+  border-color: rgb(245 158 11 / 38%);
+  background: rgb(245 158 11 / 10%);
+  color: var(--warning-text);
+}
+
+.workspace-invitation-status.accepted {
+  border-color: var(--success-border);
+  background: var(--success-surface);
+  color: var(--success-text);
+}
+
+.workspace-invitation-status.revoked,
+.workspace-invitation-status.expired {
+  border-color: var(--danger-border);
+  background: var(--danger-surface);
+  color: var(--danger-text);
 }
 
 .connection-list-compact {
@@ -2581,7 +2714,7 @@ h3 {
 
 .memory-toolbar {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(160px, 220px);
+  grid-template-columns: minmax(220px, 1fr) minmax(160px, 220px) minmax(190px, 260px);
   gap: 12px;
   margin-bottom: 18px;
   padding: 14px;
@@ -2722,6 +2855,13 @@ h3 {
   display: grid;
   gap: 8px;
   padding: 0 12px 12px;
+}
+
+.memory-details-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .memory-details pre {
@@ -2939,6 +3079,7 @@ h3 {
 
   .workspace-layout,
   .connection-grid,
+  .workspace-access-grid,
   .metadata-grid,
   .audit-list article,
   .memory-toolbar,

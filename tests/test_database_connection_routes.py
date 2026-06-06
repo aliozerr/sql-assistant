@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +14,14 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.models import AuditLog, DatabaseRoutineSnapshot, DatabaseSchemaSnapshot
+from sql_assistant.platform.models import (
+    AuditLog,
+    DatabaseRoutineSnapshot,
+    DatabaseSchemaSnapshot,
+    User,
+    WorkspaceMember,
+    WorkspaceRole,
+)
 
 
 @pytest.fixture
@@ -82,6 +90,26 @@ def create_workspace(client: TestClient, token: str, name: str) -> dict[str, str
         headers=auth_headers(token),
     )
     return dict(response.json())
+
+
+def add_workspace_member(
+    session: Session,
+    *,
+    workspace_id: str,
+    user_email: str,
+    role: WorkspaceRole = WorkspaceRole.MEMBER,
+) -> None:
+    """Add an existing test user to a workspace with the given role."""
+
+    user = session.query(User).filter_by(email=user_email).one()
+    session.add(
+        WorkspaceMember(
+            workspace_id=UUID(workspace_id),
+            user_id=user.id,
+            role=role,
+        ),
+    )
+    session.commit()
 
 
 def test_create_database_connection_requires_authentication(client: TestClient) -> None:
@@ -412,8 +440,69 @@ def test_list_database_connections_returns_workspace_connections(client: TestCli
 
     assert response.status_code == 200
     assert [connection["name"] for connection in response.json()] == ["Production DB"]
+    assert response.json()[0]["database_name"] == "analytics"
+    assert "host" in response.json()[0]
+    assert "connection_options" in response.json()[0]
     assert "password" not in response.json()[0]
     assert "encrypted_password" not in response.json()[0]
+
+
+def test_list_database_connections_allows_workspace_member(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, "ada@example.com")
+    member_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, owner_token, "Ada Analytics")
+    client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Production DB",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+        },
+        headers=auth_headers(owner_token),
+    )
+    add_workspace_member(
+        session,
+        workspace_id=workspace["id"],
+        user_email="grace@example.com",
+    )
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/database-connections",
+        headers=auth_headers(member_token),
+    )
+
+    assert response.status_code == 200
+    assert [connection["name"] for connection in response.json()] == ["Production DB"]
+    assert set(response.json()[0]) == {"id", "name", "provider_type", "is_active"}
+
+
+def test_create_database_connection_rejects_workspace_member(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, "ada@example.com")
+    member_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, owner_token, "Ada Analytics")
+    add_workspace_member(
+        session,
+        workspace_id=workspace["id"],
+        user_email="grace@example.com",
+    )
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/database-connections",
+        json={
+            "name": "Production DB",
+            "provider_type": "postgresql",
+            "database_name": "analytics",
+        },
+        headers=auth_headers(member_token),
+    )
+
+    assert response.status_code == 403
 
 
 def test_create_database_connection_rejects_workspace_non_member(client: TestClient) -> None:

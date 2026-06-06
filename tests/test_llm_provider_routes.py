@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +14,7 @@ from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.llm_provider_test_service import LLMProviderTestResult
-from sql_assistant.platform.models import AuditLog
+from sql_assistant.platform.models import AuditLog, User, WorkspaceMember, WorkspaceRole
 
 
 @pytest.fixture
@@ -82,6 +83,26 @@ def create_workspace(client: TestClient, token: str, name: str) -> dict[str, str
         headers=auth_headers(token),
     )
     return dict(response.json())
+
+
+def add_workspace_member(
+    session: Session,
+    *,
+    workspace_id: str,
+    user_email: str,
+    role: WorkspaceRole = WorkspaceRole.MEMBER,
+) -> None:
+    """Add an existing test user to a workspace with the given role."""
+
+    user = session.query(User).filter_by(email=user_email).one()
+    session.add(
+        WorkspaceMember(
+            workspace_id=UUID(workspace_id),
+            user_id=user.id,
+            role=role,
+        ),
+    )
+    session.commit()
 
 
 def test_create_llm_provider_connection_requires_authentication(client: TestClient) -> None:
@@ -342,8 +363,71 @@ def test_list_llm_provider_connections_returns_workspace_connections(
 
     assert response.status_code == 200
     assert [connection["name"] for connection in response.json()] == ["OpenAI"]
+    assert response.json()[0]["default_model"] == "gpt-4.1"
+    assert "base_url" in response.json()[0]
+    assert "created_at" in response.json()[0]
     assert "api_key" not in response.json()[0]
     assert "encrypted_api_key" not in response.json()[0]
+
+
+def test_list_llm_provider_connections_allows_workspace_member(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, "ada@example.com")
+    member_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, owner_token, "Ada Analytics")
+    client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI",
+            "provider_type": "openai",
+            "api_key": "first-secret",
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(owner_token),
+    )
+    add_workspace_member(
+        session,
+        workspace_id=workspace["id"],
+        user_email="grace@example.com",
+    )
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        headers=auth_headers(member_token),
+    )
+
+    assert response.status_code == 200
+    assert [connection["name"] for connection in response.json()] == ["OpenAI"]
+    assert set(response.json()[0]) == {"id", "name", "provider_type", "is_active"}
+
+
+def test_create_llm_provider_connection_rejects_workspace_member(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, "ada@example.com")
+    member_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, owner_token, "Ada Analytics")
+    add_workspace_member(
+        session,
+        workspace_id=workspace["id"],
+        user_email="grace@example.com",
+    )
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI Production",
+            "provider_type": "openai",
+            "api_key": "sk-test-secret",
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(member_token),
+    )
+
+    assert response.status_code == 403
 
 
 def test_create_llm_provider_connection_rejects_workspace_non_member(

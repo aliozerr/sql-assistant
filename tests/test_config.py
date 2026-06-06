@@ -42,6 +42,18 @@ def test_settings_reject_docs_outside_development() -> None:
         )
 
 
+def test_settings_reject_local_frontend_url_outside_development() -> None:
+    with pytest.raises(ValidationError, match="FRONTEND_BASE_URL"):
+        Settings(
+            app_env="production",
+            jwt_secret_key="test-secret-with-at-least-32-bytes",
+            fernet_key="test-fernet-key-with-at-least-32-bytes",
+            reload=False,
+            enable_docs=False,
+            frontend_base_url="http://127.0.0.1:5173",
+        )
+
+
 def test_settings_allow_hardened_production_configuration() -> None:
     settings = Settings(
         app_env="production",
@@ -49,8 +61,10 @@ def test_settings_allow_hardened_production_configuration() -> None:
         fernet_key="test-fernet-key-with-at-least-32-bytes",
         reload=False,
         enable_docs=False,
+        frontend_base_url="https://app.example.com",
     )
 
     assert settings.app_env == "production"
     assert settings.reload is False
     assert settings.enable_docs is False
+    assert settings.frontend_base_url == "https://app.example.com"

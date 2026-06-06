@@ -4,7 +4,18 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, DateTime, Enum, Float, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from sql_assistant.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -146,6 +157,11 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
+    invitations: Mapped[list[WorkspaceInvitation]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        foreign_keys="WorkspaceInvitation.workspace_id",
+    )
     chat_sessions: Mapped[list[ChatSession]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
@@ -216,6 +232,57 @@ class WorkspaceMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     workspace: Mapped[Workspace] = relationship(back_populates="members")
     user: Mapped[User] = relationship(back_populates="memberships")
+
+
+class WorkspaceInvitation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Pending or accepted invitation to join a workspace."""
+
+    __tablename__ = "workspace_invitations"
+    __table_args__ = (
+        Index(
+            "uq_workspace_invitations_active_email",
+            "workspace_id",
+            "email",
+            unique=True,
+            postgresql_where=text("accepted_at IS NULL AND revoked_at IS NULL"),
+            sqlite_where=text("accepted_at IS NULL AND revoked_at IS NULL"),
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    invited_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    accepted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    email: Mapped[str] = mapped_column(String(320), index=True, nullable=False)
+    role: Mapped[WorkspaceRole] = mapped_column(
+        Enum(WorkspaceRole, name="workspace_role", values_callable=enum_values),
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    workspace: Mapped[Workspace] = relationship(
+        back_populates="invitations",
+        foreign_keys=[workspace_id],
+    )
+    invited_by_user: Mapped[User | None] = relationship(
+        foreign_keys=[invited_by_user_id],
+    )
+    accepted_by_user: Mapped[User | None] = relationship(
+        foreign_keys=[accepted_by_user_id],
+    )
 
 
 class ChatSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):

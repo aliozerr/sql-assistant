@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import smtplib
 from collections.abc import Generator
+from email.message import EmailMessage
 from uuid import UUID
 
 import pytest
@@ -10,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from sql_assistant.api.app import create_app
+from sql_assistant.api.routes import workspace_invitations as invitation_routes
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
@@ -210,3 +213,473 @@ def test_delete_workspace_rejects_non_owner_member(
 
     assert response.status_code == 403
     assert session.get(Workspace, workspace_uuid) is not None
+
+
+def test_workspace_admin_can_create_and_list_invitation(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(token),
+    )
+    workspace_id = workspace_response.json()["id"]
+
+    create_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": " MEMBER@example.com ", "role": "member"},
+        headers=auth_headers(token),
+    )
+
+    assert create_response.status_code == 201
+    body = create_response.json()
+    assert body["workspace_id"] == workspace_id
+    assert body["email"] == "member@example.com"
+    assert body["role"] == "member"
+    assert body["status"] == "pending"
+    assert body["invitation_token"]
+
+    list_response = client.get(
+        f"/workspaces/{workspace_id}/invitations",
+        headers=auth_headers(token),
+    )
+
+    assert list_response.status_code == 200
+    assert list_response.json()[0]["email"] == "member@example.com"
+    assert list_response.json()[0]["invitation_token"] is None
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="workspace_invitation.created")
+        .one()
+    )
+    assert audit_log.metadata_json["email"] == "member@example.com"
+    assert audit_log.metadata_json["email_delivery_status"] == "pending"
+    assert "token" not in audit_log.metadata_json
+    delivery_audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="workspace_invitation.email_delivery")
+        .one()
+    )
+    assert delivery_audit_log.metadata_json["status"] == "skipped"
+
+
+def test_workspace_invitation_create_sends_email_when_smtp_is_configured(
+    client: TestClient,
+    settings: Settings,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_messages: list[EmailMessage] = []
+
+    class FakeSmtp:
+        def __init__(self, host: str, port: int, timeout: int) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+
+        def __enter__(self) -> FakeSmtp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def starttls(self) -> None:
+            return None
+
+        def send_message(self, message: EmailMessage) -> None:
+            sent_messages.append(message)
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    settings.email_from_address = "noreply@example.com"
+    settings.smtp_host = "smtp.example.com"
+    settings.frontend_base_url = "https://app.example.com"
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201
+    invitation_token = response.json()["invitation_token"]
+    assert sent_messages[0]["To"] == "member@example.com"
+    assert "Ada Analytics" in sent_messages[0]["Subject"]
+    assert f"https://app.example.com/#invite/{invitation_token}" in sent_messages[0].get_content()
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="workspace_invitation.created")
+        .one()
+    )
+    assert audit_log.metadata_json["email_delivery_status"] == "pending"
+    delivery_audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="workspace_invitation.email_delivery")
+        .one()
+    )
+    assert delivery_audit_log.metadata_json["status"] == "sent"
+    assert delivery_audit_log.metadata_json["error_code"] is None
+
+
+def test_workspace_invitation_does_not_send_email_before_audit_succeeds(
+    client: TestClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_messages: list[EmailMessage] = []
+
+    class FakeSmtp:
+        def __init__(self, host: str, port: int, timeout: int) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+
+        def __enter__(self) -> FakeSmtp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def starttls(self) -> None:
+            return None
+
+        def send_message(self, message: EmailMessage) -> None:
+            sent_messages.append(message)
+
+    def fail_audit(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("audit failed")
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    monkeypatch.setattr(invitation_routes, "create_audit_log", fail_audit)
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    settings.email_from_address = "noreply@example.com"
+    settings.smtp_host = "smtp.example.com"
+    settings.frontend_base_url = "https://app.example.com"
+
+    with pytest.raises(RuntimeError, match="audit failed"):
+        client.post(
+            f"/workspaces/{workspace_id}/invitations",
+            json={"email": "member@example.com", "role": "member"},
+            headers=auth_headers(owner_token),
+        )
+
+    assert sent_messages == []
+
+
+def test_workspace_invitation_does_not_send_email_before_commit_succeeds(
+    client: TestClient,
+    settings: Settings,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_messages: list[EmailMessage] = []
+
+    class FakeSmtp:
+        def __init__(self, host: str, port: int, timeout: int) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+
+        def __enter__(self) -> FakeSmtp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def starttls(self) -> None:
+            return None
+
+        def send_message(self, message: EmailMessage) -> None:
+            sent_messages.append(message)
+
+    def fail_commit() -> None:
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    settings.email_from_address = "noreply@example.com"
+    settings.smtp_host = "smtp.example.com"
+    settings.frontend_base_url = "https://app.example.com"
+    monkeypatch.setattr(session, "commit", fail_commit)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        client.post(
+            f"/workspaces/{workspace_id}/invitations",
+            json={"email": "member@example.com", "role": "member"},
+            headers=auth_headers(owner_token),
+        )
+
+    assert sent_messages == []
+
+
+def test_workspace_invitation_token_lookup_and_accept_adds_member(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    member_token = register_and_get_token(client, email="member@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    create_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "admin"},
+        headers=auth_headers(owner_token),
+    )
+    invitation_token = create_response.json()["invitation_token"]
+
+    lookup_response = client.get(f"/workspace-invitations/{invitation_token}")
+
+    assert lookup_response.status_code == 200
+    assert lookup_response.json()["workspace_name"] == "Ada Analytics"
+    assert lookup_response.json()["email"] == "member@example.com"
+    assert lookup_response.json()["role"] == "admin"
+
+    accept_response = client.post(
+        f"/workspace-invitations/{invitation_token}/accept",
+        headers=auth_headers(member_token),
+    )
+
+    assert accept_response.status_code == 200
+    assert accept_response.json()["workspace"]["role"] == "admin"
+    assert accept_response.json()["invitation"]["status"] == "accepted"
+    member = session.query(User).filter_by(email="member@example.com").one()
+    membership = (
+        session.query(WorkspaceMember)
+        .filter_by(workspace_id=UUID(workspace_id), user_id=member.id)
+        .one()
+    )
+    assert membership.role == WorkspaceRole.ADMIN
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(event_type="workspace_invitation.accepted")
+        .one()
+    )
+    assert audit_log.metadata_json["role"] == "admin"
+
+
+def test_workspace_invitation_rejects_duplicate_pending_invitation(
+    client: TestClient,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    first_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    second_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": " MEMBER@example.com ", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 409
+
+
+def test_workspace_invitation_accept_is_idempotent_for_invited_user(
+    client: TestClient,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    member_token = register_and_get_token(client, email="member@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    create_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    invitation_token = create_response.json()["invitation_token"]
+
+    first_accept_response = client.post(
+        f"/workspace-invitations/{invitation_token}/accept",
+        headers=auth_headers(member_token),
+    )
+    second_accept_response = client.post(
+        f"/workspace-invitations/{invitation_token}/accept",
+        headers=auth_headers(member_token),
+    )
+
+    assert first_accept_response.status_code == 200
+    assert second_accept_response.status_code == 200
+    assert second_accept_response.json()["workspace"]["role"] == "member"
+    assert second_accept_response.json()["invitation"]["status"] == "accepted"
+
+
+def test_workspace_invitation_rejects_non_admin_creator(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    member_token = register_and_get_token(client, email="member@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    member = session.query(User).filter_by(email="member@example.com").one()
+    session.add(
+        WorkspaceMember(
+            workspace_id=UUID(workspace_id),
+            user=member,
+            role=WorkspaceRole.MEMBER,
+        ),
+    )
+    session.commit()
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "new@example.com", "role": "member"},
+        headers=auth_headers(member_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_workspace_invitation_rejects_non_member_creator(client: TestClient) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    outsider_token = register_and_get_token(client, email="outsider@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+
+    response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "new@example.com", "role": "member"},
+        headers=auth_headers(outsider_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_workspace_invitation_rejects_non_member_list(client: TestClient) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    outsider_token = register_and_get_token(client, email="outsider@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace_id}/invitations",
+        headers=auth_headers(outsider_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_workspace_invitation_rejects_non_member_revoke(client: TestClient) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    outsider_token = register_and_get_token(client, email="outsider@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    create_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    invitation_id = create_response.json()["id"]
+
+    response = client.delete(
+        f"/workspaces/{workspace_id}/invitations/{invitation_id}",
+        headers=auth_headers(outsider_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_workspace_invitation_rejects_email_mismatch(client: TestClient) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    other_token = register_and_get_token(client, email="other@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    create_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    invitation_token = create_response.json()["invitation_token"]
+
+    response = client.post(
+        f"/workspace-invitations/{invitation_token}/accept",
+        headers=auth_headers(other_token),
+    )
+
+    assert response.status_code == 403
+
+
+def test_workspace_invitation_can_be_revoked(client: TestClient) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    create_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    invitation_id = create_response.json()["id"]
+    invitation_token = create_response.json()["invitation_token"]
+
+    revoke_response = client.delete(
+        f"/workspaces/{workspace_id}/invitations/{invitation_id}",
+        headers=auth_headers(owner_token),
+    )
+    accept_response = client.post(
+        f"/workspace-invitations/{invitation_token}/accept",
+        headers=auth_headers(register_and_get_token(client, email="member@example.com")),
+    )
+
+    assert revoke_response.status_code == 200
+    assert revoke_response.json()["status"] == "revoked"
+    assert accept_response.status_code == 410

@@ -43,6 +43,8 @@ The application uses two database categories:
   verification, token refresh, logout, and current-user lookup.
 - SMTP delivery for email verification codes.
 - Workspace creation, listing, deletion, and owner/admin/member role foundation.
+- Workspace invitation management for owner/admin users, including explicit
+  `member` or `admin` role assignment and authenticated invite acceptance.
 - Encrypted workspace-scoped LLM provider and database connections.
 - Provider capability metadata for frontend connection forms.
 - Database connection testing, cached schema discovery, and stored routine
@@ -56,10 +58,13 @@ The application uses two database categories:
   timeout protection but cannot enforce the same statement timeout semantics.
 - Query memory candidate capture, manual approval/rejection, embedding storage,
   embedding backfill, pgvector-backed retrieval, and approved-memory examples.
+- Memory review queue filters, approved-memory health signals, and deterministic
+  recommendation calibration fixtures.
 - Platform-managed embedding provider support for fake, local HTTP, and
   OpenAI-compatible embedding endpoints.
 - Bounded recent-conversation context for follow-up questions.
 - Deterministic query safety and quality metadata for generated answers.
+- Optional, non-blocking LLM judge metadata for successful answers.
 - User feedback capture for assistant answers.
 - Feedback-aware memory review recommendations that guide manual approval
   without changing candidate status automatically.
@@ -73,7 +78,7 @@ The application uses two database categories:
 - Google OAuth.
 - Automatic memory approval.
 - Direct SQL reuse or direct execution from approved memory.
-- LLM-based answer judging and judge gating.
+- Blocking judge gates for user answers.
 - Chart/visualization generation.
 - MCP server wrappers.
 
@@ -84,6 +89,15 @@ sessions, feedback, query memory, embeddings, and audit events are scoped to a
 workspace. The backend keeps generated SQL validation and bounded execution in
 the platform service layer so the REST API, frontend, and future integrations
 can reuse the same safety contract.
+
+LLM provider and database connections are shared workspace resources. Owners
+and admins manage the credentials; members can use existing workspace
+connections in chat but cannot create, update, test, or delete them. This keeps
+setup centralized while allowing invited reviewers or analysts to ask questions
+against approved workspace connections. For deployed multi-user workspaces,
+connected databases must be reachable from the backend service. Local SQLite
+paths are useful for development and demos, but they are not a reliable
+collaboration model unless the SQLite file is available on the backend host.
 
 ## Stack
 
@@ -146,10 +160,10 @@ The API starts on `http://127.0.0.1:8000`.
 Start the frontend:
 
 ```bash
-npm --prefix frontend run dev -- --host 127.0.0.1 --port 5174
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173
 ```
 
-The frontend starts on `http://127.0.0.1:5174`.
+The frontend starts on `http://127.0.0.1:5173`.
 
 ## Email Verification
 
@@ -167,10 +181,12 @@ SMTP_PORT=587
 SMTP_USERNAME=your-address@gmail.com
 SMTP_PASSWORD=your-google-app-password
 SMTP_USE_TLS=true
+FRONTEND_BASE_URL=https://your-sql-assistant-app.example.com
 ```
 
 For Gmail, `SMTP_PASSWORD` must be a Google App Password, not the normal Google
-account password.
+account password. `FRONTEND_BASE_URL` is used in workspace invitation emails;
+for local development it can stay at `http://127.0.0.1:5173`.
 
 ## Embeddings And Retrieval
 
@@ -209,6 +225,12 @@ Run the local retrieval evaluation fixture with:
 
 ```bash
 uv run sql-assistant-evaluate-memory --top-k 5
+```
+
+Run the deterministic memory recommendation calibration fixture with:
+
+```bash
+uv run sql-assistant-evaluate-memory --recommendations-only
 ```
 
 Use the output hit rate, no-match rate, strong-hit rate, top scores, and
@@ -275,6 +297,16 @@ GET  /workspaces
 DELETE /workspaces/{workspace_id}
 ```
 
+Workspace invitations:
+
+```text
+POST   /workspaces/{workspace_id}/invitations
+GET    /workspaces/{workspace_id}/invitations
+DELETE /workspaces/{workspace_id}/invitations/{invitation_id}
+GET    /workspace-invitations/{invitation_token}
+POST   /workspace-invitations/{invitation_token}/accept
+```
+
 Chat sessions:
 
 ```text
@@ -336,6 +368,11 @@ GET  /workspaces/{workspace_id}/query-memory/candidates
 POST /workspaces/{workspace_id}/query-memory/embeddings/backfill
 PATCH /workspaces/{workspace_id}/query-memory/candidates/{candidate_id}
 ```
+
+`GET /workspaces/{workspace_id}/query-memory/candidates` accepts
+`database_connection_id`, `status`, and `review_filter` query parameters.
+Review filters include `approval_candidate`, `needs_review`,
+`rejection_candidate`, and `approved_needs_review`.
 
 Users create workspaces explicitly after registration/login. A default workspace
 is not auto-created.
@@ -521,10 +558,12 @@ RELOAD=false
 ENABLE_DOCS=false
 JWT_SECRET_KEY=<strong-generated-secret>
 FERNET_KEY=<strong-generated-secret>
+FRONTEND_BASE_URL=https://your-sql-assistant-app.example.com
 ```
 
 The backend refuses to start outside local/development/test environments when
-placeholder secrets, hot reload, or built-in API docs remain enabled.
+placeholder secrets, hot reload, built-in API docs, or localhost frontend URLs
+remain enabled.
 
 ## Development Commands
 

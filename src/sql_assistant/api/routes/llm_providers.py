@@ -27,6 +27,7 @@ from sql_assistant.platform.models import LLMProviderConnection, User, Workspace
 from sql_assistant.platform.schemas import (
     LLMProviderConnectionCreateRequest,
     LLMProviderConnectionResponse,
+    LLMProviderConnectionSelectorResponse,
     LLMProviderConnectionTestResponse,
     LLMProviderConnectionUpdateRequest,
 )
@@ -54,6 +55,19 @@ def to_llm_provider_connection_response(
         is_active=connection.is_active,
         created_at=connection.created_at,
         updated_at=connection.updated_at,
+    )
+
+
+def to_llm_provider_connection_selector_response(
+    connection: LLMProviderConnection,
+) -> LLMProviderConnectionSelectorResponse:
+    """Convert a provider connection into member-safe chat selector fields."""
+
+    return LLMProviderConnectionSelectorResponse(
+        id=connection.id,
+        name=connection.name,
+        provider_type=connection.provider_type,
+        is_active=connection.is_active,
     )
 
 
@@ -111,24 +125,34 @@ def create_llm_provider_connection_endpoint(
 
 @router.get(
     "/{workspace_id}/llm-providers",
-    response_model=list[LLMProviderConnectionResponse],
+    response_model=list[LLMProviderConnectionResponse | LLMProviderConnectionSelectorResponse],
 )
 def list_llm_provider_connections_endpoint(
     workspace_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
-) -> list[LLMProviderConnectionResponse]:
+) -> list[LLMProviderConnectionResponse | LLMProviderConnectionSelectorResponse]:
     """List active LLM provider connections inside a workspace."""
 
     workspace = get_workspace_or_404(session, workspace_id)
     try:
-        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+        membership = require_workspace_role(
+            session,
+            current_user,
+            workspace,
+            WorkspaceRole.MEMBER,
+        )
     except WorkspaceAccessError as error:
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
 
     connections = list_llm_provider_connections(session, workspace)
+    if membership.role == WorkspaceRole.MEMBER:
+        return [
+            to_llm_provider_connection_selector_response(connection)
+            for connection in connections
+        ]
     return [to_llm_provider_connection_response(connection) for connection in connections]
 
 

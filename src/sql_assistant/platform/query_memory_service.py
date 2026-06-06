@@ -131,7 +131,56 @@ def build_query_memory_review_metadata(
     )
     return {
         **review_metadata,
+        "health": build_query_memory_health_metadata(
+            candidate,
+            feedback_summary=feedback_summary,
+            quality_judge=quality_judge,
+            llm_judge=llm_judge,
+        ),
         "recommendation": serialize_query_memory_review_recommendation(recommendation),
+    }
+
+
+def build_query_memory_health_metadata(
+    candidate: QueryMemoryCandidate,
+    *,
+    feedback_summary: dict[str, object],
+    quality_judge: dict[str, object] | None = None,
+    llm_judge: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Return non-destructive health metadata for memory review workflows."""
+
+    quality_metadata = quality_judge or {}
+    llm_metadata = llm_judge or {}
+    latest_schema_hash = _latest_schema_hash(candidate)
+    reasons: list[str] = []
+    status = "healthy"
+
+    if candidate.schema_hash and latest_schema_hash and candidate.schema_hash != latest_schema_hash:
+        status = "stale_schema"
+        reasons.append("schema_hash_changed")
+    elif candidate.schema_hash and latest_schema_hash is None:
+        status = "unknown"
+        reasons.append("current_schema_snapshot_missing")
+    elif candidate.schema_hash is None:
+        status = "unknown"
+        reasons.append("candidate_schema_hash_missing")
+
+    if _feedback_count(feedback_summary, "negative") > 0:
+        status = "negative_feedback"
+        reasons.append("negative_feedback_present")
+    elif _judge_requires_attention(llm_metadata):
+        status = "judge_warning"
+        reasons.append("llm_judge_requires_attention")
+    elif _quality_requires_attention(quality_metadata):
+        status = "quality_warning"
+        reasons.append("quality_judge_requires_attention")
+
+    return {
+        "status": status,
+        "reasons": reasons,
+        "candidate_schema_hash": candidate.schema_hash,
+        "current_schema_hash": latest_schema_hash,
     }
 
 
@@ -218,6 +267,34 @@ def _metadata_dict(value: object) -> dict[str, object]:
     if isinstance(value, dict):
         return value
     return {}
+
+
+def _feedback_count(feedback_summary: dict[str, object], key: str) -> int:
+    value = feedback_summary.get(key)
+    return value if isinstance(value, int) else 0
+
+
+def _judge_requires_attention(judge_metadata: dict[str, object]) -> bool:
+    judge_status = _optional_string(judge_metadata.get("status"))
+    recommended_action = _optional_string(judge_metadata.get("recommended_action"))
+    return judge_status in {"warning", "failed", "error"} or recommended_action in {
+        "needs_review",
+        "reject_candidate",
+    }
+
+
+def _quality_requires_attention(quality_metadata: dict[str, object]) -> bool:
+    quality_status = _optional_string(quality_metadata.get("status"))
+    return quality_status in {"warning", "failed", "error"}
+
+
+def _latest_schema_hash(candidate: QueryMemoryCandidate) -> str | None:
+    snapshots = candidate.database_connection.schema_snapshots
+    if not snapshots:
+        return None
+
+    latest_snapshot = max(snapshots, key=lambda snapshot: (snapshot.created_at, snapshot.id))
+    return latest_snapshot.schema_hash
 
 
 def _optional_string(value: object) -> str | None:

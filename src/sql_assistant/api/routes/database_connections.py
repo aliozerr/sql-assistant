@@ -45,6 +45,7 @@ from sql_assistant.platform.schema_snapshot_service import (
 from sql_assistant.platform.schemas import (
     DatabaseConnectionCreateRequest,
     DatabaseConnectionResponse,
+    DatabaseConnectionSelectorResponse,
     DatabaseConnectionTestResponse,
     DatabaseConnectionUpdateRequest,
     DatabaseRoutinesMetadataResponse,
@@ -76,6 +77,19 @@ def to_database_connection_response(connection: DatabaseConnection) -> DatabaseC
         is_active=connection.is_active,
         created_at=connection.created_at,
         updated_at=connection.updated_at,
+    )
+
+
+def to_database_connection_selector_response(
+    connection: DatabaseConnection,
+) -> DatabaseConnectionSelectorResponse:
+    """Convert a database connection into member-safe chat selector fields."""
+
+    return DatabaseConnectionSelectorResponse(
+        id=connection.id,
+        name=connection.name,
+        provider_type=connection.provider_type,
+        is_active=connection.is_active,
     )
 
 
@@ -165,24 +179,34 @@ def create_database_connection_endpoint(
 
 @router.get(
     "/{workspace_id}/database-connections",
-    response_model=list[DatabaseConnectionResponse],
+    response_model=list[DatabaseConnectionResponse | DatabaseConnectionSelectorResponse],
 )
 def list_database_connections_endpoint(
     workspace_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
-) -> list[DatabaseConnectionResponse]:
+) -> list[DatabaseConnectionResponse | DatabaseConnectionSelectorResponse]:
     """List active database connections inside a workspace."""
 
     workspace = get_workspace_or_404(session, workspace_id)
     try:
-        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+        membership = require_workspace_role(
+            session,
+            current_user,
+            workspace,
+            WorkspaceRole.MEMBER,
+        )
     except WorkspaceAccessError as error:
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
 
     connections = list_database_connections(session, workspace)
+    if membership.role == WorkspaceRole.MEMBER:
+        return [
+            to_database_connection_selector_response(connection)
+            for connection in connections
+        ]
     return [to_database_connection_response(connection) for connection in connections]
 
 

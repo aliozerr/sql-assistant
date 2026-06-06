@@ -24,6 +24,13 @@ but the current project has intentionally kept approval manual. Phase 8 should
 close the gap between "we collect signals" and "reviewers can reliably act on
 signals" before adding automation.
 
+Scope expansion after planning:
+
+- Workspace invitation and role-assignment management is included in Phase 8
+  because multi-user workspace operation is a prerequisite for real review
+  workflows. Owner/admin users can invite users as `member` or `admin`; `owner`
+  remains non-invitable.
+
 ## Current Post-Phase-7 State
 
 Implemented:
@@ -49,10 +56,9 @@ Still intentionally not implemented:
 - Automatic memory approval.
 - Direct SQL reuse or execution from approved memory.
 - Production judge analytics dashboard.
-- Review queue workflow for judge/feedback/safety warnings.
 - Visualization/chart spec generation.
 - MCP server wrappers.
-- Scheduled maintenance/runtime retention orchestration.
+- Scheduled maintenance orchestration.
 
 ## Phase 8 Goal
 
@@ -84,6 +90,7 @@ Do not include these unless the phase is explicitly re-scoped:
 - Full admin console for all tenants.
 - MCP wrappers.
 - Broad visual redesign.
+- Automatic invitation acceptance without explicit login/register handling.
 
 ## Operating Principles
 
@@ -238,6 +245,31 @@ uv run alembic heads
 uv run alembic upgrade head
 ```
 
+### Step 7: Workspace Invitation Management
+
+Purpose:
+
+- Let workspace owners/admins invite collaborators with explicit roles before
+  memory review and operational workflows become team-owned.
+
+Backend:
+
+- Add workspace invitation persistence with hashed tokens, expiration, accepted
+  and revoked states.
+- Add owner/admin-only create/list/revoke endpoints.
+- Add public token lookup and authenticated accept endpoints for the later
+  onboarding UI.
+- Keep raw invitation tokens out of list responses and audit logs.
+
+Frontend:
+
+- Add a Workspace access section for owners/admins.
+- Let admins create invites by email and selected role (`member` or `admin`).
+- Show the one-time invitation link immediately after creation.
+- List invitations and allow pending invitations to be revoked.
+- Add the public accept-invite UI flow that handles both existing-account and
+  new-account users, then redirects into the accepted workspace.
+
 ## Recommended Commit Slices
 
 1. `Document Phase 8 review operations plan`
@@ -258,7 +290,10 @@ uv run alembic upgrade head
 6. `Add audit retention runtime path`
    - Maintenance command/endpoint and retention tests.
 
-7. `Refresh smoke docs`
+7. `Add workspace invitation management`
+   - Backend invitation model/API, admin UI, and invitation tests.
+
+8. `Refresh smoke docs`
    - README and smoke checklist updates.
 
 ## Acceptance Criteria
@@ -289,6 +324,47 @@ Phase 8 can be considered complete when:
 - **Retention mistakes:** Maintenance paths must be idempotent and must never
   prune approved memory by accident.
 
+## Phase 8 Completion Notes
+
+Completed in `feature/review-operations`:
+
+- Workspace invitation management with owner/admin create, list, revoke, public
+  lookup, and authenticated accept flows.
+- Frontend Workspace access UI with explicit `member`/`admin` role selection,
+  one-time invitation link display, pending invitation revocation, and
+  invite-aware login/register routing.
+- Invitation links require the signed-in account email to match the invited
+  email; otherwise the frontend asks the current user to sign out and continue
+  with the invited account.
+- Workspace LLM provider and database connections remain admin-managed shared
+  resources. Members can use existing workspace connections in chat, but cannot
+  create, update, test, or delete them.
+- Memory review queue filters for approval candidates, review-needed memories,
+  rejection candidates, and approved memories that need attention.
+- Approved-memory health signals for healthy, stale schema, negative feedback,
+  judge warning, quality warning, safety warning, and unknown states.
+- Deterministic recommendation calibration reporting through the memory
+  evaluation command.
+- Memory review polish for filter density, scanability, detail sections,
+  copyable SQL, loading, empty, and error states.
+- Audit retention smoke coverage for the explicit maintenance command.
+- README plus backend/frontend smoke coverage for invitations, memory review,
+  and retention checks.
+
+Operational decisions:
+
+- Manual review remains the only path that changes memory status.
+- Approved-memory health and recommendation signals are advisory; they do not
+  delete, rewrite, or automatically disable memories.
+- Audit retention has an explicit maintenance command and smoke coverage.
+  Scheduling that command is an operations/deployment concern deferred beyond
+  this phase.
+- Query-memory pruning remains deferred because approved examples are product
+  knowledge, not ordinary short-lived logs.
+- Local SQLite database paths are treated as development/demo convenience, not
+  a production collaboration model, unless the file is available on the backend
+  host.
+
 ## Deferred Beyond Phase 8
 
 - Automatic memory approval with guardrails.
@@ -296,3 +372,5 @@ Phase 8 can be considered complete when:
 - Visualization/chart spec generation.
 - MCP wrappers.
 - Production analytics dashboard for judge/recommendation trends.
+- Product documentation surface inside the app.
+- Metrics dashboard for token usage, model performance, latency, and cost.

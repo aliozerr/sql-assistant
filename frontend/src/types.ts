@@ -35,7 +35,41 @@ export type Workspace = {
   id: string;
   name: string;
   slug: string;
-  role: "owner" | "admin" | "member";
+  role: WorkspaceRole;
+};
+
+export type WorkspaceRole = "owner" | "admin" | "member";
+
+export type WorkspaceInvitationRole = Exclude<WorkspaceRole, "owner">;
+
+export type WorkspaceInvitationStatus = "pending" | "accepted" | "revoked" | "expired";
+
+export type WorkspaceInvitation = {
+  id: string;
+  workspace_id: string;
+  email: string;
+  role: WorkspaceInvitationRole;
+  status: WorkspaceInvitationStatus;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  updated_at: string;
+  invitation_token: string | null;
+};
+
+export type WorkspaceInvitationPublic = {
+  workspace_id: string;
+  workspace_name: string;
+  email: string;
+  role: WorkspaceInvitationRole;
+  status: WorkspaceInvitationStatus;
+  expires_at: string;
+};
+
+export type WorkspaceInvitationAcceptResponse = {
+  workspace: Workspace;
+  invitation: WorkspaceInvitation;
 };
 
 export type AuditLog = {
@@ -86,6 +120,13 @@ export type ChatQuestionResponse = {
 };
 
 export type QueryMemoryCandidateStatus = "candidate" | "approved" | "rejected";
+
+export type QueryMemoryReviewFilter =
+  | "all"
+  | "needs_review"
+  | "approval_candidate"
+  | "rejection_candidate"
+  | "approved_needs_review";
 
 export type QueryMemoryCandidate = {
   id: string;
@@ -152,30 +193,30 @@ export type ProviderCapabilities = {
 
 export type LlmProviderConnection = {
   id: string;
-  workspace_id: string;
+  workspace_id?: string;
   name: string;
   provider_type: LlmProviderType;
-  base_url: string | null;
-  default_model: string | null;
+  base_url?: string | null;
+  default_model?: string | null;
   is_active: boolean;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 };
 
 export type DatabaseConnection = {
   id: string;
-  workspace_id: string;
+  workspace_id?: string;
   name: string;
   provider_type: DatabaseProviderType;
-  database_name: string;
-  host: string | null;
-  port: number | null;
-  username: string | null;
-  ssl_mode: string | null;
-  connection_options: Record<string, unknown>;
+  database_name?: string;
+  host?: string | null;
+  port?: number | null;
+  username?: string | null;
+  ssl_mode?: string | null;
+  connection_options?: Record<string, unknown>;
   is_active: boolean;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 };
 
 export type ConnectionTestResponse = {

@@ -16,9 +16,14 @@ import type {
   LlmProviderType,
   ProviderCapabilities,
   QueryMemoryCandidate,
+  QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
   User,
   Workspace,
+  WorkspaceInvitation,
+  WorkspaceInvitationAcceptResponse,
+  WorkspaceInvitationPublic,
+  WorkspaceInvitationRole,
 } from "../types";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
@@ -309,6 +314,7 @@ export function listQueryMemoryCandidates(
   workspaceId: string,
   filters: {
     database_connection_id?: string;
+    review_filter?: QueryMemoryReviewFilter;
     status?: QueryMemoryCandidateStatus;
   } = {},
 ): Promise<QueryMemoryCandidate[]> {
@@ -318,6 +324,9 @@ export function listQueryMemoryCandidates(
   }
   if (filters.status) {
     params.set("status", filters.status);
+  }
+  if (filters.review_filter && filters.review_filter !== "all") {
+    params.set("review_filter", filters.review_filter);
   }
   const queryString = params.toString();
   return request<QueryMemoryCandidate[]>(
@@ -360,6 +369,60 @@ export function deleteWorkspace(accessToken: string, workspaceId: string): Promi
     method: "DELETE",
     headers: authHeaders(accessToken),
   });
+}
+
+export function listWorkspaceInvitations(
+  accessToken: string,
+  workspaceId: string,
+): Promise<WorkspaceInvitation[]> {
+  return request<WorkspaceInvitation[]>(`/workspaces/${workspaceId}/invitations`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createWorkspaceInvitation(
+  accessToken: string,
+  workspaceId: string,
+  payload: { email: string; role: WorkspaceInvitationRole },
+): Promise<WorkspaceInvitation> {
+  return request<WorkspaceInvitation>(`/workspaces/${workspaceId}/invitations`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokeWorkspaceInvitation(
+  accessToken: string,
+  workspaceId: string,
+  invitationId: string,
+): Promise<WorkspaceInvitation> {
+  return request<WorkspaceInvitation>(
+    `/workspaces/${workspaceId}/invitations/${invitationId}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function getWorkspaceInvitation(
+  invitationToken: string,
+): Promise<WorkspaceInvitationPublic> {
+  return request<WorkspaceInvitationPublic>(`/workspace-invitations/${invitationToken}`);
+}
+
+export function acceptWorkspaceInvitation(
+  accessToken: string,
+  invitationToken: string,
+): Promise<WorkspaceInvitationAcceptResponse> {
+  return request<WorkspaceInvitationAcceptResponse>(
+    `/workspace-invitations/${invitationToken}/accept`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+    },
+  );
 }
 
 export function getProviderCapabilities(): Promise<ProviderCapabilities> {

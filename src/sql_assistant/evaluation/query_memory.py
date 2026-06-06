@@ -7,6 +7,9 @@ from typing import Any
 
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.platform.embedding_service import create_embedding
+from sql_assistant.platform.query_memory_recommendation_service import (
+    compute_query_memory_review_recommendation,
+)
 from sql_assistant.platform.query_memory_retrieval_service import normalized_cosine_similarity
 
 
@@ -74,6 +77,50 @@ class QueryMemoryEvaluationReport:
     cases: list[QueryMemoryEvaluationCaseResult]
 
 
+@dataclass(frozen=True)
+class QueryMemoryRecommendationEvaluationExample:
+    """Deterministic fixture for query-memory recommendation calibration."""
+
+    id: str
+    expected_recommendation: str
+    pipeline_metadata: dict[str, object]
+    feedback_summary: dict[str, object]
+
+
+@dataclass(frozen=True)
+class QueryMemoryRecommendationEvaluationCaseResult:
+    """Single recommendation calibration result."""
+
+    id: str
+    expected_recommendation: str
+    actual_recommendation: str
+    score: float
+    is_expected: bool
+    reasons: list[str]
+
+
+@dataclass(frozen=True)
+class QueryMemoryRecommendationEvaluationSummary:
+    """Aggregate recommendation calibration metrics."""
+
+    total: int
+    passed: int
+    failed: int
+    false_allows: int
+    false_rejects: int
+    warning_count: int
+    pass_rate: float
+    average_score: float | None
+
+
+@dataclass(frozen=True)
+class QueryMemoryRecommendationEvaluationReport:
+    """Serializable recommendation calibration report."""
+
+    summary: QueryMemoryRecommendationEvaluationSummary
+    cases: list[QueryMemoryRecommendationEvaluationCaseResult]
+
+
 DEFAULT_NORTHWIND_EVALUATION_EXAMPLES: tuple[QueryMemoryEvaluationExample, ...] = (
     QueryMemoryEvaluationExample(
         id="top-customers-by-orders",
@@ -132,6 +179,70 @@ DEFAULT_NORTHWIND_EVALUATION_EXAMPLES: tuple[QueryMemoryEvaluationExample, ...] 
         ),
         explanation="Aggregates revenue by order month.",
         probe_question="Satislari ay bazinda grupla",
+    ),
+)
+
+DEFAULT_RECOMMENDATION_EVALUATION_EXAMPLES: tuple[
+    QueryMemoryRecommendationEvaluationExample, ...
+] = (
+    QueryMemoryRecommendationEvaluationExample(
+        id="clear-approval",
+        expected_recommendation="approve_candidate",
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "sql_execution_status": "succeeded",
+            "sql_validation": {"is_valid": True},
+            "quality_judge": {"status": "passed", "score": 0.9},
+            "llm_judge": {
+                "status": "passed",
+                "score": 0.9,
+                "recommended_action": "allow_review",
+            },
+        },
+        feedback_summary={"positive": 1, "neutral": 0, "negative": 0},
+    ),
+    QueryMemoryRecommendationEvaluationExample(
+        id="missing-positive-feedback",
+        expected_recommendation="needs_review",
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "sql_execution_status": "succeeded",
+            "sql_validation": {"is_valid": True},
+            "quality_judge": {"status": "passed", "score": 0.9},
+            "llm_judge": {
+                "status": "passed",
+                "score": 0.9,
+                "recommended_action": "allow_review",
+            },
+        },
+        feedback_summary={"positive": 0, "neutral": 0, "negative": 0},
+    ),
+    QueryMemoryRecommendationEvaluationExample(
+        id="negative-feedback",
+        expected_recommendation="needs_review",
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "sql_execution_status": "succeeded",
+            "sql_validation": {"is_valid": True},
+            "quality_judge": {"status": "passed", "score": 0.9},
+        },
+        feedback_summary={"positive": 1, "neutral": 0, "negative": 1},
+    ),
+    QueryMemoryRecommendationEvaluationExample(
+        id="judge-rejects",
+        expected_recommendation="reject_candidate",
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "sql_execution_status": "succeeded",
+            "sql_validation": {"is_valid": True},
+            "quality_judge": {"status": "passed", "score": 0.8},
+            "llm_judge": {
+                "status": "failed",
+                "score": 0.1,
+                "recommended_action": "reject_candidate",
+            },
+        },
+        feedback_summary={"positive": 0, "neutral": 0, "negative": 0},
     ),
 )
 
@@ -226,6 +337,37 @@ def evaluate_query_memory_examples(
     )
 
 
+def evaluate_query_memory_recommendation_examples(
+    examples: tuple[
+        QueryMemoryRecommendationEvaluationExample, ...
+    ] = DEFAULT_RECOMMENDATION_EVALUATION_EXAMPLES,
+) -> QueryMemoryRecommendationEvaluationReport:
+    """Evaluate deterministic query-memory recommendation policy fixtures."""
+
+    cases: list[QueryMemoryRecommendationEvaluationCaseResult] = []
+    for example in examples:
+        recommendation = compute_query_memory_review_recommendation(
+            pipeline_metadata=example.pipeline_metadata,
+            feedback_summary=example.feedback_summary,
+        )
+        cases.append(
+            QueryMemoryRecommendationEvaluationCaseResult(
+                id=example.id,
+                expected_recommendation=example.expected_recommendation,
+                actual_recommendation=recommendation.recommendation,
+                score=recommendation.score,
+                is_expected=recommendation.recommendation
+                == example.expected_recommendation,
+                reasons=recommendation.reasons,
+            )
+        )
+
+    return QueryMemoryRecommendationEvaluationReport(
+        summary=_summarize_recommendation_cases(cases),
+        cases=cases,
+    )
+
+
 def serialize_query_memory_evaluation_report(
     report: QueryMemoryEvaluationReport,
 ) -> dict[str, Any]:
@@ -270,6 +412,36 @@ def serialize_query_memory_evaluation_report(
     }
 
 
+def serialize_query_memory_recommendation_evaluation_report(
+    report: QueryMemoryRecommendationEvaluationReport,
+) -> dict[str, Any]:
+    """Convert a recommendation calibration report to JSON-serializable data."""
+
+    return {
+        "summary": {
+            "total": report.summary.total,
+            "passed": report.summary.passed,
+            "failed": report.summary.failed,
+            "false_allows": report.summary.false_allows,
+            "false_rejects": report.summary.false_rejects,
+            "warning_count": report.summary.warning_count,
+            "pass_rate": report.summary.pass_rate,
+            "average_score": report.summary.average_score,
+        },
+        "cases": [
+            {
+                "id": case.id,
+                "expected_recommendation": case.expected_recommendation,
+                "actual_recommendation": case.actual_recommendation,
+                "score": case.score,
+                "is_expected": case.is_expected,
+                "reasons": case.reasons,
+            }
+            for case in report.cases
+        ],
+    }
+
+
 def main() -> None:
     """Run the local query-memory retrieval evaluation fixture."""
 
@@ -279,14 +451,35 @@ def main() -> None:
     parser.add_argument("--top-k", type=int, default=None)
     parser.add_argument("--min-similarity", type=float, default=None)
     parser.add_argument("--strong-similarity", type=float, default=None)
+    parser.add_argument("--include-recommendations", action="store_true")
+    parser.add_argument("--recommendations-only", action="store_true")
     args = parser.parse_args()
+    recommendation_report = evaluate_query_memory_recommendation_examples()
+    if args.recommendations_only:
+        print(
+            json.dumps(
+                serialize_query_memory_recommendation_evaluation_report(
+                    recommendation_report
+                ),
+                indent=2,
+            )
+        )
+        return
+
     report = evaluate_query_memory_examples(
         get_settings(),
         top_k=args.top_k,
         min_similarity=args.min_similarity,
         strong_similarity=args.strong_similarity,
     )
-    print(json.dumps(serialize_query_memory_evaluation_report(report), indent=2))
+    serialized_report = serialize_query_memory_evaluation_report(report)
+    if args.include_recommendations:
+        serialized_report["recommendation_calibration"] = (
+            serialize_query_memory_recommendation_evaluation_report(
+                recommendation_report
+            )
+        )
+    print(json.dumps(serialized_report, indent=2))
 
 
 def _build_example_embedding_text(example: QueryMemoryEvaluationExample) -> str:
@@ -343,6 +536,41 @@ def _summarize_cases(
         no_match_rate=round(no_matches / total, 6) if total else 0.0,
         strong_hit_rate=round(strong_hits / total, 6) if total else 0.0,
         average_top_score=average_top_score,
+    )
+
+
+def _summarize_recommendation_cases(
+    cases: list[QueryMemoryRecommendationEvaluationCaseResult],
+) -> QueryMemoryRecommendationEvaluationSummary:
+    total = len(cases)
+    passed = sum(1 for case in cases if case.is_expected)
+    failed = total - passed
+    false_allows = sum(
+        1
+        for case in cases
+        if case.actual_recommendation == "approve_candidate"
+        and case.expected_recommendation != "approve_candidate"
+    )
+    false_rejects = sum(
+        1
+        for case in cases
+        if case.actual_recommendation == "reject_candidate"
+        and case.expected_recommendation != "reject_candidate"
+    )
+    warning_count = sum(
+        1 for case in cases if case.actual_recommendation == "needs_review"
+    )
+    scores = [case.score for case in cases]
+    average_score = round(sum(scores) / len(scores), 6) if scores else None
+    return QueryMemoryRecommendationEvaluationSummary(
+        total=total,
+        passed=passed,
+        failed=failed,
+        false_allows=false_allows,
+        false_rejects=false_rejects,
+        warning_count=warning_count,
+        pass_rate=round(passed / total, 6) if total else 0.0,
+        average_score=average_score,
     )
 
 

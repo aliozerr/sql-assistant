@@ -7,7 +7,9 @@ from sql_assistant.evaluation import query_memory
 from sql_assistant.evaluation.query_memory import (
     QueryMemoryEvaluationExample,
     evaluate_query_memory_examples,
+    evaluate_query_memory_recommendation_examples,
     serialize_query_memory_evaluation_report,
+    serialize_query_memory_recommendation_evaluation_report,
 )
 from sql_assistant.platform.embedding_service import EmbeddingResult
 
@@ -150,3 +152,30 @@ def test_serialize_query_memory_evaluation_report_is_json_ready() -> None:
     }
     assert serialized["cases"][0]["question_id"] == "sales"
     assert serialized["cases"][0]["is_strong_match"] == report.cases[0].is_strong_match
+
+
+def test_evaluate_query_memory_recommendation_examples_reports_policy_metrics() -> None:
+    report = evaluate_query_memory_recommendation_examples()
+
+    assert report.summary.total == 4
+    assert report.summary.passed == 4
+    assert report.summary.failed == 0
+    assert report.summary.false_allows == 0
+    assert report.summary.false_rejects == 0
+    assert report.summary.warning_count == 2
+    assert report.summary.pass_rate == 1.0
+    assert {case.actual_recommendation for case in report.cases} == {
+        "approve_candidate",
+        "needs_review",
+        "reject_candidate",
+    }
+
+
+def test_serialize_query_memory_recommendation_report_is_json_ready() -> None:
+    serialized = serialize_query_memory_recommendation_evaluation_report(
+        evaluate_query_memory_recommendation_examples()
+    )
+
+    assert serialized["summary"]["total"] == 4
+    assert serialized["summary"]["pass_rate"] == 1.0
+    assert serialized["cases"][0]["expected_recommendation"] == "approve_candidate"

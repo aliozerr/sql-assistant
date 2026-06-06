@@ -9,12 +9,12 @@ import {
   RefreshCw,
   Sun,
 } from "lucide-react";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { ApiError, login, register, resendEmailVerification, verifyEmail } from "./lib/api";
 import { getPasswordRequirements, isPasswordPolicySatisfied } from "./lib/passwordPolicy";
-import type { AuthMode, AuthSession } from "./types";
+import type { AuthMode, AuthSession, WorkspaceInvitationPublic } from "./types";
 
 const authModeLabels: Record<AuthMode, string> = {
   login: "Sign in",
@@ -27,6 +27,8 @@ type PendingEmailVerification = {
 };
 
 type AuthScreenProps = {
+  invitation: WorkspaceInvitationPublic | null;
+  invitationError: string | null;
   onAuthenticated: (authSession: AuthSession) => void;
   onToggleTheme: () => void;
   themeMode: "light" | "dark";
@@ -34,8 +36,16 @@ type AuthScreenProps = {
 
 type AuthView = "landing" | AuthMode;
 
-export function AuthScreen({ onAuthenticated, onToggleTheme, themeMode }: AuthScreenProps) {
-  const [authView, setAuthView] = useState<AuthView>("landing");
+export function AuthScreen({
+  invitation,
+  invitationError,
+  onAuthenticated,
+  onToggleTheme,
+  themeMode,
+}: AuthScreenProps) {
+  const [authView, setAuthView] = useState<AuthView>(() =>
+    invitation ? "login" : "landing",
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -49,6 +59,14 @@ export function AuthScreen({ onAuthenticated, onToggleTheme, themeMode }: AuthSc
   const passwordRequirements = getPasswordRequirements(password);
   const canSubmit =
     mode === "login" || (password.length > 0 && isPasswordPolicySatisfied(password));
+
+  useEffect(() => {
+    if (invitation === null) {
+      return;
+    }
+    setAuthView("login");
+    setEmail((currentEmail) => currentEmail || invitation.email);
+  }, [invitation]);
 
   function showAuthView(nextAuthView: AuthView): void {
     setAuthView(nextAuthView);
@@ -280,6 +298,18 @@ LIMIT  5;`}</pre>
                   <h2>{mode === "login" ? "Welcome back." : "Provision an account."}</h2>
                 </div>
               </div>
+
+              {invitation ? (
+                <div className="invitation-summary">
+                  <strong>{invitation.workspace_name}</strong>
+                  <span>
+                    Invited as {invitation.role} · expires{" "}
+                    {new Date(invitation.expires_at).toLocaleString()}
+                  </span>
+                </div>
+              ) : null}
+
+              {invitationError ? <p className="form-error">{invitationError}</p> : null}
 
               <form className="auth-form" onSubmit={handleSubmit}>
                 <label>
