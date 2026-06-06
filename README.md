@@ -558,10 +558,12 @@ RELOAD=false
 ENABLE_DOCS=false
 JWT_SECRET_KEY=<strong-generated-secret>
 FERNET_KEY=<strong-generated-secret>
+FRONTEND_BASE_URL=https://your-sql-assistant-app.example.com
 ```
 
 The backend refuses to start outside local/development/test environments when
-placeholder secrets, hot reload, or built-in API docs remain enabled.
+placeholder secrets, hot reload, built-in API docs, or localhost frontend URLs
+remain enabled.
 
 ## Development Commands
 

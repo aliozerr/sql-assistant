@@ -27,6 +27,7 @@ def settings_without_smtp(**overrides: object) -> Settings:
         "fernet_key": "test-fernet-key",
         "reload": False,
         "enable_docs": False,
+        "frontend_base_url": "https://app.example.com",
         "email_from_address": None,
         "smtp_host": None,
         "smtp_username": None,

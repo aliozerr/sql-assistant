@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal, Self
+from urllib.parse import urlparse
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -67,6 +68,11 @@ class Settings(BaseSettings):
             raise ValueError("RELOAD must be disabled outside local/test environments.")
         if self.enable_docs:
             raise ValueError("ENABLE_DOCS must be disabled outside local/test environments.")
+        frontend_host = urlparse(self.frontend_base_url).hostname
+        if frontend_host in {None, "localhost", "127.0.0.1", "0.0.0.0", "::1"}:
+            raise ValueError(
+                "FRONTEND_BASE_URL must use a non-localhost URL outside local/test environments."
+            )
         return self
 
 
