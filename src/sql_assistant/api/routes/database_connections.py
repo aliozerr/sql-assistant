@@ -176,7 +176,7 @@ def list_database_connections_endpoint(
 
     workspace = get_workspace_or_404(session, workspace_id)
     try:
-        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.MEMBER)
     except WorkspaceAccessError as error:
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:

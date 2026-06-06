@@ -111,6 +111,10 @@ function getInvitationTokenFromHash(): string | null {
   return decodeURIComponent(hash.replace(/^invite\//, "")).trim() || null;
 }
 
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 function App() {
   const [authState, setAuthState] = useState<AuthSession | null>(() => loadRememberedAuth());
   const [invitationToken, setInvitationToken] = useState<string | null>(() =>
@@ -193,7 +197,16 @@ function App() {
       }
     }
 
-    if (authState === null || invitationToken === null) {
+    if (authState === null || invitationToken === null || invitation === null) {
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    if (normalizeEmail(authState.user.email) !== normalizeEmail(invitation.email)) {
+      setInvitationError(
+        `This invitation is for ${invitation.email}. Sign out and use that email to accept it.`,
+      );
       return () => {
         isMounted = false;
       };
@@ -204,7 +217,7 @@ function App() {
     return () => {
       isMounted = false;
     };
-  }, [authState, invitationToken]);
+  }, [authState, invitation, invitationToken]);
 
   useEffect(() => {
     window.localStorage.setItem("sql-assistant-theme", themeMode);
@@ -231,6 +244,23 @@ function App() {
     saveRememberedAuth(authSession);
   }
 
+  if (
+    authState &&
+    invitation &&
+    normalizeEmail(authState.user.email) !== normalizeEmail(invitation.email)
+  ) {
+    return (
+      <InvitationAccountMismatch
+        currentEmail={authState.user.email}
+        invitation={invitation}
+        invitationError={invitationError}
+        onLogout={handleLogout}
+        onToggleTheme={toggleThemeMode}
+        themeMode={themeMode}
+      />
+    );
+  }
+
   if (authState) {
     return (
       <Dashboard
@@ -252,6 +282,60 @@ function App() {
       onToggleTheme={toggleThemeMode}
       themeMode={themeMode}
     />
+  );
+}
+
+function InvitationAccountMismatch({
+  currentEmail,
+  invitation,
+  invitationError,
+  onLogout,
+  onToggleTheme,
+  themeMode,
+}: {
+  currentEmail: string;
+  invitation: WorkspaceInvitationPublic;
+  invitationError: string | null;
+  onLogout: () => void;
+  onToggleTheme: () => void;
+  themeMode: ThemeMode;
+}) {
+  return (
+    <main className="auth-page auth-page-session">
+      <button
+        aria-label={`Switch to ${themeMode === "dark" ? "light" : "dark"} theme`}
+        className="theme-toggle auth-theme-toggle"
+        onClick={onToggleTheme}
+        title={`Switch to ${themeMode === "dark" ? "light" : "dark"} theme`}
+        type="button"
+      >
+        {themeMode === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+      </button>
+      <section className="auth-card" aria-label="Invitation account mismatch">
+        <div className="auth-card-header">
+          <div>
+            <p className="eyebrow">Workspace invitation</p>
+            <h2>Use the invited account.</h2>
+          </div>
+        </div>
+        <div className="invitation-summary">
+          <strong>{invitation.workspace_name}</strong>
+          <span>
+            Invited as {invitation.role} · expires{" "}
+            {new Date(invitation.expires_at).toLocaleString()}
+          </span>
+        </div>
+        <p className="form-error">
+          {invitationError ??
+            `This invitation is for ${invitation.email}, but you are signed in as ${currentEmail}.`}
+        </p>
+        <button className="primary-button" onClick={onLogout} type="button">
+          Sign out and continue
+          <LogOut size={18} />
+        </button>
+      </section>
+      <footer className="auth-footer">SQL_Assistant · v1.0</footer>
+    </main>
   );
 }
 
@@ -712,7 +796,7 @@ function Dashboard({
       }
     }
 
-    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+    if (selectedWorkspace === null) {
       setLlmConnections([]);
       setDatabaseConnections([]);
       setMetadataConnectionId("");
@@ -731,7 +815,7 @@ function Dashboard({
     return () => {
       isMounted = false;
     };
-  }, [authState.accessToken, canManageSelectedWorkspace, selectedWorkspace]);
+  }, [authState.accessToken, selectedWorkspace]);
 
   useEffect(() => {
     let isMounted = true;
