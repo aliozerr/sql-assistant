@@ -39,8 +39,9 @@ def session() -> Generator[Session]:
 @pytest.fixture
 def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("VISUALIZATION_PLANNER_ENABLED", "false")
-    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_RESULT_ROWS", "20")
-    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_TOKENS", "700")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_LLM_ENABLED", "false")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_RESULT_ROWS", "5")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_TOKENS", "300")
     monkeypatch.setenv("VISUALIZATION_PLANNER_TIMEOUT_SECONDS", "5")
     return Settings(
         app_env="test",
@@ -48,8 +49,9 @@ def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
         email_from_address=None,
         smtp_host=None,
         visualization_planner_enabled=False,
-        visualization_planner_max_result_rows=20,
-        visualization_planner_max_tokens=700,
+        visualization_planner_llm_enabled=False,
+        visualization_planner_max_result_rows=5,
+        visualization_planner_max_tokens=300,
         visualization_planner_timeout_seconds=5,
     )
 

@@ -23,18 +23,20 @@ EMBEDDING_MODEL=text-embedding-bge-m3
 EMBEDDING_DIMENSIONS=1024
 ```
 
-LLM-guided visualization is default-disabled. To smoke test planner metadata,
+Visualization is default-disabled. To smoke test deterministic chart metadata,
 set:
 
 ```env
 VISUALIZATION_PLANNER_ENABLED=true
-VISUALIZATION_PLANNER_MAX_RESULT_ROWS=20
-VISUALIZATION_PLANNER_MAX_TOKENS=700
+VISUALIZATION_PLANNER_LLM_ENABLED=false
+VISUALIZATION_PLANNER_MAX_RESULT_ROWS=5
+VISUALIZATION_PLANNER_MAX_TOKENS=300
 VISUALIZATION_PLANNER_TIMEOUT_SECONDS=5
 ```
 
-Keep the visualization timeout short because chart planning runs after answer
-synthesis and should not hold up the chat response for long.
+Keep the LLM planner disabled for free-tier providers unless you explicitly want
+model-guided chart selection. Deterministic chart selection still renders
+supported chart types without spending an extra provider call.
 
 ## 1. Health
 

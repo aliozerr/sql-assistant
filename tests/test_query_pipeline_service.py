@@ -67,8 +67,9 @@ def disable_visualization_planner_by_default(monkeypatch: pytest.MonkeyPatch) ->
     """Keep query pipeline tests isolated from local visualization planner env."""
 
     monkeypatch.setenv("VISUALIZATION_PLANNER_ENABLED", "false")
-    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_RESULT_ROWS", "20")
-    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_TOKENS", "700")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_LLM_ENABLED", "false")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_RESULT_ROWS", "5")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_TOKENS", "300")
     monkeypatch.setenv("VISUALIZATION_PLANNER_TIMEOUT_SECONDS", "5")
 
 
@@ -367,6 +368,8 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
                     '"confidence":0.9,"explanation":"Lists revenue by country."}'
                 )
             )
+        if "visualization planner" in request.messages[1].content:
+            seen_visualization_prompts.append(request.messages[1].content)
         return LLMChatResult(content="TR has 120 total revenue.")
 
     result = run_sql_pipeline_skeleton(
@@ -381,9 +384,9 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
     assert result.metadata["visualization"] == {
         "status": "chart",
         "chart_type": "bar",
-        "confidence": 0.86,
-        "title": "Revenue by country",
-        "reason": "The result compares revenue by country.",
+        "confidence": 0.8,
+        "title": "revenue by country",
+        "reason": "Categorical and quantitative fields support comparison.",
         "encoding": {
             "x": {"field": "country", "type": "nominal"},
             "y": {"field": "revenue", "type": "quantitative"},
@@ -393,11 +396,7 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
         "validation_warnings": [],
         "fallback_reason": None,
     }
-    assert seen_visualization_prompts
-    assert '"sample_row_limit": 1' in seen_visualization_prompts[0]
-    assert '"country": "TR"' in seen_visualization_prompts[0]
-    assert '"country": "US"' not in seen_visualization_prompts[0]
-    assert "sk-test-secret" not in seen_visualization_prompts[0]
+    assert seen_visualization_prompts == []
 
 
 def test_run_sql_pipeline_skeleton_keeps_answer_when_llm_judge_fails(

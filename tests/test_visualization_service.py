@@ -25,8 +25,9 @@ def isolate_visualization_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep visualization service tests isolated from local planner env."""
 
     monkeypatch.setenv("VISUALIZATION_PLANNER_ENABLED", "false")
-    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_RESULT_ROWS", "20")
-    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_TOKENS", "700")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_LLM_ENABLED", "false")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_RESULT_ROWS", "5")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_TOKENS", "300")
     monkeypatch.setenv("VISUALIZATION_PLANNER_TIMEOUT_SECONDS", "5")
 
 
@@ -356,6 +357,31 @@ def test_run_visualization_planner_returns_fallback_when_disabled() -> None:
     assert calls == []
 
 
+def test_run_visualization_planner_uses_deterministic_chart_without_provider() -> None:
+    calls: list[LLMChatRequest] = []
+
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        calls.append(request)
+        return LLMChatResult(content=json.dumps(valid_bar_plan_payload()))
+
+    plan = run_visualization_planner(
+        context=planner_context(),
+        llm_connection=llm_connection(),
+        settings=Settings(visualization_planner_enabled=True),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert plan.encoding["x"].field == "country"
+    assert plan.encoding["y"].field == "revenue"
+    assert calls == []
+
+
 def test_run_visualization_planner_calls_provider_and_parses_response() -> None:
     seen_requests: list[LLMChatRequest] = []
 
@@ -372,6 +398,7 @@ def test_run_visualization_planner_calls_provider_and_parses_response() -> None:
         llm_connection=llm_connection(),
         settings=Settings(
             visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=True,
             visualization_planner_max_result_rows=1,
             visualization_planner_max_tokens=456,
             visualization_planner_timeout_seconds=3,
@@ -382,12 +409,49 @@ def test_run_visualization_planner_calls_provider_and_parses_response() -> None:
     assert plan.status == "chart"
     assert plan.chart_type == "bar"
     assert len(seen_requests) == 1
-    assert seen_requests[0].response_format == "json"
-    assert seen_requests[0].max_tokens == 456
+    assert seen_requests[0].response_format is None
+    assert seen_requests[0].max_tokens == 300
     assert seen_requests[0].timeout_seconds == 3
     assert '"sample_row_limit": 1' in seen_requests[0].messages[1].content
     assert '"country": "US"' not in seen_requests[0].messages[1].content
     assert "encrypted" not in seen_requests[0].messages[1].content
+
+
+def test_run_visualization_planner_caps_provider_profile_rows() -> None:
+    seen_requests: list[LLMChatRequest] = []
+
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        return LLMChatResult(content=json.dumps(valid_bar_plan_payload()))
+
+    rows = [
+        {"country": f"C{index}", "revenue": index}
+        for index in range(10)
+    ]
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show revenue by country",
+            sql_summary="Grouped revenue by country.",
+            columns=["country", "revenue"],
+            rows=rows,
+        ),
+        llm_connection=llm_connection(),
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=True,
+            visualization_planner_max_result_rows=20,
+        ),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.status == "chart"
+    assert '"sample_row_limit": 5' in seen_requests[0].messages[1].content
+    assert '"country": "C4"' in seen_requests[0].messages[1].content
+    assert '"country": "C5"' not in seen_requests[0].messages[1].content
 
 
 def test_run_visualization_planner_converts_provider_failure_to_fallback() -> None:
@@ -401,12 +465,19 @@ def test_run_visualization_planner_converts_provider_failure_to_fallback() -> No
     plan = run_visualization_planner(
         context=planner_context(),
         llm_connection=llm_connection(),
-        settings=Settings(visualization_planner_enabled=True),
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=True,
+        ),
         send_llm_chat=send_chat,
     )
 
-    assert plan.status == "table_only"
-    assert plan.fallback_reason == "Visualization planner provider request failed."
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert (
+        plan.fallback_reason
+        == "Visualization planner provider request failed; used deterministic fallback."
+    )
 
 
 def test_run_visualization_planner_converts_invalid_response_to_fallback() -> None:
@@ -420,9 +491,16 @@ def test_run_visualization_planner_converts_invalid_response_to_fallback() -> No
     plan = run_visualization_planner(
         context=planner_context(),
         llm_connection=llm_connection(),
-        settings=Settings(visualization_planner_enabled=True),
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=True,
+        ),
         send_llm_chat=send_chat,
     )
 
-    assert plan.status == "table_only"
-    assert plan.fallback_reason == "Planner response was not valid JSON."
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert (
+        plan.fallback_reason
+        == "Planner response was not valid JSON; used deterministic fallback."
+    )

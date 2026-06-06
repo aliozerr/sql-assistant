@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from math import isfinite
 from typing import Literal
@@ -29,9 +29,11 @@ ALLOWED_VISUALIZATION_SORT_DIRECTIONS = {"ascending", "descending"}
 MAX_VISUALIZATION_TITLE_LENGTH = 120
 MAX_VISUALIZATION_REASON_LENGTH = 240
 DEFAULT_VISUALIZATION_SAMPLE_ROW_LIMIT = 20
+MAX_VISUALIZATION_PLANNER_SAMPLE_ROWS = 5
 DEFAULT_VISUALIZATION_COLUMN_LIMIT = 12
 DEFAULT_VISUALIZATION_TEXT_LIMIT = 120
 DEFAULT_VISUALIZATION_CATEGORY_LIMIT = 10
+MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS = 300
 DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
     "metric",
     "bar",
@@ -245,10 +247,17 @@ def run_visualization_planner(
     profile = profile_query_result(
         columns=context.columns,
         rows=context.rows,
-        sample_row_limit=settings.visualization_planner_max_result_rows,
+        sample_row_limit=min(
+            settings.visualization_planner_max_result_rows,
+            MAX_VISUALIZATION_PLANNER_SAMPLE_ROWS,
+        ),
     )
     if not settings.visualization_planner_enabled:
         return _fallback_plan("Visualization planner is disabled.")
+
+    deterministic_plan = _deterministic_plan_from_profile(profile)
+    if not settings.visualization_planner_llm_enabled:
+        return deterministic_plan
 
     allowed_chart_types = DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES
     prompt = render_visualization_planner_prompt(
@@ -268,18 +277,33 @@ def run_visualization_planner(
                     LLMMessage(role="user", content=prompt),
                 ],
                 temperature=0,
-                response_format="json",
-                max_tokens=settings.visualization_planner_max_tokens,
+                response_format=None,
+                max_tokens=min(
+                    settings.visualization_planner_max_tokens,
+                    MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
+                ),
                 timeout_seconds=settings.visualization_planner_timeout_seconds,
             ),
         )
     except LLMClientError:
-        return _fallback_plan("Visualization planner provider request failed.")
+        return _plan_with_warning(
+            deterministic_plan,
+            "Visualization planner provider request failed; used deterministic fallback.",
+        )
 
-    return parse_visualization_planner_response(
+    planner_plan = parse_visualization_planner_response(
         planner_response.content,
         profile=profile,
         allowed_chart_types=allowed_chart_types,
+    )
+    if planner_plan.status == "chart" or deterministic_plan.status != "chart":
+        return planner_plan
+    return _plan_with_warning(
+        deterministic_plan,
+        _deterministic_fallback_warning(
+            planner_plan.fallback_reason
+            or "Visualization planner response failed validation"
+        ),
     )
 
 
@@ -534,6 +558,86 @@ def _build_suggestions(
     return suggestions
 
 
+def _deterministic_plan_from_profile(profile: VisualizationResultProfile) -> VisualizationPlan:
+    suggestion = next(
+        (
+            candidate
+            for candidate in profile.suggestions
+            if candidate.chart_type in ALLOWED_VISUALIZATION_CHART_TYPES
+        ),
+        None,
+    )
+    if suggestion is None:
+        return _fallback_plan("No deterministic chart suggestion matched the result shape.")
+
+    encoding = _encoding_from_suggestion(suggestion, profile)
+    if suggestion.chart_type != "metric" and not encoding:
+        return _fallback_plan("Deterministic chart suggestion could not be encoded safely.")
+
+    sort = _sort_from_suggestion(suggestion)
+    return VisualizationPlan(
+        status="chart",
+        chart_type=suggestion.chart_type,
+        confidence=round(suggestion.confidence, 4),
+        title=_title_from_suggestion(suggestion),
+        reason=suggestion.reason,
+        encoding=encoding,
+        sort=sort,
+        limits={"max_categories": DEFAULT_VISUALIZATION_CATEGORY_LIMIT},
+        validation_warnings=[],
+        fallback_reason=None,
+    )
+
+
+def _encoding_from_suggestion(
+    suggestion: VisualizationSuggestion,
+    profile: VisualizationResultProfile,
+) -> dict[str, VisualizationEncodingField]:
+    column_types = {column.name: column.inferred_type for column in profile.columns}
+    encoding: dict[str, VisualizationEncodingField] = {}
+    if suggestion.chart_type == "metric":
+        return encoding
+
+    for key in ("x", "y", "category", "value"):
+        field_name = suggestion.fields.get(key)
+        if field_name is None:
+            continue
+        field_type = column_types.get(field_name)
+        if field_type not in ALLOWED_VISUALIZATION_ENCODING_TYPES:
+            continue
+        if key in {"y", "value"} and field_type != "quantitative":
+            continue
+        encoding[key] = VisualizationEncodingField(field=field_name, type=field_type)
+    return encoding
+
+
+def _sort_from_suggestion(suggestion: VisualizationSuggestion) -> VisualizationSort | None:
+    if suggestion.chart_type in {"bar", "pie", "donut"}:
+        field_name = suggestion.fields.get("y") or suggestion.fields.get("value")
+        if field_name:
+            return VisualizationSort(field=field_name, direction="descending")
+    if suggestion.chart_type == "line":
+        field_name = suggestion.fields.get("x")
+        if field_name:
+            return VisualizationSort(field=field_name, direction="ascending")
+    return None
+
+
+def _title_from_suggestion(suggestion: VisualizationSuggestion) -> str:
+    if suggestion.chart_type == "metric":
+        return "Metric summary"
+    field_names = [
+        field_name
+        for key, field_name in suggestion.fields.items()
+        if key in {"x", "y", "category", "value"}
+    ]
+    if len(field_names) >= 2:
+        return f"{field_names[-1]} by {field_names[0]}"
+    if field_names:
+        return f"{suggestion.chart_type.title()} of {field_names[0]}"
+    return f"{suggestion.chart_type.title()} chart"
+
+
 def _strip_fenced_json(response_text: str) -> str:
     stripped_response = response_text.strip()
     fenced_match = re.fullmatch(
@@ -735,6 +839,18 @@ def _fallback_plan(reason: str) -> VisualizationPlan:
         validation_warnings=[reason],
         fallback_reason=reason,
     )
+
+
+def _plan_with_warning(plan: VisualizationPlan, warning: str) -> VisualizationPlan:
+    return replace(
+        plan,
+        validation_warnings=[*plan.validation_warnings, warning],
+        fallback_reason=warning,
+    )
+
+
+def _deterministic_fallback_warning(reason: str) -> str:
+    return f"{reason.rstrip('.')}; used deterministic fallback."
 
 
 def _bounded_text(value: str, max_length: int) -> str:

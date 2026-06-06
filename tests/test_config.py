@@ -15,10 +15,11 @@ def test_settings_allow_placeholder_secrets_in_local_environment() -> None:
     assert settings.fernet_key == "change-me-before-use"
 
 
-def test_settings_default_visualization_planner_timeout_is_short() -> None:
-    settings = Settings()
-
-    assert settings.visualization_planner_timeout_seconds == 5
+def test_settings_default_visualization_planner_limits_are_small() -> None:
+    assert Settings.model_fields["visualization_planner_llm_enabled"].default is False
+    assert Settings.model_fields["visualization_planner_max_result_rows"].default == 5
+    assert Settings.model_fields["visualization_planner_max_tokens"].default == 300
+    assert Settings.model_fields["visualization_planner_timeout_seconds"].default == 5
 
 
 def test_settings_reject_placeholder_secrets_outside_development() -> None:
