@@ -208,6 +208,85 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     assert execution_metadata["timeout_enforced"] is False
 
 
+def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=True,
+        visualization_planner_llm_enabled=True,
+    )
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    seen_requests: list[LLMChatRequest] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        if request.response_format == "json":
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                )
+            )
+        raise LLMClientError("answer synthesis provider failed")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        send_llm_chat=fake_send_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answer_synthesis_failed"
+    assert result.metadata["answer_synthesis_status"] == "failed"
+    assert result.metadata["sql_execution_status"] == "succeeded"
+    assert result.metadata["visualization"] == {
+        "status": "table_only",
+        "chart_type": "table",
+        "confidence": 0.0,
+        "title": "Result table",
+        "reason": "Visualization planner fell back to a table.",
+        "encoding": {},
+        "sort": None,
+        "limits": {},
+        "validation_warnings": [
+            "Answer synthesis failed; visualization planner was skipped."
+        ],
+        "fallback_reason": "Answer synthesis failed; visualization planner was skipped.",
+    }
+    assert len(seen_requests) == 2
+
+
 def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(
     tmp_path: Path,
     session: Session,

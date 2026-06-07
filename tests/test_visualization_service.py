@@ -523,11 +523,14 @@ def test_run_visualization_planner_caps_provider_profile_rows() -> None:
 
 
 def test_run_visualization_planner_converts_provider_failure_to_fallback() -> None:
+    seen_requests: list[LLMChatRequest] = []
+
     def send_chat(
         _connection: LLMProviderConnection,
         _settings: Settings,
-        _request: LLMChatRequest,
+        request: LLMChatRequest,
     ) -> NoReturn:
+        seen_requests.append(request)
         raise LLMClientError("LLM provider request failed: HTTP 429")
 
     plan = run_visualization_planner(
@@ -546,6 +549,7 @@ def test_run_visualization_planner_converts_provider_failure_to_fallback() -> No
         plan.fallback_reason
         == "Visualization planner provider request failed: LLM provider request failed: HTTP 429"
     )
+    assert [request.response_format for request in seen_requests] == ["json"]
 
 
 def test_run_visualization_planner_converts_invalid_response_to_fallback() -> None:

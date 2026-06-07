@@ -34,6 +34,7 @@ DEFAULT_VISUALIZATION_COLUMN_LIMIT = 12
 DEFAULT_VISUALIZATION_TEXT_LIMIT = 120
 DEFAULT_VISUALIZATION_CATEGORY_LIMIT = 10
 MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS = 450
+NON_RETRYABLE_VISUALIZATION_PROVIDER_ERRORS = ("HTTP 401", "HTTP 403", "HTTP 429")
 DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
     "metric",
     "bar",
@@ -286,6 +287,12 @@ def run_visualization_planner(
     )
 
 
+def skipped_visualization_plan(reason: str) -> VisualizationPlan:
+    """Build table-only visualization metadata for pipeline paths that skip planning."""
+
+    return _fallback_plan(reason)
+
+
 def _send_visualization_planner_request(
     *,
     llm_connection: LLMProviderConnection,
@@ -319,11 +326,21 @@ def _send_visualization_planner_request(
                 ),
             )
         except LLMClientError as error:
+            if not _should_retry_visualization_provider_error(error):
+                raise
             last_error = error
             continue
     if last_error is not None:
         raise last_error
     return None
+
+
+def _should_retry_visualization_provider_error(error: LLMClientError) -> bool:
+    message = str(error)
+    return not any(
+        provider_error in message
+        for provider_error in NON_RETRYABLE_VISUALIZATION_PROVIDER_ERRORS
+    )
 
 
 def render_visualization_planner_prompt(

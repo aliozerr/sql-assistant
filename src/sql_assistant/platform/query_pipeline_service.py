@@ -62,6 +62,7 @@ from sql_assistant.platform.schema_snapshot_service import (
 from sql_assistant.platform.visualization_service import (
     VisualizationPlannerContext,
     run_visualization_planner,
+    skipped_visualization_plan,
 )
 from sql_assistant.prompts import PromptName, render_prompt
 from sql_assistant.sql.validator import validate_readonly_sql
@@ -369,6 +370,9 @@ def run_sql_pipeline_skeleton(
             ),
         )
     except LLMClientError as error:
+        visualization_plan = skipped_visualization_plan(
+            "Answer synthesis failed; visualization planner was skipped."
+        )
         quality_judge = evaluate_deterministic_quality(
             question=question,
             sql=draft.sql,
@@ -396,6 +400,7 @@ def run_sql_pipeline_skeleton(
                 },
                 "query_safety": serialize_query_safety_metadata(query_safety),
                 "quality_judge": serialize_quality_judge_metadata(quality_judge),
+                "visualization": visualization_plan.to_dict(),
                 "sql_execution_status": "succeeded",
                 "sql_execution": execution_metadata,
                 "answer_synthesis_status": "failed",
