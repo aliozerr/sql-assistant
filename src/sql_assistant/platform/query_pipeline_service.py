@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from hashlib import sha256
+from time import perf_counter
 from typing import cast
 
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
-from sql_assistant.llm.providers import LLMChatRequest, LLMMessage
+from sql_assistant.llm.providers import LLMChatRequest, LLMMessage, LLMUsageMetadata
 from sql_assistant.platform.conversation_context_service import (
     DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT,
     build_recent_conversation_context,
@@ -29,9 +30,13 @@ from sql_assistant.platform.llm_judge_service import (
 )
 from sql_assistant.platform.models import (
     ChatMessage,
+    ChatSession,
     DatabaseConnection,
     DatabaseProviderType,
     LLMProviderConnection,
+    UsageEventStatus,
+    UsageOperationType,
+    User,
 )
 from sql_assistant.platform.quality_judge_service import (
     evaluate_deterministic_quality,
@@ -59,6 +64,7 @@ from sql_assistant.platform.schema_snapshot_service import (
     deserialize_database_schema_metadata,
     get_latest_database_schema_snapshot,
 )
+from sql_assistant.platform.usage_event_service import create_usage_event
 from sql_assistant.platform.visualization_service import (
     VisualizationPlannerContext,
     run_visualization_planner,
@@ -104,6 +110,8 @@ def run_sql_pipeline_skeleton(
     database_connection: DatabaseConnection,
     settings: Settings,
     platform_session: Session | None = None,
+    user: User | None = None,
+    chat_session: ChatSession | None = None,
     conversation_messages: list[ChatMessage] | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
 ) -> QueryPipelineSkeletonResult:
@@ -206,6 +214,7 @@ def run_sql_pipeline_skeleton(
         conversation_context=conversation_context_text,
     )
 
+    sql_generation_started_at = perf_counter()
     try:
         llm_result = send_llm_chat(
             llm_connection,
@@ -221,6 +230,17 @@ def run_sql_pipeline_skeleton(
             ),
         )
     except LLMClientError as error:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.SQL_GENERATION,
+            status=UsageEventStatus.FAILED,
+            started_at=sql_generation_started_at,
+            error_code=error.__class__.__name__,
+        )
         return QueryPipelineSkeletonResult(
             assistant_content="I could not generate SQL for this question yet.",
             metadata={
@@ -229,6 +249,17 @@ def run_sql_pipeline_skeleton(
                 "llm_error": error.__class__.__name__,
             },
         )
+    _record_llm_usage_event(
+        platform_session=platform_session,
+        user=user,
+        chat_session=chat_session,
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        operation_type=UsageOperationType.SQL_GENERATION,
+        status=UsageEventStatus.SUCCEEDED,
+        started_at=sql_generation_started_at,
+        usage=llm_result.usage,
+    )
 
     try:
         draft = parse_sql_generation_response(llm_result.content)
@@ -355,6 +386,7 @@ def run_sql_pipeline_skeleton(
         sql=draft.sql,
         execution_metadata=execution_metadata,
     )
+    answer_synthesis_started_at = perf_counter()
     try:
         answer_result = send_llm_chat(
             llm_connection,
@@ -370,6 +402,17 @@ def run_sql_pipeline_skeleton(
             ),
         )
     except LLMClientError as error:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.ANSWER_SYNTHESIS,
+            status=UsageEventStatus.FAILED,
+            started_at=answer_synthesis_started_at,
+            error_code=error.__class__.__name__,
+        )
         visualization_plan = skipped_visualization_plan(
             "Answer synthesis failed; visualization planner was skipped."
         )
@@ -407,6 +450,17 @@ def run_sql_pipeline_skeleton(
                 "answer_synthesis_error": error.__class__.__name__,
             },
         )
+    _record_llm_usage_event(
+        platform_session=platform_session,
+        user=user,
+        chat_session=chat_session,
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        operation_type=UsageOperationType.ANSWER_SYNTHESIS,
+        status=UsageEventStatus.SUCCEEDED,
+        started_at=answer_synthesis_started_at,
+        usage=answer_result.usage,
+    )
 
     answer_content = answer_result.content.strip()
     if not answer_content:
@@ -758,6 +812,42 @@ def _base_metadata(
         "routine_error": routine_error,
         "sql_execution_status": "not_started",
     }
+
+
+def _record_llm_usage_event(
+    *,
+    platform_session: Session | None,
+    user: User | None,
+    chat_session: ChatSession | None,
+    llm_connection: LLMProviderConnection,
+    database_connection: DatabaseConnection,
+    operation_type: UsageOperationType,
+    status: UsageEventStatus,
+    started_at: float,
+    usage: LLMUsageMetadata | None = None,
+    error_code: str | None = None,
+) -> None:
+    """Record a secretless LLM usage event when platform persistence is available."""
+
+    if platform_session is None:
+        return
+    create_usage_event(
+        platform_session,
+        workspace=database_connection.workspace,
+        user=user,
+        chat_session=chat_session,
+        llm_provider_connection=llm_connection,
+        database_connection=database_connection,
+        model=llm_connection.default_model,
+        operation_type=operation_type,
+        input_tokens=usage.input_tokens if usage is not None else None,
+        output_tokens=usage.output_tokens if usage is not None else None,
+        total_tokens=usage.total_tokens if usage is not None else None,
+        duration_ms=max(round((perf_counter() - started_at) * 1000), 0),
+        status=status,
+        error_code=error_code,
+        metadata={"provider_type": llm_connection.provider_type.value},
+    )
 
 
 def _retrieve_memory_context(

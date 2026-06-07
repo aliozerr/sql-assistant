@@ -12,7 +12,7 @@ from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.llm.client import LLMClientError
-from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult
+from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMUsageMetadata
 from sql_assistant.platform.chat_message_service import create_chat_message
 from sql_assistant.platform.database_connection_service import create_database_connection
 from sql_assistant.platform.database_metadata_service import (
@@ -30,6 +30,8 @@ from sql_assistant.platform.models import (
     LLMProviderConnection,
     LLMProviderType,
     QueryMemoryCandidateStatus,
+    UsageEventStatus,
+    UsageOperationType,
 )
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
@@ -51,6 +53,7 @@ from sql_assistant.platform.routine_snapshot_service import create_database_rout
 from sql_assistant.platform.schema_snapshot_service import create_database_schema_snapshot
 from sql_assistant.platform.service import create_workspace
 from sql_assistant.platform.session_service import create_chat_session
+from sql_assistant.platform.usage_event_service import list_usage_events_for_workspace
 
 
 @pytest.fixture
@@ -285,6 +288,99 @@ def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
         "fallback_reason": "Answer synthesis failed; visualization planner was skipped.",
     }
     assert len(seen_requests) == 2
+
+
+def test_run_sql_pipeline_skeleton_records_sql_and_answer_usage_events(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if request.response_format == "json":
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                ),
+                usage=LLMUsageMetadata(
+                    input_tokens=120,
+                    output_tokens=30,
+                    total_tokens=150,
+                ),
+            )
+        return LLMChatResult(
+            content="TR",
+            usage=LLMUsageMetadata(
+                input_tokens=80,
+                output_tokens=12,
+                total_tokens=92,
+            ),
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    sql_event = event_by_operation[UsageOperationType.SQL_GENERATION]
+    answer_event = event_by_operation[UsageOperationType.ANSWER_SYNTHESIS]
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert len(usage_events) == 2
+    assert sql_event.status == UsageEventStatus.SUCCEEDED
+    assert sql_event.user == user
+    assert sql_event.chat_session == chat_session
+    assert sql_event.llm_provider_connection == llm_connection
+    assert sql_event.database_connection == database_connection
+    assert sql_event.model == "gpt-test"
+    assert sql_event.input_tokens == 120
+    assert sql_event.output_tokens == 30
+    assert sql_event.total_tokens == 150
+    assert sql_event.duration_ms is not None
+    assert sql_event.duration_ms >= 0
+    assert sql_event.metadata_json == {"provider_type": "openai"}
+    assert answer_event.status == UsageEventStatus.SUCCEEDED
+    assert answer_event.input_tokens == 80
+    assert answer_event.output_tokens == 12
+    assert answer_event.total_tokens == 92
 
 
 def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(

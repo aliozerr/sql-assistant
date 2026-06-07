@@ -504,6 +504,8 @@ def ask_chat_question_endpoint(
         database_connection=database_connection,
         settings=settings,
         platform_session=session,
+        user=current_user,
+        chat_session=chat_session,
         conversation_messages=conversation_messages,
     )
     assistant_message = create_chat_message(

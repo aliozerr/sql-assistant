@@ -373,6 +373,8 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         pipeline_session = kwargs["platform_session"]
         assert isinstance(pipeline_session, Session)
         assert not pipeline_session.in_transaction()
+        assert kwargs["user"] is not None
+        assert kwargs["chat_session"] is not None
         return QueryPipelineSkeletonResult(
             assistant_content="TR has 120 revenue.",
             metadata={
