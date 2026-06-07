@@ -267,12 +267,15 @@ def run_visualization_planner(
         profile=profile,
         allowed_chart_types=allowed_chart_types,
     )
-    planner_response = _send_visualization_planner_request(
-        llm_connection=llm_connection,
-        settings=settings,
-        prompt=prompt,
-        send_llm_chat=send_llm_chat,
-    )
+    try:
+        planner_response = _send_visualization_planner_request(
+            llm_connection=llm_connection,
+            settings=settings,
+            prompt=prompt,
+            send_llm_chat=send_llm_chat,
+        )
+    except LLMClientError as error:
+        return _fallback_plan(f"Visualization planner provider request failed: {error}")
     if planner_response is None:
         return _fallback_plan("Visualization planner provider request failed.")
 
@@ -300,6 +303,7 @@ def _send_visualization_planner_request(
         settings.visualization_planner_max_tokens,
         MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
     )
+    last_error: LLMClientError | None = None
     for response_format in ("json", None):
         try:
             return send_llm_chat(
@@ -314,8 +318,11 @@ def _send_visualization_planner_request(
                     timeout_seconds=settings.visualization_planner_timeout_seconds,
                 ),
             )
-        except LLMClientError:
+        except LLMClientError as error:
+            last_error = error
             continue
+    if last_error is not None:
+        raise last_error
     return None
 
 

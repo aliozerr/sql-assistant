@@ -528,7 +528,7 @@ def test_run_visualization_planner_converts_provider_failure_to_fallback() -> No
         _settings: Settings,
         _request: LLMChatRequest,
     ) -> NoReturn:
-        raise LLMClientError("provider exploded")
+        raise LLMClientError("LLM provider request failed: HTTP 429")
 
     plan = run_visualization_planner(
         context=planner_context(),
@@ -542,7 +542,10 @@ def test_run_visualization_planner_converts_provider_failure_to_fallback() -> No
 
     assert plan.status == "table_only"
     assert plan.chart_type == "table"
-    assert plan.fallback_reason == "Visualization planner provider request failed."
+    assert (
+        plan.fallback_reason
+        == "Visualization planner provider request failed: LLM provider request failed: HTTP 429"
+    )
 
 
 def test_run_visualization_planner_converts_invalid_response_to_fallback() -> None:
