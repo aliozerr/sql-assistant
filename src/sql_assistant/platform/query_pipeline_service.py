@@ -198,6 +198,8 @@ def run_sql_pipeline_skeleton(
         database_connection,
         question,
         settings,
+        user=user,
+        chat_session=chat_session,
         schema_hash=schema_hash,
     )
     base_metadata["memory_retrieval"] = serialize_memory_retrieval_metadata(memory_retrieval)
@@ -913,12 +915,74 @@ def _visualization_planner_usage_error_code(plan: VisualizationPlan) -> str | No
     return None
 
 
+def _record_embedding_usage_event(
+    *,
+    platform_session: Session,
+    database_connection: DatabaseConnection,
+    user: User | None,
+    chat_session: ChatSession | None,
+    settings: Settings,
+    started_at: float,
+    retrieval: QueryMemoryRetrievalResult,
+) -> None:
+    """Record query-memory embedding attempts without storing prompt text."""
+
+    status = _embedding_usage_status(retrieval.status)
+    if status is None:
+        return
+    create_usage_event(
+        platform_session,
+        workspace=database_connection.workspace,
+        user=user,
+        chat_session=chat_session,
+        database_connection=database_connection,
+        model=_embedding_usage_model(settings),
+        operation_type=UsageOperationType.EMBEDDING,
+        duration_ms=max(round((perf_counter() - started_at) * 1000), 0),
+        status=status,
+        error_code=_embedding_usage_error_code(retrieval),
+        metadata={
+            "provider_type": settings.embedding_provider_type,
+            "backend": retrieval.backend,
+            "retrieval_status": retrieval.status,
+            "retrieval_fallback_reason": retrieval.fallback_reason,
+            "scope": "query_memory_retrieval",
+        },
+    )
+
+
+def _embedding_usage_status(status: str) -> UsageEventStatus | None:
+    if status == "no_embedding":
+        return None
+    if status in {"used", "no_match"}:
+        return UsageEventStatus.SUCCEEDED
+    if status == "not_configured":
+        return UsageEventStatus.SKIPPED
+    return UsageEventStatus.FAILED
+
+
+def _embedding_usage_error_code(retrieval: QueryMemoryRetrievalResult) -> str | None:
+    if retrieval.status in {"used", "no_match"}:
+        return None
+    return retrieval.fallback_reason or retrieval.status
+
+
+def _embedding_usage_model(settings: Settings) -> str | None:
+    if settings.embedding_provider_type == "fake":
+        return "fake-deterministic"
+    if settings.embedding_provider_type is None:
+        return None
+    return settings.embedding_model
+
+
 def _retrieve_memory_context(
     platform_session: Session | None,
     database_connection: DatabaseConnection,
     question: str,
     settings: Settings,
     *,
+    user: User | None,
+    chat_session: ChatSession | None,
     schema_hash: str | None,
 ) -> QueryMemoryRetrievalResult:
     if platform_session is None:
@@ -931,8 +995,9 @@ def _retrieve_memory_context(
             fallback_reason="platform_session_missing",
             backend="none",
         )
+    started_at = perf_counter()
     try:
-        return retrieve_approved_query_memories(
+        result = retrieve_approved_query_memories(
             platform_session,
             database_connection.workspace,
             database_connection,
@@ -940,8 +1005,18 @@ def _retrieve_memory_context(
             settings,
             schema_hash=schema_hash,
         )
+        _record_embedding_usage_event(
+            platform_session=platform_session,
+            database_connection=database_connection,
+            user=user,
+            chat_session=chat_session,
+            settings=settings,
+            started_at=started_at,
+            retrieval=result,
+        )
+        return result
     except Exception:
-        return QueryMemoryRetrievalResult(
+        result = QueryMemoryRetrievalResult(
             status="failed",
             matches=[],
             top_k=settings.query_memory_top_k,
@@ -950,6 +1025,16 @@ def _retrieve_memory_context(
             fallback_reason="retrieval_failed",
             backend="none",
         )
+        _record_embedding_usage_event(
+            platform_session=platform_session,
+            database_connection=database_connection,
+            user=user,
+            chat_session=chat_session,
+            settings=settings,
+            started_at=started_at,
+            retrieval=result,
+        )
+        return result
 
 
 def _strip_json_fence(content: str) -> str:

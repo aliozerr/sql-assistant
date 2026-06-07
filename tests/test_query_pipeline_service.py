@@ -950,10 +950,15 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
         database_connection=database_connection,
         settings=settings,
         platform_session=session,
+        user=user,
+        chat_session=chat_session,
         conversation_messages=[user_message, assistant_message],
         send_llm_chat=fake_send_chat,
     )
 
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    embedding_event = event_by_operation[UsageOperationType.EMBEDDING]
     memory_retrieval = result.metadata["memory_retrieval"]
     conversation_context = result.metadata["conversation_context"]
     assert isinstance(memory_retrieval, dict)
@@ -970,6 +975,24 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
     assert "SELECT country FROM orders" in seen_prompts[0]
     assert "Recent conversation context" in seen_prompts[0]
     assert "recent_messages" in seen_prompts[0]
+    assert len(usage_events) == 3
+    assert embedding_event.status == UsageEventStatus.SUCCEEDED
+    assert embedding_event.user == user
+    assert embedding_event.chat_session == chat_session
+    assert embedding_event.database_connection == database_connection
+    assert embedding_event.llm_provider_connection is None
+    assert embedding_event.model == "fake-deterministic"
+    assert embedding_event.input_tokens is None
+    assert embedding_event.output_tokens is None
+    assert embedding_event.total_tokens is None
+    assert embedding_event.error_code is None
+    assert embedding_event.metadata_json == {
+        "provider_type": "fake",
+        "backend": "json_python",
+        "retrieval_status": "used",
+        "retrieval_fallback_reason": None,
+        "scope": "query_memory_retrieval",
+    }
 
 
 def test_run_sql_pipeline_skeleton_excludes_schema_mismatch_memory_from_prompt(
