@@ -1,0 +1,210 @@
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+import type { WorkspaceMetricsSummary } from "./types";
+
+const METRIC_COLORS = ["#e85d3a", "#0f766e", "#2563eb", "#a16207", "#7c3aed", "#be123c"];
+
+type MetricsDashboardProps = {
+  error: string | null;
+  isLoading: boolean;
+  summary: WorkspaceMetricsSummary | null;
+};
+
+export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboardProps) {
+  const totals = summary?.totals;
+  const dailyUsage = summary?.daily_usage ?? [];
+  const operationSummaries = summary?.operation_summaries ?? [];
+  const modelSummaries = summary?.model_summaries ?? [];
+  const statusCounts = summary?.status_counts ?? [];
+
+  return (
+    <section className="metrics-section" id="metrics" aria-label="Workspace metrics">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">Metrics</p>
+          <h3>Workspace usage and latency</h3>
+        </div>
+        <span>{isLoading ? "Loading" : `${totals?.event_count ?? 0} events`}</span>
+      </div>
+
+      {error ? <p className="form-error">{error}</p> : null}
+
+      <div className="metrics-card-grid" aria-label="Metrics totals">
+        <MetricCard label="Success rate" value={formatPercent(totals?.success_rate)} />
+        <MetricCard label="Total tokens" value={formatInteger(totals?.total_tokens)} />
+        <MetricCard label="Avg latency" value={formatDuration(totals?.average_duration_ms)} />
+        <MetricCard label="Estimated cost" value={formatCurrency(totals?.estimated_cost_usd)} />
+      </div>
+
+      {summary === null && !isLoading ? (
+        <p className="empty-state">No metrics summary loaded yet.</p>
+      ) : null}
+
+      <div className="metrics-chart-grid">
+        <article className="metrics-panel">
+          <div className="metrics-panel-heading">
+            <strong>Token usage over time</strong>
+            <small>{dailyUsage.length} days</small>
+          </div>
+          <div className="metrics-chart-frame">
+            <ResponsiveContainer height={250} width="100%">
+              <LineChart data={dailyUsage}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="date" tickLine={false} />
+                <YAxis tickLine={false} width={58} />
+                <Tooltip formatter={(value) => formatTooltipValue(value)} />
+                <Line
+                  dataKey="total_tokens"
+                  dot={{ r: 3 }}
+                  stroke={METRIC_COLORS[2]}
+                  strokeWidth={2.5}
+                  type="monotone"
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
+
+        <article className="metrics-panel">
+          <div className="metrics-panel-heading">
+            <strong>Operation breakdown</strong>
+            <small>{operationSummaries.length} operations</small>
+          </div>
+          <div className="metrics-chart-frame">
+            <ResponsiveContainer height={250} width="100%">
+              <BarChart data={operationSummaries}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="operation_type" tickLine={false} />
+                <YAxis allowDecimals={false} tickLine={false} width={58} />
+                <Tooltip formatter={(value) => formatTooltipValue(value)} />
+                <Bar dataKey="event_count" fill={METRIC_COLORS[0]} radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
+
+        <article className="metrics-panel">
+          <div className="metrics-panel-heading">
+            <strong>Status split</strong>
+            <small>{statusCounts.length} statuses</small>
+          </div>
+          <div className="metrics-chart-frame">
+            <ResponsiveContainer height={250} width="100%">
+              <PieChart>
+                <Tooltip formatter={(value) => formatTooltipValue(value)} />
+                <Pie
+                  cx="50%"
+                  cy="50%"
+                  data={statusCounts}
+                  dataKey="count"
+                  innerRadius={56}
+                  label={({ name, percent }) =>
+                    `${String(name)} ${formatPercent(Number(percent))}`
+                  }
+                  labelLine={{ stroke: "#b8aea3", strokeWidth: 1.3 }}
+                  nameKey="name"
+                  outerRadius={92}
+                  paddingAngle={2}
+                >
+                  {statusCounts.map((count, index) => (
+                    <Cell
+                      fill={METRIC_COLORS[index % METRIC_COLORS.length]}
+                      key={`status-${count.name}`}
+                    />
+                  ))}
+                </Pie>
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
+
+        <article className="metrics-panel">
+          <div className="metrics-panel-heading">
+            <strong>Provider and model comparison</strong>
+            <small>{modelSummaries.length} models</small>
+          </div>
+          <div className="metrics-model-list">
+            {modelSummaries.length === 0 ? (
+              <p className="empty-state">No model usage yet.</p>
+            ) : null}
+            {modelSummaries.map((modelSummary) => (
+              <div
+                className="metrics-model-row"
+                key={`${modelSummary.provider_type ?? "unknown"}-${modelSummary.model ?? "none"}`}
+              >
+                <div>
+                  <strong>{modelSummary.model ?? "unknown model"}</strong>
+                  <small>{modelSummary.provider_type ?? "unknown provider"}</small>
+                </div>
+                <span>{modelSummary.event_count}</span>
+                <span>{formatInteger(modelSummary.total_tokens)}</span>
+                <span>{formatDuration(modelSummary.average_duration_ms)}</span>
+              </div>
+            ))}
+          </div>
+        </article>
+      </div>
+    </section>
+  );
+}
+
+function MetricCard({ label, value }: { label: string; value: string }) {
+  return (
+    <article className="metrics-card">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </article>
+  );
+}
+
+function formatPercent(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return "n/a";
+  }
+  return `${Math.round(value * 1000) / 10}%`;
+}
+
+function formatInteger(value: number | null | undefined): string {
+  if (value === null || value === undefined) {
+    return "n/a";
+  }
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(value);
+}
+
+function formatDuration(value: number | null | undefined): string {
+  if (value === null || value === undefined) {
+    return "n/a";
+  }
+  return `${formatInteger(value)} ms`;
+}
+
+function formatCurrency(value: number | null | undefined): string {
+  if (value === null || value === undefined) {
+    return "n/a";
+  }
+  return new Intl.NumberFormat("en-US", {
+    currency: "USD",
+    maximumFractionDigits: 4,
+    style: "currency",
+  }).format(value);
+}
+
+function formatTooltipValue(value: unknown): string {
+  if (typeof value === "number") {
+    return formatInteger(value);
+  }
+  return String(value);
+}

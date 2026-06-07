@@ -6,6 +6,7 @@ export const dashboardSections = [
   { id: "chat", label: "Chat", navIndex: "05" },
   { id: "memory", label: "Memory", navIndex: "06" },
   { id: "workspace", label: "Workspace", navIndex: "07" },
+  { id: "metrics", label: "Metrics", navIndex: "08" },
 ] as const;
 
 export type DashboardSectionId = (typeof dashboardSections)[number]["id"];
