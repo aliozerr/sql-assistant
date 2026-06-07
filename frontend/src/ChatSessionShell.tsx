@@ -811,7 +811,9 @@ export function getPhaseFourTraceInsights(metadata: Record<string, unknown>): Pi
     const chartType = stringMetadata(visualization, "chart_type");
     const confidence = numberMetadata(visualization, "confidence");
     const fallbackReason = stringMetadata(visualization, "fallback_reason");
-    const warnings = stringArrayMetadata(visualization, "validation_warnings");
+    const warnings = stringArrayMetadata(visualization, "validation_warnings").filter(
+      (warning) => warning !== fallbackReason,
+    );
     if (status) {
       insights.push({
         label: "Visualization",

@@ -289,7 +289,7 @@ def run_visualization_planner(
         )
     except LLMClientError as error:
         return _fallback_plan(
-            f"Visualization planner provider request failed: {error}",
+            _visualization_provider_error_reason(error),
             provider_error_code=error.__class__.__name__,
         )
     if planner_response is None:
@@ -422,6 +422,13 @@ def _should_retry_visualization_provider_error(error: LLMClientError) -> bool:
         provider_error in message
         for provider_error in NON_RETRYABLE_VISUALIZATION_PROVIDER_ERRORS
     )
+
+
+def _visualization_provider_error_reason(error: LLMClientError) -> str:
+    message = str(error)
+    if "HTTP 429" in message:
+        return "Visualization planner provider rate limit reached."
+    return f"Visualization planner provider request failed: {message}"
 
 
 def render_visualization_planner_prompt(

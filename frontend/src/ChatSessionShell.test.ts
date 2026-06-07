@@ -285,7 +285,7 @@ describe("visualization metadata helpers", () => {
       tone: "neutral",
       value: "Table Only",
       detail: "Visualization planner is disabled.",
-      notes: ["Visualization planner is disabled."],
+      notes: [],
     });
   });
 });

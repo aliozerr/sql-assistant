@@ -554,10 +554,7 @@ def test_run_visualization_planner_converts_provider_failure_to_fallback() -> No
 
     assert plan.status == "table_only"
     assert plan.chart_type == "table"
-    assert (
-        plan.fallback_reason
-        == "Visualization planner provider request failed: LLM provider request failed: HTTP 429"
-    )
+    assert plan.fallback_reason == "Visualization planner provider rate limit reached."
     assert plan.provider_error_code == "LLMClientError"
     assert [request.response_format for request in seen_requests] == ["json"]
 
