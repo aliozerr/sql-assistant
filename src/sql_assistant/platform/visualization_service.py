@@ -33,7 +33,7 @@ MAX_VISUALIZATION_PLANNER_SAMPLE_ROWS = 5
 DEFAULT_VISUALIZATION_COLUMN_LIMIT = 12
 DEFAULT_VISUALIZATION_TEXT_LIMIT = 120
 DEFAULT_VISUALIZATION_CATEGORY_LIMIT = 10
-MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS = 300
+MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS = 450
 DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
     "metric",
     "bar",
@@ -267,26 +267,13 @@ def run_visualization_planner(
         profile=profile,
         allowed_chart_types=allowed_chart_types,
     )
-    try:
-        planner_response = send_llm_chat(
-            llm_connection,
-            settings,
-            LLMChatRequest(
-                model="",
-                messages=[
-                    LLMMessage(role="system", content=VISUALIZATION_PLANNER_SYSTEM_PROMPT),
-                    LLMMessage(role="user", content=prompt),
-                ],
-                temperature=0,
-                response_format=None,
-                max_tokens=min(
-                    settings.visualization_planner_max_tokens,
-                    MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
-                ),
-                timeout_seconds=settings.visualization_planner_timeout_seconds,
-            ),
-        )
-    except LLMClientError:
+    planner_response = _send_visualization_planner_request(
+        llm_connection=llm_connection,
+        settings=settings,
+        prompt=prompt,
+        send_llm_chat=send_llm_chat,
+    )
+    if planner_response is None:
         return _fallback_plan("Visualization planner provider request failed.")
 
     return parse_visualization_planner_response(
@@ -294,6 +281,42 @@ def run_visualization_planner(
         profile=profile,
         allowed_chart_types=allowed_chart_types,
     )
+
+
+def _send_visualization_planner_request(
+    *,
+    llm_connection: LLMProviderConnection,
+    settings: Settings,
+    prompt: str,
+    send_llm_chat: VisualizationPlannerChatSender,
+) -> LLMChatResult | None:
+    """Send planner requests with JSON mode first, then text-mode fallback."""
+
+    messages = [
+        LLMMessage(role="system", content=VISUALIZATION_PLANNER_SYSTEM_PROMPT),
+        LLMMessage(role="user", content=prompt),
+    ]
+    max_tokens = min(
+        settings.visualization_planner_max_tokens,
+        MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
+    )
+    for response_format in ("json", None):
+        try:
+            return send_llm_chat(
+                llm_connection,
+                settings,
+                LLMChatRequest(
+                    model="",
+                    messages=messages,
+                    temperature=0,
+                    response_format=response_format,
+                    max_tokens=max_tokens,
+                    timeout_seconds=settings.visualization_planner_timeout_seconds,
+                ),
+            )
+        except LLMClientError:
+            continue
+    return None
 
 
 def render_visualization_planner_prompt(
@@ -327,7 +350,7 @@ def parse_visualization_planner_response(
     """Parse and validate a visualization planner JSON response."""
 
     try:
-        payload = json.loads(_strip_fenced_json(response_text))
+        payload = json.loads(_extract_json_object_text(response_text))
     except json.JSONDecodeError:
         return _fallback_plan("Planner response was not valid JSON.")
 
@@ -547,6 +570,14 @@ def _build_suggestions(
     return suggestions
 
 
+def _extract_json_object_text(response_text: str) -> str:
+    stripped_response = _strip_fenced_json(response_text)
+    if stripped_response.startswith("{") and stripped_response.endswith("}"):
+        return stripped_response
+    extracted_object = _extract_balanced_json_object(stripped_response)
+    return extracted_object or stripped_response
+
+
 def _strip_fenced_json(response_text: str) -> str:
     stripped_response = response_text.strip()
     fenced_match = re.fullmatch(
@@ -557,6 +588,34 @@ def _strip_fenced_json(response_text: str) -> str:
     if fenced_match is None:
         return stripped_response
     return fenced_match.group("payload").strip()
+
+
+def _extract_balanced_json_object(value: str) -> str | None:
+    start_index = value.find("{")
+    if start_index < 0:
+        return None
+
+    depth = 0
+    in_string = False
+    is_escaped = False
+    for index, character in enumerate(value[start_index:], start=start_index):
+        if in_string:
+            if is_escaped:
+                is_escaped = False
+            elif character == "\\":
+                is_escaped = True
+            elif character == '"':
+                in_string = False
+            continue
+        if character == '"':
+            in_string = True
+        elif character == "{":
+            depth += 1
+        elif character == "}":
+            depth -= 1
+            if depth == 0:
+                return value[start_index : index + 1]
+    return None
 
 
 def _json_dump(value: object) -> str:

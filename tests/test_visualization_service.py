@@ -440,12 +440,49 @@ def test_run_visualization_planner_calls_provider_and_parses_response() -> None:
     assert plan.status == "chart"
     assert plan.chart_type == "bar"
     assert len(seen_requests) == 1
-    assert seen_requests[0].response_format is None
-    assert seen_requests[0].max_tokens == 300
+    assert seen_requests[0].response_format == "json"
+    assert seen_requests[0].max_tokens == 450
     assert seen_requests[0].timeout_seconds == 3
     assert '"sample_row_limit": 1' in seen_requests[0].messages[1].content
     assert '"country": "US"' not in seen_requests[0].messages[1].content
     assert "encrypted" not in seen_requests[0].messages[1].content
+
+
+def test_run_visualization_planner_retries_without_json_mode() -> None:
+    seen_requests: list[LLMChatRequest] = []
+
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        if request.response_format == "json":
+            raise LLMClientError("json mode unsupported")
+        return LLMChatResult(content=json.dumps(valid_bar_plan_payload()))
+
+    plan = run_visualization_planner(
+        context=planner_context(),
+        llm_connection=llm_connection(),
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=True,
+        ),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert [request.response_format for request in seen_requests] == ["json", None]
+
+
+def test_parse_visualization_planner_response_extracts_embedded_json() -> None:
+    response = f"Here is the chart plan:\n{json.dumps(valid_bar_plan_payload())}\nDone."
+
+    plan = parse_visualization_planner_response(response, profile=bar_profile())
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
 
 
 def test_run_visualization_planner_caps_provider_profile_rows() -> None:

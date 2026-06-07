@@ -4,8 +4,8 @@ You decide whether a bounded SQL result should be rendered as a chart. You are
 advisory only. The backend will validate your response before the frontend sees
 it.
 
-Return only one JSON object. Do not include markdown, prose, HTML, JavaScript,
-CSS, SVG, SQL, comments, or executable code.
+Return one minified JSON object and nothing else. Do not include markdown, prose,
+HTML, JavaScript, CSS, SVG, SQL, comments, or executable code.
 
 Allowed statuses:
 
@@ -50,6 +50,9 @@ Rules:
 - Every encoding entry must be an object with exactly "field" and "type".
 - Do not use strings, arrays, or nulls inside "encoding".
 - Use {{}} for no sort. Use {{"max_categories": 10}} or {{}} for limits.
+- Do not return null for "encoding", "sort", or "limits".
+- The "field" value must exactly match one column name from result_profile.columns.
+- The "type" value must exactly match that column's inferred_type.
 - Required encoding by chart type:
   - "metric": "value"
   - "bar": "x" and "y"
