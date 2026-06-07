@@ -36,6 +36,10 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_routines,
     try_discover_database_schema,
 )
+from sql_assistant.platform.evaluation_run_service import (
+    create_evaluation_run,
+    list_evaluation_runs_for_workspace,
+)
 from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
     create_llm_provider_connection,
@@ -61,6 +65,7 @@ from sql_assistant.platform.models import (
     DatabaseProviderType,
     DatabaseRoutineSnapshot,
     DatabaseSchemaSnapshot,
+    EvaluationRun,
     LLMProviderConnection,
     LLMProviderType,
     PlatformRole,
@@ -121,6 +126,7 @@ __all__ = [
     "DatabaseSchemaMetadata",
     "DatabaseSchemaSnapshot",
     "DatabaseTableMetadata",
+    "EvaluationRun",
     "DuplicateDatabaseConnectionNameError",
     "DuplicateLLMProviderConnectionNameError",
     "DuplicateWorkspaceSlugError",
@@ -149,6 +155,7 @@ __all__ = [
     "check_llm_provider_connection",
     "create_audit_log",
     "create_database_connection",
+    "create_evaluation_run",
     "create_llm_provider_connection",
     "create_usage_event",
     "create_workspace",
@@ -171,6 +178,7 @@ __all__ = [
     "list_chat_sessions",
     "list_chat_messages",
     "list_database_connections",
+    "list_evaluation_runs_for_workspace",
     "list_llm_provider_connections",
     "list_usage_events_for_workspace",
     "list_audit_logs_for_user",

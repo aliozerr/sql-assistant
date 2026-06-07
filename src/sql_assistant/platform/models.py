@@ -209,6 +209,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
+    evaluation_runs: Mapped[list[EvaluationRun]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
     llm_provider_connections: Mapped[list[LLMProviderConnection]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
@@ -629,6 +633,28 @@ class UsageEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     database_connection: Mapped[DatabaseConnection | None] = relationship(
         back_populates="usage_events"
     )
+
+
+class EvaluationRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Secretless benchmark report scoped to a workspace."""
+
+    __tablename__ = "evaluation_runs"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    benchmark_type: Mapped[str] = mapped_column(String(80), index=True, nullable=False)
+    dataset_name: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    provider_type: Mapped[str | None] = mapped_column(String(80), index=True, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(200), index=True, nullable=True)
+    status: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    summary_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+    report_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="evaluation_runs")
 
 
 class DatabaseSchemaSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
