@@ -302,6 +302,7 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
     settings = Settings(
         fernet_key="test-fernet-key",
         visualization_planner_enabled=True,
+        visualization_planner_llm_enabled=True,
         visualization_planner_max_result_rows=1,
     )
     target_database_path = tmp_path / "target.db"
@@ -348,28 +349,26 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
         _settings: Settings,
         request: LLMChatRequest,
     ) -> LLMChatResult:
-        if request.response_format == "json":
-            if "visualization planner" in request.messages[1].content:
-                seen_visualization_prompts.append(request.messages[1].content)
-                return LLMChatResult(
-                    content=(
-                        '{"status":"chart","chart_type":"bar","confidence":0.86,'
-                        '"title":"Revenue by country",'
-                        '"reason":"The result compares revenue by country.",'
-                        '"encoding":{"x":{"field":"country","type":"nominal"},'
-                        '"y":{"field":"revenue","type":"quantitative"}},'
-                        '"sort":{"field":"revenue","direction":"descending"},'
-                        '"limits":{"max_categories":10}}'
-                    )
+        if "visualization planner" in request.messages[1].content:
+            seen_visualization_prompts.append(request.messages[1].content)
+            return LLMChatResult(
+                content=(
+                    '{"status":"chart","chart_type":"bar","confidence":0.86,'
+                    '"title":"Revenue by country",'
+                    '"reason":"The result compares revenue by country.",'
+                    '"encoding":{"x":{"field":"country","type":"nominal"},'
+                    '"y":{"field":"revenue","type":"quantitative"}},'
+                    '"sort":{"field":"revenue","direction":"descending"},'
+                    '"limits":{"max_categories":10}}'
                 )
+            )
+        if request.response_format == "json":
             return LLMChatResult(
                 content=(
                     '{"sql":"SELECT country, revenue FROM orders ORDER BY revenue DESC",'
                     '"confidence":0.9,"explanation":"Lists revenue by country."}'
                 )
             )
-        if "visualization planner" in request.messages[1].content:
-            seen_visualization_prompts.append(request.messages[1].content)
         return LLMChatResult(content="TR has 120 total revenue.")
 
     result = run_sql_pipeline_skeleton(
@@ -384,9 +383,9 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
     assert result.metadata["visualization"] == {
         "status": "chart",
         "chart_type": "bar",
-        "confidence": 0.8,
-        "title": "revenue by country",
-        "reason": "Categorical and quantitative fields support comparison.",
+        "confidence": 0.86,
+        "title": "Revenue by country",
+        "reason": "The result compares revenue by country.",
         "encoding": {
             "x": {"field": "country", "type": "nominal"},
             "y": {"field": "revenue", "type": "quantitative"},
@@ -396,7 +395,10 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
         "validation_warnings": [],
         "fallback_reason": None,
     }
-    assert seen_visualization_prompts == []
+    assert seen_visualization_prompts
+    assert '"sample_row_limit": 1' in seen_visualization_prompts[0]
+    assert '"country": "TR"' in seen_visualization_prompts[0]
+    assert '"country": "US"' not in seen_visualization_prompts[0]
 
 
 def test_run_sql_pipeline_skeleton_keeps_answer_when_llm_judge_fails(

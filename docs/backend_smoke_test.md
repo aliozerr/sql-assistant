@@ -23,20 +23,18 @@ EMBEDDING_MODEL=text-embedding-bge-m3
 EMBEDDING_DIMENSIONS=1024
 ```
 
-Visualization is default-disabled. To smoke test deterministic chart metadata,
-set:
+Visualization is default-disabled. To smoke test LLM-planned chart metadata, set:
 
 ```env
 VISUALIZATION_PLANNER_ENABLED=true
-VISUALIZATION_PLANNER_LLM_ENABLED=false
+VISUALIZATION_PLANNER_LLM_ENABLED=true
 VISUALIZATION_PLANNER_MAX_RESULT_ROWS=5
 VISUALIZATION_PLANNER_MAX_TOKENS=300
 VISUALIZATION_PLANNER_TIMEOUT_SECONDS=5
 ```
 
-Keep the LLM planner disabled for free-tier providers unless you explicitly want
-model-guided chart selection. Deterministic chart selection still renders
-supported chart types without spending an extra provider call.
+Keep row and token caps small for free-tier providers. The deterministic profiler
+only prepares bounded, typed input; chart selection comes from the LLM planner.
 
 ## 1. Health
 

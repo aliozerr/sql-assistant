@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from math import isfinite
 from typing import Literal
@@ -42,7 +42,9 @@ DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
     "donut",
     "histogram",
 ]
-VISUALIZATION_PLANNER_SYSTEM_PROMPT = "Return only the requested JSON object."
+VISUALIZATION_PLANNER_SYSTEM_PROMPT = (
+    "You are a strict JSON visualization planner. Return exactly one JSON object."
+)
 
 VisualizationPlannerChatSender = Callable[
     [LLMProviderConnection, Settings, LLMChatRequest],
@@ -255,9 +257,8 @@ def run_visualization_planner(
     if not settings.visualization_planner_enabled:
         return _fallback_plan("Visualization planner is disabled.")
 
-    deterministic_plan = _deterministic_plan_from_profile(profile)
     if not settings.visualization_planner_llm_enabled:
-        return deterministic_plan
+        return _fallback_plan("Visualization LLM planner is disabled.")
 
     allowed_chart_types = DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES
     prompt = render_visualization_planner_prompt(
@@ -286,24 +287,12 @@ def run_visualization_planner(
             ),
         )
     except LLMClientError:
-        return _plan_with_warning(
-            deterministic_plan,
-            "Visualization planner provider request failed; used deterministic fallback.",
-        )
+        return _fallback_plan("Visualization planner provider request failed.")
 
-    planner_plan = parse_visualization_planner_response(
+    return parse_visualization_planner_response(
         planner_response.content,
         profile=profile,
         allowed_chart_types=allowed_chart_types,
-    )
-    if planner_plan.status == "chart" or deterministic_plan.status != "chart":
-        return planner_plan
-    return _plan_with_warning(
-        deterministic_plan,
-        _deterministic_fallback_warning(
-            planner_plan.fallback_reason
-            or "Visualization planner response failed validation"
-        ),
     )
 
 
@@ -558,86 +547,6 @@ def _build_suggestions(
     return suggestions
 
 
-def _deterministic_plan_from_profile(profile: VisualizationResultProfile) -> VisualizationPlan:
-    suggestion = next(
-        (
-            candidate
-            for candidate in profile.suggestions
-            if candidate.chart_type in ALLOWED_VISUALIZATION_CHART_TYPES
-        ),
-        None,
-    )
-    if suggestion is None:
-        return _fallback_plan("No deterministic chart suggestion matched the result shape.")
-
-    encoding = _encoding_from_suggestion(suggestion, profile)
-    if suggestion.chart_type != "metric" and not encoding:
-        return _fallback_plan("Deterministic chart suggestion could not be encoded safely.")
-
-    sort = _sort_from_suggestion(suggestion)
-    return VisualizationPlan(
-        status="chart",
-        chart_type=suggestion.chart_type,
-        confidence=round(suggestion.confidence, 4),
-        title=_title_from_suggestion(suggestion),
-        reason=suggestion.reason,
-        encoding=encoding,
-        sort=sort,
-        limits={"max_categories": DEFAULT_VISUALIZATION_CATEGORY_LIMIT},
-        validation_warnings=[],
-        fallback_reason=None,
-    )
-
-
-def _encoding_from_suggestion(
-    suggestion: VisualizationSuggestion,
-    profile: VisualizationResultProfile,
-) -> dict[str, VisualizationEncodingField]:
-    column_types = {column.name: column.inferred_type for column in profile.columns}
-    encoding: dict[str, VisualizationEncodingField] = {}
-    if suggestion.chart_type == "metric":
-        return encoding
-
-    for key in ("x", "y", "category", "value"):
-        field_name = suggestion.fields.get(key)
-        if field_name is None:
-            continue
-        field_type = column_types.get(field_name)
-        if field_type not in ALLOWED_VISUALIZATION_ENCODING_TYPES:
-            continue
-        if key in {"y", "value"} and field_type != "quantitative":
-            continue
-        encoding[key] = VisualizationEncodingField(field=field_name, type=field_type)
-    return encoding
-
-
-def _sort_from_suggestion(suggestion: VisualizationSuggestion) -> VisualizationSort | None:
-    if suggestion.chart_type in {"bar", "pie", "donut"}:
-        field_name = suggestion.fields.get("y") or suggestion.fields.get("value")
-        if field_name:
-            return VisualizationSort(field=field_name, direction="descending")
-    if suggestion.chart_type == "line":
-        field_name = suggestion.fields.get("x")
-        if field_name:
-            return VisualizationSort(field=field_name, direction="ascending")
-    return None
-
-
-def _title_from_suggestion(suggestion: VisualizationSuggestion) -> str:
-    if suggestion.chart_type == "metric":
-        return "Metric summary"
-    field_names = [
-        field_name
-        for key, field_name in suggestion.fields.items()
-        if key in {"x", "y", "category", "value"}
-    ]
-    if len(field_names) >= 2:
-        return f"{field_names[-1]} by {field_names[0]}"
-    if field_names:
-        return f"{suggestion.chart_type.title()} of {field_names[0]}"
-    return f"{suggestion.chart_type.title()} chart"
-
-
 def _strip_fenced_json(response_text: str) -> str:
     stripped_response = response_text.strip()
     fenced_match = re.fullmatch(
@@ -708,6 +617,10 @@ def _validate_visualization_payload(
     if encoding_error is not None:
         return encoding_error
 
+    chart_encoding_error = _validate_chart_encoding_requirements(payload)
+    if chart_encoding_error is not None:
+        return chart_encoding_error
+
     sort_error = _validate_sort(payload["sort"], profile=profile)
     if sort_error is not None:
         return sort_error
@@ -753,12 +666,42 @@ def _validate_encoding(
     return None
 
 
+def _validate_chart_encoding_requirements(payload: dict[str, object]) -> str | None:
+    if payload["status"] != "chart":
+        return None
+    chart_type = payload["chart_type"]
+    encoding = payload["encoding"]
+    if not isinstance(chart_type, str) or not isinstance(encoding, dict):
+        return "Planner response chart encoding could not be validated."
+
+    required_keys_by_chart_type = {
+        "metric": {"value"},
+        "bar": {"x", "y"},
+        "line": {"x", "y"},
+        "pie": {"category", "value"},
+        "donut": {"category", "value"},
+        "histogram": {"value"},
+    }
+    required_keys = required_keys_by_chart_type.get(chart_type, set())
+    missing_keys = sorted(required_keys - set(encoding))
+    if missing_keys:
+        return (
+            "Planner response encoding was missing required keys for "
+            f"{chart_type}: {', '.join(missing_keys)}."
+        )
+    if "series" in encoding:
+        series = encoding["series"]
+        if not isinstance(series, dict) or series.get("type") not in {"nominal", "boolean"}:
+            return "Planner response series encoding must be nominal or boolean."
+    return None
+
+
 def _validate_sort(
     value: object,
     *,
     profile: VisualizationResultProfile,
 ) -> str | None:
-    if value == {}:
+    if value is None or value == {}:
         return None
     if not isinstance(value, dict):
         return "Planner response sort must be an object."
@@ -774,6 +717,8 @@ def _validate_sort(
 
 
 def _validate_limits(value: object) -> str | None:
+    if value is None:
+        return None
     if not isinstance(value, dict):
         return "Planner response limits must be an object."
     allowed_keys = {"max_categories"}
@@ -839,18 +784,6 @@ def _fallback_plan(reason: str) -> VisualizationPlan:
         validation_warnings=[reason],
         fallback_reason=reason,
     )
-
-
-def _plan_with_warning(plan: VisualizationPlan, warning: str) -> VisualizationPlan:
-    return replace(
-        plan,
-        validation_warnings=[*plan.validation_warnings, warning],
-        fallback_reason=warning,
-    )
-
-
-def _deterministic_fallback_warning(reason: str) -> str:
-    return f"{reason.rstrip('.')}; used deterministic fallback."
 
 
 def _bounded_text(value: str, max_length: int) -> str:

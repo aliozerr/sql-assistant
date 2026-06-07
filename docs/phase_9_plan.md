@@ -38,7 +38,7 @@ Profiler output must always include:
 - `sample_row_limit`: the maximum number of rows included in planner context.
 - `columns`: one profile per bounded column.
 - `sample_rows`: rows normalized to the profiled column set.
-- `suggestions`: deterministic chart candidates derived from the profile.
+- `suggestions`: advisory data-shape hints for the LLM planner.
 - `warnings`: bounds or data-shape notes.
 
 Column profiles include:
@@ -50,8 +50,8 @@ Column profiles include:
 - numeric min/max when applicable
 - sample values
 
-The profiler is the only source of data shape context for the planner. It also
-applies hard bounds:
+The profiler is the only source of data shape context for the planner. It does
+not choose the final chart type. It also applies hard bounds:
 
 - maximum sampled rows
 - maximum profiled columns
@@ -96,6 +96,8 @@ rendering instructions.
 - Invalid planner output cannot break chat responses.
 - Backend validation happens before frontend rendering.
 - Frontend renders only allowlisted chart specs through `recharts`.
+- Chart type selection comes from the LLM planner, not from deterministic
+  fallback heuristics.
 - Table fallback works for wide, unsupported, empty, or low-confidence results.
 
 ## Suggested Slices

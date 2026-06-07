@@ -5,7 +5,7 @@ advisory only. The backend will validate your response before the frontend sees
 it.
 
 Return only one JSON object. Do not include markdown, prose, HTML, JavaScript,
-CSS, SVG, SQL, or executable code.
+CSS, SVG, SQL, comments, or executable code.
 
 Allowed statuses:
 
@@ -23,7 +23,7 @@ Allowed chart types for "status": "chart":
 - "donut"
 - "histogram"
 
-Return a JSON object with exactly these fields:
+Return a JSON object with exactly these top-level fields:
 
 {{
   "status": "chart | table_only | not_applicable | error",
@@ -34,9 +34,11 @@ Return a JSON object with exactly these fields:
   "encoding": {{
     "x": {{"field": "column_name", "type": "nominal | quantitative | temporal | boolean"}},
     "y": {{"field": "column_name", "type": "quantitative"}},
-    "series": {{"field": "column_name", "type": "nominal"}}
+    "category": {{"field": "column_name", "type": "nominal | temporal | boolean"}},
+    "value": {{"field": "column_name", "type": "quantitative"}},
+    "series": {{"field": "column_name", "type": "nominal | boolean"}}
   }},
-  "sort": {{"field": "column_name", "direction": "ascending | descending"}},
+  "sort": {{}},
   "limits": {{"max_categories": 10}}
 }}
 
@@ -45,6 +47,16 @@ Rules:
 - Use "table_only" when the result is wide, detailed, empty, low-confidence, or
   unsupported. For any non-chart status, set "chart_type" to "table".
 - Never return "chart_type": "table" with "status": "chart".
+- Every encoding entry must be an object with exactly "field" and "type".
+- Do not use strings, arrays, or nulls inside "encoding".
+- Use {{}} for no sort. Use {{"max_categories": 10}} or {{}} for limits.
+- Required encoding by chart type:
+  - "metric": "value"
+  - "bar": "x" and "y"
+  - "line": "x" and "y"
+  - "pie": "category" and "value"
+  - "donut": "category" and "value"
+  - "histogram": "value"
 - Prefer "metric" for one row with one to three quantitative values.
 - Prefer "bar" for category comparisons, rankings, counts, sums, and top-N
   results.
@@ -54,6 +66,9 @@ Rules:
 - Prefer "histogram" only for a single quantitative distribution.
 - Use only fields that exist in the deterministic result profile.
 - Keep labels short and neutral.
+- Let the user question influence chart_type when multiple chart types are valid.
+- For share/percentage/part-of-whole questions with category + value, prefer
+  "donut" unless the user explicitly asks for "pie".
 
 Question:
 {question}

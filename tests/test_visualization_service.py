@@ -334,6 +334,35 @@ def test_parse_visualization_planner_response_rejects_bad_limits_safely() -> Non
     assert plan.fallback_reason == "Planner response max_categories was outside the allowed range."
 
 
+def test_parse_visualization_planner_response_rejects_missing_chart_encoding() -> None:
+    payload = valid_bar_plan_payload()
+    payload["encoding"] = {
+        "x": {"field": "country", "type": "nominal"},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=bar_profile())
+
+    assert plan.status == "table_only"
+    assert (
+        plan.fallback_reason
+        == "Planner response encoding was missing required keys for bar: y."
+    )
+
+
+def test_parse_visualization_planner_response_rejects_bad_series_type() -> None:
+    payload = valid_bar_plan_payload()
+    payload["encoding"] = {
+        "x": {"field": "country", "type": "nominal"},
+        "y": {"field": "revenue", "type": "quantitative"},
+        "series": {"field": "revenue", "type": "quantitative"},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=bar_profile())
+
+    assert plan.status == "table_only"
+    assert plan.fallback_reason == "Planner response series encoding must be nominal or boolean."
+
+
 def test_run_visualization_planner_returns_fallback_when_disabled() -> None:
     calls: list[LLMChatRequest] = []
 
@@ -357,7 +386,7 @@ def test_run_visualization_planner_returns_fallback_when_disabled() -> None:
     assert calls == []
 
 
-def test_run_visualization_planner_uses_deterministic_chart_without_provider() -> None:
+def test_run_visualization_planner_returns_table_when_llm_planner_disabled() -> None:
     calls: list[LLMChatRequest] = []
 
     def send_chat(
@@ -371,14 +400,16 @@ def test_run_visualization_planner_uses_deterministic_chart_without_provider() -
     plan = run_visualization_planner(
         context=planner_context(),
         llm_connection=llm_connection(),
-        settings=Settings(visualization_planner_enabled=True),
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=False,
+        ),
         send_llm_chat=send_chat,
     )
 
-    assert plan.status == "chart"
-    assert plan.chart_type == "bar"
-    assert plan.encoding["x"].field == "country"
-    assert plan.encoding["y"].field == "revenue"
+    assert plan.status == "table_only"
+    assert plan.chart_type == "table"
+    assert plan.fallback_reason == "Visualization LLM planner is disabled."
     assert calls == []
 
 
@@ -472,12 +503,9 @@ def test_run_visualization_planner_converts_provider_failure_to_fallback() -> No
         send_llm_chat=send_chat,
     )
 
-    assert plan.status == "chart"
-    assert plan.chart_type == "bar"
-    assert (
-        plan.fallback_reason
-        == "Visualization planner provider request failed; used deterministic fallback."
-    )
+    assert plan.status == "table_only"
+    assert plan.chart_type == "table"
+    assert plan.fallback_reason == "Visualization planner provider request failed."
 
 
 def test_run_visualization_planner_converts_invalid_response_to_fallback() -> None:
@@ -498,9 +526,6 @@ def test_run_visualization_planner_converts_invalid_response_to_fallback() -> No
         send_llm_chat=send_chat,
     )
 
-    assert plan.status == "chart"
-    assert plan.chart_type == "bar"
-    assert (
-        plan.fallback_reason
-        == "Planner response was not valid JSON; used deterministic fallback."
-    )
+    assert plan.status == "table_only"
+    assert plan.chart_type == "table"
+    assert plan.fallback_reason == "Planner response was not valid JSON."

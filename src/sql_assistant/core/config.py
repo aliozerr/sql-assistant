@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     llm_judge_max_result_rows: int = Field(default=10, ge=0)
     llm_judge_max_tokens: int = Field(default=700, gt=0)
     visualization_planner_enabled: bool = False
-    visualization_planner_llm_enabled: bool = False
+    visualization_planner_llm_enabled: bool = True
     visualization_planner_max_result_rows: int = Field(default=5, ge=0)
     visualization_planner_max_tokens: int = Field(default=300, gt=0)
     visualization_planner_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
