@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Self
 from uuid import UUID
@@ -204,6 +204,74 @@ class AuditLogResponse(BaseModel):
     event_type: str
     metadata: dict[str, object]
     created_at: datetime
+
+
+class MetricsTotalsResponse(BaseModel):
+    """Workspace-level aggregate metric totals."""
+
+    event_count: int
+    succeeded_count: int
+    failed_count: int
+    skipped_count: int
+    success_rate: float | None
+    average_duration_ms: float | None
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+    estimated_cost_usd: float | None
+
+
+class MetricsCountResponse(BaseModel):
+    """Named metric count for chart-friendly breakdowns."""
+
+    name: str
+    count: int
+
+
+class MetricsOperationSummaryResponse(BaseModel):
+    """Aggregate metrics for one measured operation type."""
+
+    operation_type: str
+    event_count: int
+    succeeded_count: int
+    failed_count: int
+    skipped_count: int
+    average_duration_ms: float | None
+    total_tokens: int | None
+    estimated_cost_usd: float | None
+
+
+class MetricsModelSummaryResponse(BaseModel):
+    """Aggregate metrics for one provider/model pairing."""
+
+    provider_type: str | None
+    model: str | None
+    event_count: int
+    average_duration_ms: float | None
+    total_tokens: int | None
+    estimated_cost_usd: float | None
+
+
+class MetricsDailyUsageResponse(BaseModel):
+    """Aggregate usage metrics for one calendar day."""
+
+    date: date
+    event_count: int
+    average_duration_ms: float | None
+    total_tokens: int | None
+    estimated_cost_usd: float | None
+
+
+class WorkspaceMetricsSummaryResponse(BaseModel):
+    """Secretless metrics summary returned by workspace metrics endpoints."""
+
+    workspace_id: UUID
+    totals: MetricsTotalsResponse
+    status_counts: list[MetricsCountResponse]
+    operation_counts: list[MetricsCountResponse]
+    operation_summaries: list[MetricsOperationSummaryResponse]
+    model_summaries: list[MetricsModelSummaryResponse]
+    daily_usage: list[MetricsDailyUsageResponse]
 
 
 class QueryMemoryCandidateReviewRequest(BaseModel):

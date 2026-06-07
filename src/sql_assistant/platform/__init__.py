@@ -51,6 +51,7 @@ from sql_assistant.platform.llm_provider_test_service import (
     build_llm_provider_test_request,
     check_llm_provider_connection,
 )
+from sql_assistant.platform.metrics_service import get_workspace_metrics_summary
 from sql_assistant.platform.models import (
     AuditLog,
     ChatMessage,
@@ -161,6 +162,7 @@ __all__ = [
     "get_database_connection_by_name",
     "get_llm_provider_connection",
     "get_llm_provider_connection_by_name",
+    "get_workspace_metrics_summary",
     "get_workspace_by_id",
     "get_workspace_by_slug",
     "get_user_workspace_by_slug",

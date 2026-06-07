@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from uuid import UUID
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from sql_assistant.api.app import create_app
+from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.db.base import Base
+from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.models import UsageEventStatus, UsageOperationType
+from sql_assistant.platform.service import get_workspace_by_id
+from sql_assistant.platform.usage_event_service import create_usage_event
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(
+        app_env="test",
+        jwt_secret_key="test-secret-with-at-least-32-bytes",
+        email_from_address=None,
+        smtp_host=None,
+    )
+
+
+@pytest.fixture
+def client(session: Session, settings: Settings) -> Generator[TestClient]:
+    app = create_app()
+
+    def override_db_session() -> Generator[Session]:
+        yield session
+
+    def override_settings() -> Settings:
+        return settings
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_settings] = override_settings
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def register_and_get_token(client: TestClient, email: str) -> str:
+    """Register a user and return its access token."""
+
+    response = client.post(
+        "/auth/register",
+        json={"email": email, "password": "Correct-password1!"},
+    )
+    return str(response.json()["access_token"])
+
+
+def auth_headers(token: str) -> dict[str, str]:
+    """Return authorization headers for a bearer token."""
+
+    return {"Authorization": f"Bearer {token}"}
+
+
+def create_workspace(client: TestClient, token: str, name: str) -> dict[str, str]:
+    """Create a workspace through the API and return the response body."""
+
+    response = client.post(
+        "/workspaces",
+        json={"name": name},
+        headers=auth_headers(token),
+    )
+    return dict(response.json())
+
+
+def test_get_workspace_metrics_summary_requires_authentication(client: TestClient) -> None:
+    response = client.get("/workspaces/00000000-0000-0000-0000-000000000000/metrics/summary")
+
+    assert response.status_code == 401
+
+
+def test_get_workspace_metrics_summary_returns_secretless_aggregates(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace_body = create_workspace(client, token, "Ada Analytics")
+    workspace = get_workspace_by_id(session, UUID(workspace_body["id"]))
+    assert workspace is not None
+    create_usage_event(
+        session,
+        workspace=workspace,
+        model="llama-3.3-70b",
+        operation_type=UsageOperationType.SQL_GENERATION,
+        input_tokens=100,
+        output_tokens=25,
+        total_tokens=125,
+        duration_ms=100,
+        status=UsageEventStatus.SUCCEEDED,
+        metadata={"provider_type": "groq", "api_key": "must-not-leak"},
+    )
+    session.flush()
+
+    response = client.get(
+        f"/workspaces/{workspace_body['id']}/metrics/summary",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["workspace_id"] == workspace_body["id"]
+    assert body["totals"]["event_count"] == 1
+    assert body["totals"]["success_rate"] == 1.0
+    assert body["totals"]["total_tokens"] == 125
+    assert body["operation_counts"] == [{"name": "sql_generation", "count": 1}]
+    assert body["model_summaries"] == [
+        {
+            "provider_type": "groq",
+            "model": "llama-3.3-70b",
+            "event_count": 1,
+            "average_duration_ms": 100.0,
+            "total_tokens": 125,
+            "estimated_cost_usd": None,
+        }
+    ]
+    assert "api_key" not in str(body)
+    assert "must-not-leak" not in str(body)
+
+
+def test_get_workspace_metrics_summary_rejects_workspace_non_member(
+    client: TestClient,
+) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, first_token, "Ada Analytics")
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/metrics/summary",
+        headers=auth_headers(second_token),
+    )
+
+    assert response.status_code == 403
