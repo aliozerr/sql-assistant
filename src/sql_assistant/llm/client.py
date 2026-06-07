@@ -10,6 +10,7 @@ from sql_assistant.core.config import Settings
 from sql_assistant.llm.providers import (
     LLMChatRequest,
     LLMChatResult,
+    LLMUsageMetadata,
     create_llm_provider_adapter,
 )
 from sql_assistant.platform.llm_provider_service import decrypt_llm_provider_api_key
@@ -65,6 +66,7 @@ def send_chat_request(
         raise LLMClientError("LLM provider response was not a JSON object.")
     return LLMChatResult(
         content=_extract_response_content(connection.provider_type, response_json),
+        usage=_extract_usage_metadata(connection.provider_type, response_json),
         raw_response=cast(dict[str, object], response_json),
     )
 
@@ -125,6 +127,46 @@ def _extract_response_content(
     raise LLMClientError(f"Unsupported LLM provider type: {provider_type.value}")
 
 
+def _extract_usage_metadata(
+    provider_type: LLMProviderType,
+    response_json: Mapping[str, object],
+) -> LLMUsageMetadata | None:
+    """Extract provider token usage when the response exposes it."""
+
+    if provider_type in {
+        LLMProviderType.OPENAI,
+        LLMProviderType.GROQ,
+        LLMProviderType.OPENAI_COMPATIBLE,
+    }:
+        usage = response_json.get("usage")
+        if not isinstance(usage, dict):
+            return None
+        input_tokens = _int_value(usage, "prompt_tokens")
+        output_tokens = _int_value(usage, "completion_tokens")
+        total_tokens = _int_value(usage, "total_tokens")
+        return _usage_or_none(input_tokens, output_tokens, total_tokens)
+    if provider_type == LLMProviderType.ANTHROPIC:
+        usage = response_json.get("usage")
+        if not isinstance(usage, dict):
+            return None
+        input_tokens = _int_value(usage, "input_tokens")
+        output_tokens = _int_value(usage, "output_tokens")
+        return _usage_or_none(
+            input_tokens,
+            output_tokens,
+            _sum_tokens(input_tokens, output_tokens),
+        )
+    if provider_type == LLMProviderType.GOOGLE:
+        usage = response_json.get("usageMetadata")
+        if not isinstance(usage, dict):
+            return None
+        input_tokens = _int_value(usage, "promptTokenCount")
+        output_tokens = _int_value(usage, "candidatesTokenCount")
+        total_tokens = _int_value(usage, "totalTokenCount")
+        return _usage_or_none(input_tokens, output_tokens, total_tokens)
+    return None
+
+
 def _extract_openai_content(response_json: Mapping[str, object]) -> str:
     """Extract assistant text from an OpenAI-compatible response."""
 
@@ -160,6 +202,35 @@ def _extract_google_content(response_json: Mapping[str, object]) -> str:
     if isinstance(text, str):
         return text
     raise LLMClientError("Google response did not include assistant content.")
+
+
+def _usage_or_none(
+    input_tokens: int | None,
+    output_tokens: int | None,
+    total_tokens: int | None,
+) -> LLMUsageMetadata | None:
+    if input_tokens is None and output_tokens is None and total_tokens is None:
+        return None
+    return LLMUsageMetadata(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+    )
+
+
+def _sum_tokens(input_tokens: int | None, output_tokens: int | None) -> int | None:
+    if input_tokens is None or output_tokens is None:
+        return None
+    return input_tokens + output_tokens
+
+
+def _int_value(mapping: Mapping[str, object], key: str) -> int | None:
+    value = mapping.get(key)
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 0:
+        return value
+    return None
 
 
 def _list_value(mapping: Mapping[str, object], key: str) -> list[object]:
