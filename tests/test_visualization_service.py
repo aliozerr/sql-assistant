@@ -583,3 +583,72 @@ def test_run_visualization_planner_converts_invalid_response_to_fallback() -> No
     assert plan.status == "table_only"
     assert plan.chart_type == "table"
     assert plan.fallback_reason == "Planner response was not valid JSON."
+
+
+def test_run_visualization_planner_repairs_invalid_json_once() -> None:
+    seen_requests: list[LLMChatRequest] = []
+
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        if len(seen_requests) == 1:
+            return LLMChatResult(
+                content="Here is a plan, but not JSON.",
+                usage=LLMUsageMetadata(input_tokens=20, output_tokens=8, total_tokens=28),
+            )
+        return LLMChatResult(
+            content=json.dumps(valid_bar_plan_payload()),
+            usage=LLMUsageMetadata(input_tokens=30, output_tokens=12, total_tokens=42),
+        )
+
+    plan = run_visualization_planner(
+        context=planner_context(),
+        llm_connection=llm_connection(),
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=True,
+        ),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert plan.fallback_reason is None
+    assert [request.response_format for request in seen_requests] == ["json", "json"]
+    assert "Invalid response excerpt" in seen_requests[1].messages[1].content
+    assert "Here is a plan, but not JSON." in seen_requests[1].messages[1].content
+    assert plan.usage == LLMUsageMetadata(
+        input_tokens=50,
+        output_tokens=20,
+        total_tokens=70,
+    )
+
+
+def test_run_visualization_planner_keeps_fallback_when_repair_is_invalid() -> None:
+    seen_requests: list[LLMChatRequest] = []
+
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        return LLMChatResult(content="not json")
+
+    plan = run_visualization_planner(
+        context=planner_context(),
+        llm_connection=llm_connection(),
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=True,
+        ),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.status == "table_only"
+    assert plan.chart_type == "table"
+    assert plan.fallback_reason == "Planner response was not valid JSON."
+    assert [request.response_format for request in seen_requests] == ["json", "json"]

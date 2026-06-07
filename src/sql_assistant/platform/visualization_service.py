@@ -51,6 +51,11 @@ DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
 VISUALIZATION_PLANNER_SYSTEM_PROMPT = (
     "You are a strict JSON visualization planner. Return exactly one JSON object."
 )
+VISUALIZATION_PLANNER_REPAIR_SYSTEM_PROMPT = (
+    "You repair visualization planner output. Return exactly one valid JSON object."
+)
+VISUALIZATION_PLANNER_INVALID_JSON_FALLBACK = "Planner response was not valid JSON."
+MAX_VISUALIZATION_REPAIR_RESPONSE_LENGTH = 2000
 
 VisualizationPlannerChatSender = Callable[
     [LLMProviderConnection, Settings, LLMChatRequest],
@@ -290,13 +295,35 @@ def run_visualization_planner(
     if planner_response is None:
         return _fallback_plan("Visualization planner provider request failed.")
 
+    plan = parse_visualization_planner_response(
+        planner_response.content,
+        profile=profile,
+        allowed_chart_types=allowed_chart_types,
+    )
+    if plan.fallback_reason != VISUALIZATION_PLANNER_INVALID_JSON_FALLBACK:
+        return replace(plan, usage=planner_response.usage)
+
+    try:
+        repaired_response = _send_visualization_planner_repair_request(
+            llm_connection=llm_connection,
+            settings=settings,
+            prompt=prompt,
+            invalid_response=planner_response.content,
+            send_llm_chat=send_llm_chat,
+        )
+    except LLMClientError:
+        return replace(plan, usage=planner_response.usage)
+    if repaired_response is None:
+        return replace(plan, usage=planner_response.usage)
+
+    repaired_plan = parse_visualization_planner_response(
+        repaired_response.content,
+        profile=profile,
+        allowed_chart_types=allowed_chart_types,
+    )
     return replace(
-        parse_visualization_planner_response(
-            planner_response.content,
-            profile=profile,
-            allowed_chart_types=allowed_chart_types,
-        ),
-        usage=planner_response.usage,
+        repaired_plan,
+        usage=_combine_usage(planner_response.usage, repaired_response.usage),
     )
 
 
@@ -346,6 +373,47 @@ def _send_visualization_planner_request(
     if last_error is not None:
         raise last_error
     return None
+
+
+def _send_visualization_planner_repair_request(
+    *,
+    llm_connection: LLMProviderConnection,
+    settings: Settings,
+    prompt: str,
+    invalid_response: str,
+    send_llm_chat: VisualizationPlannerChatSender,
+) -> LLMChatResult | None:
+    """Retry invalid planner output once with a targeted JSON repair prompt."""
+
+    max_tokens = min(
+        settings.visualization_planner_max_tokens,
+        MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
+    )
+    repair_prompt = (
+        "The previous visualization planner response was not valid JSON.\n"
+        "Return exactly one minified JSON object that satisfies the original task.\n"
+        "Do not include markdown, prose, comments, or code fences.\n\n"
+        "Original task:\n"
+        f"{prompt}\n\n"
+        "Invalid response excerpt:\n"
+        f"{_bounded_text(invalid_response, MAX_VISUALIZATION_REPAIR_RESPONSE_LENGTH)}"
+    )
+    messages = [
+        LLMMessage(role="system", content=VISUALIZATION_PLANNER_REPAIR_SYSTEM_PROMPT),
+        LLMMessage(role="user", content=repair_prompt),
+    ]
+    return send_llm_chat(
+        llm_connection,
+        settings,
+        LLMChatRequest(
+            model="",
+            messages=messages,
+            temperature=0,
+            response_format="json",
+            max_tokens=max_tokens,
+            timeout_seconds=settings.visualization_planner_timeout_seconds,
+        ),
+    )
 
 
 def _should_retry_visualization_provider_error(error: LLMClientError) -> bool:
@@ -885,6 +953,27 @@ def _fallback_plan(
         fallback_reason=reason,
         provider_error_code=provider_error_code,
     )
+
+
+def _combine_usage(
+    first: LLMUsageMetadata | None,
+    second: LLMUsageMetadata | None,
+) -> LLMUsageMetadata | None:
+    if first is None:
+        return second
+    if second is None:
+        return first
+    return LLMUsageMetadata(
+        input_tokens=_sum_optional_tokens(first.input_tokens, second.input_tokens),
+        output_tokens=_sum_optional_tokens(first.output_tokens, second.output_tokens),
+        total_tokens=_sum_optional_tokens(first.total_tokens, second.total_tokens),
+    )
+
+
+def _sum_optional_tokens(first: int | None, second: int | None) -> int | None:
+    if first is None and second is None:
+        return None
+    return (first or 0) + (second or 0)
 
 
 def _bounded_text(value: str, max_length: int) -> str:
