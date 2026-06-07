@@ -66,6 +66,9 @@ from sql_assistant.platform.models import (
     QueryMemoryEmbedding,
     QueryMemoryEmbeddingStatus,
     RefreshToken,
+    UsageEvent,
+    UsageEventStatus,
+    UsageOperationType,
     User,
     Workspace,
     WorkspaceMember,
@@ -94,6 +97,10 @@ from sql_assistant.platform.session_service import (
     require_workspace_role,
     user_has_workspace_access,
     user_has_workspace_role,
+)
+from sql_assistant.platform.usage_event_service import (
+    create_usage_event,
+    list_usage_events_for_workspace,
 )
 
 __all__ = [
@@ -125,6 +132,9 @@ __all__ = [
     "QueryMemoryEmbedding",
     "QueryMemoryEmbeddingStatus",
     "RefreshToken",
+    "UsageEvent",
+    "UsageEventStatus",
+    "UsageOperationType",
     "User",
     "Workspace",
     "WorkspaceAccessError",
@@ -139,6 +149,7 @@ __all__ = [
     "create_audit_log",
     "create_database_connection",
     "create_llm_provider_connection",
+    "create_usage_event",
     "create_workspace",
     "create_chat_session",
     "create_chat_message",
@@ -159,6 +170,7 @@ __all__ = [
     "list_chat_messages",
     "list_database_connections",
     "list_llm_provider_connections",
+    "list_usage_events_for_workspace",
     "list_audit_logs_for_user",
     "list_audit_logs_for_workspace",
     "list_user_workspaces",

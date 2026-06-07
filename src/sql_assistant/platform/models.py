@@ -68,6 +68,24 @@ class QueryMemoryEmbeddingStatus(StrEnum):
     FAILED = "failed"
 
 
+class UsageOperationType(StrEnum):
+    """Measured operation type for metrics and evaluation observability."""
+
+    SQL_GENERATION = "sql_generation"
+    ANSWER_SYNTHESIS = "answer_synthesis"
+    LLM_JUDGE = "llm_judge"
+    VISUALIZATION_PLANNER = "visualization_planner"
+    EMBEDDING = "embedding"
+
+
+class UsageEventStatus(StrEnum):
+    """Outcome status for a measured usage event."""
+
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
 class LLMProviderType(StrEnum):
     """Supported LLM provider families."""
 
@@ -143,6 +161,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    usage_events: Mapped[list[UsageEvent]] = relationship(back_populates="user")
 
 
 class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -183,6 +202,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     audit_logs: Mapped[list[AuditLog]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    usage_events: Mapped[list[UsageEvent]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -315,6 +338,7 @@ class ChatSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     query_memory_candidates: Mapped[list[QueryMemoryCandidate]] = relationship(
         back_populates="chat_session",
     )
+    usage_events: Mapped[list[UsageEvent]] = relationship(back_populates="chat_session")
 
 
 class ChatMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -486,6 +510,9 @@ class LLMProviderConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
 
     workspace: Mapped[Workspace] = relationship(back_populates="llm_provider_connections")
+    usage_events: Mapped[list[UsageEvent]] = relationship(
+        back_populates="llm_provider_connection"
+    )
 
 
 class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -539,6 +566,69 @@ class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     query_memory_embeddings: Mapped[list[QueryMemoryEmbedding]] = relationship(
         back_populates="database_connection",
         cascade="all, delete-orphan",
+    )
+    usage_events: Mapped[list[UsageEvent]] = relationship(
+        back_populates="database_connection"
+    )
+
+
+class UsageEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Secretless usage and latency metric for one measured operation."""
+
+    __tablename__ = "usage_events"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    chat_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_sessions.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    llm_provider_connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("llm_provider_connections.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    database_connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    model: Mapped[str | None] = mapped_column(String(200), index=True, nullable=True)
+    operation_type: Mapped[UsageOperationType] = mapped_column(
+        Enum(UsageOperationType, name="usage_operation_type", values_callable=enum_values),
+        index=True,
+        nullable=False,
+    )
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    estimated_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[UsageEventStatus] = mapped_column(
+        Enum(UsageEventStatus, name="usage_event_status", values_callable=enum_values),
+        index=True,
+        nullable=False,
+    )
+    error_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="usage_events")
+    user: Mapped[User | None] = relationship(back_populates="usage_events")
+    chat_session: Mapped[ChatSession | None] = relationship(back_populates="usage_events")
+    llm_provider_connection: Mapped[LLMProviderConnection | None] = relationship(
+        back_populates="usage_events"
+    )
+    database_connection: Mapped[DatabaseConnection | None] = relationship(
+        back_populates="usage_events"
     )
 
 
