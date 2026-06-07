@@ -9,7 +9,7 @@ import {
   ThumbsUp,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import type {
@@ -32,12 +32,40 @@ type PipelineBadge = {
 
 const MAX_DECIMAL_DISPLAY_DIGITS = 4;
 
+const LazyVisualizationChart = lazy(() =>
+  import("./ChatVisualizationChart").then((module) => ({
+    default: module.VisualizationChart,
+  })),
+);
+
 type QueryResultPreview = {
   columns: string[];
   durationMs: number | null;
   rowCount: number | null;
   rowLimit: number | null;
   rows: Record<string, unknown>[];
+};
+
+type ChartViewMode = "chart" | "table";
+
+type VisualizationEncodingField = {
+  field: string;
+  type: string;
+};
+
+type VisualizationSort = {
+  direction: "ascending" | "descending";
+  field: string;
+};
+
+type VisualizationPlanPreview = {
+  chartType: string;
+  confidence: number;
+  encoding: Record<string, VisualizationEncodingField>;
+  limits: Record<string, number>;
+  reason: string;
+  sort: VisualizationSort | null;
+  title: string;
 };
 
 type ChatSetupRequirement = {
@@ -667,7 +695,7 @@ function getCurrentUserFeedbackRating(
     : null;
 }
 
-function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineBadge[] {
+export function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineBadge[] {
   const insights: PipelineBadge[] = [];
   const memoryRetrieval = objectMetadata(metadata, "memory_retrieval");
   if (memoryRetrieval) {
@@ -777,6 +805,29 @@ function getPhaseFourTraceInsights(metadata: Record<string, unknown>): PipelineB
     }
   }
 
+  const visualization = objectMetadata(metadata, "visualization");
+  if (visualization) {
+    const status = stringMetadata(visualization, "status");
+    const chartType = stringMetadata(visualization, "chart_type");
+    const confidence = numberMetadata(visualization, "confidence");
+    const fallbackReason = stringMetadata(visualization, "fallback_reason");
+    const warnings = stringArrayMetadata(visualization, "validation_warnings");
+    if (status) {
+      insights.push({
+        label: "Visualization",
+        tone: status === "chart" ? "success" : status === "error" ? "danger" : "neutral",
+        value:
+          status === "chart" && chartType
+            ? `${formatStatusValue(chartType)}${
+                confidence !== null ? ` · ${Math.round(confidence * 100)}%` : ""
+              }`
+            : formatStatusValue(status),
+        detail: fallbackReason ? formatStatusValue(fallbackReason) : undefined,
+        notes: warnings,
+      });
+    }
+  }
+
   return insights;
 }
 
@@ -812,6 +863,59 @@ function getPipelineErrors(metadata: Record<string, unknown>): PipelineBadge[] {
   });
 }
 
+function QueryResultDisplay({
+  result,
+  visualization,
+}: {
+  result: QueryResultPreview;
+  visualization: VisualizationPlanPreview | null;
+}): ReactNode {
+  const canRenderChart = visualization !== null && canRenderVisualization(visualization, result);
+  const [activeView, setActiveView] = useState<ChartViewMode>("table");
+  const selectedView = canRenderChart ? activeView : "table";
+
+  return (
+    <section className="chat-result-panel">
+      <div className="chat-result-toolbar">
+        <div>
+          <strong>{canRenderChart ? visualization.title : "Result preview"}</strong>
+          <small>
+            {result.rowCount ?? result.rows.length} rows
+            {canRenderChart ? ` · ${Math.round(visualization.confidence * 100)}% chart` : ""}
+          </small>
+        </div>
+        {canRenderChart ? (
+          <div className="chat-result-toggle" aria-label="Result view">
+            <button
+              aria-pressed={selectedView === "chart"}
+              className={selectedView === "chart" ? "active" : ""}
+              onClick={() => setActiveView("chart")}
+              type="button"
+            >
+              Chart
+            </button>
+            <button
+              aria-pressed={selectedView === "table"}
+              className={selectedView === "table" ? "active" : ""}
+              onClick={() => setActiveView("table")}
+              type="button"
+            >
+              Table
+            </button>
+          </div>
+        ) : null}
+      </div>
+      {selectedView === "chart" && visualization !== null ? (
+        <Suspense fallback={<div className="chat-chart-frame loading">Loading chart...</div>}>
+          <LazyVisualizationChart result={result} visualization={visualization} />
+        </Suspense>
+      ) : (
+        <QueryResultTable result={result} />
+      )}
+    </section>
+  );
+}
+
 function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode {
   if (result.columns.length === 0) {
     return null;
@@ -819,65 +923,103 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
 
   if (result.rows.length === 1 && result.columns.length > 4) {
     return (
-      <section>
-        <div className="chat-table-scroll">
-          <table className="chat-result-table">
-            <thead>
-              <tr>
-                <th>Column</th>
-                <th>Value</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.columns.map((column) => (
-                <tr key={column}>
-                  <td>{column}</td>
-                  <td>{formatCellValue(result.rows[0][column])}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    );
-  }
-
-  return (
-    <section>
-      <div className="chat-query-trace-heading">
-        <strong>Result preview</strong>
-        <small>
-          Limit {result.rowLimit ?? result.rows.length}
-        </small>
-      </div>
       <div className="chat-table-scroll">
         <table className="chat-result-table">
           <thead>
             <tr>
-              {result.columns.map((column) => (
-                <th key={column}>{column}</th>
-              ))}
+              <th>Column</th>
+              <th>Value</th>
             </tr>
           </thead>
           <tbody>
-            {result.rows.length === 0 ? (
-              <tr>
-                <td colSpan={result.columns.length}>No rows returned.</td>
+            {result.columns.map((column) => (
+              <tr key={column}>
+                <td>{column}</td>
+                <td>{formatCellValue(result.rows[0][column])}</td>
               </tr>
-            ) : (
-              result.rows.map((row, rowIndex) => (
-                <tr key={`query-result-row-${rowIndex}`}>
-                  {result.columns.map((column) => (
-                    <td key={`${rowIndex}-${column}`}>{formatCellValue(row[column])}</td>
-                  ))}
-                </tr>
-              ))
-            )}
+            ))}
           </tbody>
         </table>
       </div>
-    </section>
+    );
+  }
+
+  return (
+    <div className="chat-table-scroll">
+      <table className="chat-result-table">
+        <thead>
+          <tr>
+            {result.columns.map((column) => (
+              <th key={column}>{column}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {result.rows.length === 0 ? (
+            <tr>
+              <td colSpan={result.columns.length}>No rows returned.</td>
+            </tr>
+          ) : (
+            result.rows.map((row, rowIndex) => (
+              <tr key={`query-result-row-${rowIndex}`}>
+                {result.columns.map((column) => (
+                  <td key={`${rowIndex}-${column}`}>{formatCellValue(row[column])}</td>
+                ))}
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
   );
+}
+
+export function canRenderVisualization(
+  visualization: VisualizationPlanPreview,
+  result: QueryResultPreview,
+): boolean {
+  if (
+    !["metric", "bar", "line", "pie", "donut", "histogram"].includes(
+      visualization.chartType,
+    )
+  ) {
+    return false;
+  }
+  if (visualization.chartType === "metric") {
+    return (
+      result.rows.length === 1 &&
+      getMetricFields(visualization, result).some(
+        (field) => numericValue(result.rows[0]?.[field]) !== null,
+      )
+    );
+  }
+
+  const categoryField =
+    visualization.encoding.x?.field ?? visualization.encoding.category?.field ?? null;
+  const valueField =
+    visualization.encoding.y?.field ?? visualization.encoding.value?.field ?? null;
+  if (valueField === null || !result.columns.includes(valueField)) {
+    return false;
+  }
+  if (visualization.chartType === "histogram") {
+    return result.rows.some((row) => numericValue(row[valueField]) !== null);
+  }
+  return (
+    categoryField !== null &&
+    result.columns.includes(categoryField) &&
+    result.rows.some((row) => numericValue(row[valueField]) !== null)
+  );
+}
+
+export function numericValue(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsedValue = Number(value);
+    return Number.isFinite(parsedValue) ? parsedValue : null;
+  }
+  return null;
 }
 
 function getQueryResultPreview(metadata: Record<string, unknown>): QueryResultPreview | null {
@@ -899,6 +1041,89 @@ function getQueryResultPreview(metadata: Record<string, unknown>): QueryResultPr
     rowLimit: numberMetadata(execution, "row_limit"),
     rows,
   };
+}
+
+export function getVisualizationPlanPreview(
+  metadata: Record<string, unknown>,
+): VisualizationPlanPreview | null {
+  const visualization = objectMetadata(metadata, "visualization");
+  if (!visualization || stringMetadata(visualization, "status") !== "chart") {
+    return null;
+  }
+
+  const chartType = stringMetadata(visualization, "chart_type");
+  const title = stringMetadata(visualization, "title");
+  const reason = stringMetadata(visualization, "reason");
+  const confidence = numberMetadata(visualization, "confidence");
+  const encoding = objectMetadata(visualization, "encoding");
+  if (
+    chartType === null ||
+    title === null ||
+    reason === null ||
+    confidence === null ||
+    encoding === null
+  ) {
+    return null;
+  }
+
+  const parsedEncoding: Record<string, VisualizationEncodingField> = {};
+  Object.entries(encoding).forEach(([key, value]) => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return;
+    }
+    const field = stringMetadata(value as Record<string, unknown>, "field");
+    const fieldType = stringMetadata(value as Record<string, unknown>, "type");
+    if (field !== null && fieldType !== null) {
+      parsedEncoding[key] = { field, type: fieldType };
+    }
+  });
+
+  const parsedSort = parseVisualizationSort(visualization);
+  const limits = objectMetadata(visualization, "limits") ?? {};
+  const parsedLimits: Record<string, number> = {};
+  Object.entries(limits).forEach(([key, value]) => {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      parsedLimits[key] = value;
+    }
+  });
+
+  return {
+    chartType,
+    confidence,
+    encoding: parsedEncoding,
+    limits: parsedLimits,
+    reason,
+    sort: parsedSort,
+    title,
+  };
+}
+
+function getMetricFields(
+  visualization: VisualizationPlanPreview,
+  result: QueryResultPreview,
+): string[] {
+  const encodedFields = Object.values(visualization.encoding)
+    .map((field) => field.field)
+    .filter((field, index, fields) => result.columns.includes(field) && fields.indexOf(field) === index);
+  if (encodedFields.length > 0) {
+    return encodedFields;
+  }
+  return result.columns.filter((column) => numericValue(result.rows[0]?.[column]) !== null);
+}
+
+function parseVisualizationSort(
+  visualization: Record<string, unknown>,
+): VisualizationSort | null {
+  const sort = objectMetadata(visualization, "sort");
+  if (sort === null) {
+    return null;
+  }
+  const field = stringMetadata(sort, "field");
+  const direction = stringMetadata(sort, "direction");
+  if (field === null || (direction !== "ascending" && direction !== "descending")) {
+    return null;
+  }
+  return { direction, field };
 }
 
 function objectMetadata(
@@ -967,12 +1192,19 @@ function truncateDecimalDisplay(value: string): string {
 function renderChatMessageContent(message: ChatMessage): ReactNode[] {
   const execution = getQueryResultPreview(message.metadata);
   if (message.role === "assistant" && execution !== null) {
+    const visualization = getVisualizationPlanPreview(message.metadata);
     const nodes: ReactNode[] = [];
     const narrative = extractAssistantAnswerNarrative(message.content);
     narrative.before.forEach((paragraph, index) => {
       nodes.push(<p key={`answer-before-${index}`}>{paragraph}</p>);
     });
-    nodes.push(<QueryResultTable key="answer-result" result={execution} />);
+    nodes.push(
+      <QueryResultDisplay
+        key="answer-result"
+        result={execution}
+        visualization={visualization}
+      />,
+    );
     narrative.after.forEach((paragraph, index) => {
       nodes.push(<p key={`answer-after-${index}`}>{paragraph}</p>);
     });

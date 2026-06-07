@@ -156,13 +156,19 @@ Expected:
 9. Confirm the Memory trace detail can show the retrieval backend, such as
    `Pgvector` or `Json Python`, plus the top match score when approved-memory
    metadata is present.
-10. Confirm SQL trace shows generated SQL and does not duplicate the result
+10. When visualization metadata is present with `status=chart`, confirm the
+    assistant message shows a Chart/Table toggle with Table selected by
+    default.
+11. Switch from Table to Chart and back, then confirm the chart renders without
+    horizontal page overflow and the same result rows remain available as a
+    table fallback.
+12. Confirm SQL trace shows generated SQL and does not duplicate the result
     table preview.
-11. If Safety, Quality, or Judge is warning/failed, confirm the warning or issue
+13. If Safety, Quality, or Judge is warning/failed, confirm the warning or issue
     text is visible in the trace card.
-12. Mark an assistant answer Useful, Neutral, then Not useful.
-13. Clear the session messages.
-14. Delete the session.
+14. Mark an assistant answer Useful, Neutral, then Not useful.
+15. Clear the session messages.
+16. Delete the session.
 
 Expected:
 
@@ -173,6 +179,8 @@ Expected:
 - If LLM/database setup is incomplete, setup requirements are shown.
 - Enter sends the message; Shift+Enter keeps a new line in the input.
 - Successful responses show structured result metadata when available.
+- Validated visualization metadata can render a chart, but table fallback stays
+  available.
 - SQL trace details expose generated SQL, approved-memory usage, retrieval
   backend, top memory score, recent-history usage, safety warning details,
   quality warning details, and judge score/issues when backend metadata is

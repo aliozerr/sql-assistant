@@ -12,6 +12,7 @@ class PromptName(StrEnum):
     ANSWER_SYNTHESIS = "answer_synthesis"
     METADATA_SUMMARIZATION = "metadata_summarization"
     LLM_JUDGE = "llm_judge"
+    VISUALIZATION_PLANNER = "visualization_planner"
 
 
 PROMPTS_DIR = Path(__file__).resolve().parent

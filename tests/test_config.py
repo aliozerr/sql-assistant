@@ -15,6 +15,13 @@ def test_settings_allow_placeholder_secrets_in_local_environment() -> None:
     assert settings.fernet_key == "change-me-before-use"
 
 
+def test_settings_default_visualization_planner_limits_are_small() -> None:
+    assert Settings.model_fields["visualization_planner_llm_enabled"].default is True
+    assert Settings.model_fields["visualization_planner_max_result_rows"].default == 5
+    assert Settings.model_fields["visualization_planner_max_tokens"].default == 300
+    assert Settings.model_fields["visualization_planner_timeout_seconds"].default == 5
+
+
 def test_settings_reject_placeholder_secrets_outside_development() -> None:
     with pytest.raises(ValidationError, match="must be configured"):
         Settings(app_env="production")

@@ -37,12 +37,22 @@ def session() -> Generator[Session]:
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
+    monkeypatch.setenv("VISUALIZATION_PLANNER_ENABLED", "false")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_LLM_ENABLED", "false")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_RESULT_ROWS", "5")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_TOKENS", "300")
+    monkeypatch.setenv("VISUALIZATION_PLANNER_TIMEOUT_SECONDS", "5")
     return Settings(
         app_env="test",
         jwt_secret_key="test-secret-with-at-least-32-bytes",
         email_from_address=None,
         smtp_host=None,
+        visualization_planner_enabled=False,
+        visualization_planner_llm_enabled=False,
+        visualization_planner_max_result_rows=5,
+        visualization_planner_max_tokens=300,
+        visualization_planner_timeout_seconds=5,
     )
 
 
@@ -359,7 +369,10 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
     session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fake_run_sql_pipeline_skeleton(**_kwargs: object) -> QueryPipelineSkeletonResult:
+    def fake_run_sql_pipeline_skeleton(**kwargs: object) -> QueryPipelineSkeletonResult:
+        pipeline_session = kwargs["platform_session"]
+        assert isinstance(pipeline_session, Session)
+        assert not pipeline_session.in_transaction()
         return QueryPipelineSkeletonResult(
             assistant_content="TR has 120 revenue.",
             metadata={
@@ -392,6 +405,21 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
                     "issues": [],
                     "summary": "The SQL and answer are grounded.",
                     "recommended_action": "allow_review",
+                },
+                "visualization": {
+                    "status": "chart",
+                    "chart_type": "bar",
+                    "confidence": 0.86,
+                    "title": "Revenue by country",
+                    "reason": "The result compares revenue by country.",
+                    "encoding": {
+                        "x": {"field": "country", "type": "nominal"},
+                        "y": {"field": "revenue", "type": "quantitative"},
+                    },
+                    "sort": {"field": "revenue", "direction": "descending"},
+                    "limits": {"max_categories": 10},
+                    "validation_warnings": [],
+                    "fallback_reason": None,
                 },
             },
         )
@@ -464,6 +492,21 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
             "summary": "The SQL and answer are grounded.",
             "recommended_action": "allow_review",
         },
+        "visualization": {
+            "status": "chart",
+            "chart_type": "bar",
+            "confidence": 0.86,
+            "title": "Revenue by country",
+            "reason": "The result compares revenue by country.",
+            "encoding": {
+                "x": {"field": "country", "type": "nominal"},
+                "y": {"field": "revenue", "type": "quantitative"},
+            },
+            "sort": {"field": "revenue", "direction": "descending"},
+            "limits": {"max_categories": 10},
+            "validation_warnings": [],
+            "fallback_reason": None,
+        },
     }
     audit_log = session.query(AuditLog).filter_by(event_type="chat_query.completed").one()
     query_memory_candidate = session.query(QueryMemoryCandidate).one()
@@ -481,6 +524,10 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "llm_judge_status": "passed",
         "llm_judge_score": 0.91,
         "llm_judge_recommended_action": "allow_review",
+        "visualization_status": "chart",
+        "visualization_chart_type": "bar",
+        "visualization_confidence": 0.86,
+        "visualization_fallback_reason": None,
         "query_memory_candidate_id": str(query_memory_candidate.id),
     }
     assert query_memory_candidate.question == "Show revenue by country"
