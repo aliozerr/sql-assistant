@@ -42,6 +42,13 @@ type VisualizationPlanPreview = {
   title: string;
 };
 
+type PieSliceCalloutLabelProps = {
+  name?: unknown;
+  payload?: Record<string, unknown>;
+  percent?: unknown;
+  value?: unknown;
+};
+
 const CHART_COLORS = ["#e85d3a", "#0f766e", "#2563eb", "#a16207", "#7c3aed", "#be123c"];
 const MAX_DECIMAL_DISPLAY_DIGITS = 4;
 
@@ -86,6 +93,8 @@ export function VisualizationChart({
               data={pieRows}
               dataKey={valueField}
               innerRadius={visualization.chartType === "donut" ? 64 : 0}
+              label={formatPieSliceCalloutLabel}
+              labelLine={{ stroke: "#b8aea3", strokeWidth: 1.4 }}
               nameKey={categoryField}
               outerRadius={104}
               paddingAngle={2}
@@ -319,6 +328,16 @@ export function chartSeriesKeys(
       ),
     ),
   );
+}
+
+export function formatPieSliceCalloutLabel(props: PieSliceCalloutLabelProps): string {
+  const label = props.name ?? props.payload?.name ?? "Slice";
+  const value = props.value ?? props.payload?.value;
+  const percent =
+    typeof props.percent === "number" && Number.isFinite(props.percent)
+      ? ` · ${Math.round(props.percent * 100)}%`
+      : "";
+  return `${formatChartValue(label)}: ${formatChartValue(value)}${percent}`;
 }
 
 function numericValue(value: unknown): number | null {

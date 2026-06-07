@@ -871,7 +871,7 @@ function QueryResultDisplay({
   visualization: VisualizationPlanPreview | null;
 }): ReactNode {
   const canRenderChart = visualization !== null && canRenderVisualization(visualization, result);
-  const [activeView, setActiveView] = useState<ChartViewMode>(canRenderChart ? "chart" : "table");
+  const [activeView, setActiveView] = useState<ChartViewMode>("table");
   const selectedView = canRenderChart ? activeView : "table";
 
   return (

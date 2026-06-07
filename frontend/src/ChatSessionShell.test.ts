@@ -7,7 +7,12 @@ import {
   getVisualizationPlanPreview,
   numericValue,
 } from "./ChatSessionShell";
-import { VisualizationChart, chartRows, chartSeriesKeys } from "./ChatVisualizationChart";
+import {
+  VisualizationChart,
+  chartRows,
+  chartSeriesKeys,
+  formatPieSliceCalloutLabel,
+} from "./ChatVisualizationChart";
 
 describe("formatCellValue", () => {
   it("keeps integers unchanged", () => {
@@ -225,6 +230,16 @@ describe("visualization metadata helpers", () => {
     });
 
     expect(chart).not.toBeNull();
+  });
+
+  it("formats pie and donut slice callout labels", () => {
+    expect(
+      formatPieSliceCalloutLabel({
+        name: "Beverages",
+        percent: 0.2055,
+        value: 92163184.18,
+      }),
+    ).toBe("Beverages: 92163184.18 · 21%");
   });
 
   it("parses finite numeric values only", () => {
