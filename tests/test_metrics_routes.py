@@ -132,7 +132,6 @@ def test_get_workspace_metrics_summary_returns_secretless_aggregates(
             "event_count": 1,
             "average_duration_ms": 100.0,
             "total_tokens": 125,
-            "estimated_cost_usd": None,
         }
     ]
     assert "api_key" not in str(body)

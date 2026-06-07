@@ -24,7 +24,6 @@ class MetricsTotals:
     input_tokens: int | None
     output_tokens: int | None
     total_tokens: int | None
-    estimated_cost_usd: float | None
 
 
 @dataclass(frozen=True)
@@ -46,7 +45,6 @@ class MetricsOperationSummary:
     skipped_count: int
     average_duration_ms: float | None
     total_tokens: int | None
-    estimated_cost_usd: float | None
 
 
 @dataclass(frozen=True)
@@ -58,7 +56,6 @@ class MetricsModelSummary:
     event_count: int
     average_duration_ms: float | None
     total_tokens: int | None
-    estimated_cost_usd: float | None
 
 
 @dataclass(frozen=True)
@@ -69,7 +66,6 @@ class MetricsDailyUsage:
     event_count: int
     average_duration_ms: float | None
     total_tokens: int | None
-    estimated_cost_usd: float | None
 
 
 @dataclass(frozen=True)
@@ -119,7 +115,6 @@ def _build_totals(
         input_tokens=_sum_optional(event.input_tokens for event in events),
         output_tokens=_sum_optional(event.output_tokens for event in events),
         total_tokens=_sum_optional(event.total_tokens for event in events),
-        estimated_cost_usd=_sum_float_optional(event.estimated_cost_usd for event in events),
     )
 
 
@@ -141,9 +136,6 @@ def _build_operation_summaries(events: list[UsageEvent]) -> list[MetricsOperatio
                     event.duration_ms for event in operation_events
                 ),
                 total_tokens=_sum_optional(event.total_tokens for event in operation_events),
-                estimated_cost_usd=_sum_float_optional(
-                    event.estimated_cost_usd for event in operation_events
-                ),
             )
         )
     return sorted(summaries, key=lambda summary: (-summary.event_count, summary.operation_type))
@@ -162,9 +154,6 @@ def _build_model_summaries(events: list[UsageEvent]) -> list[MetricsModelSummary
                 event_count=len(model_events),
                 average_duration_ms=_average_optional(event.duration_ms for event in model_events),
                 total_tokens=_sum_optional(event.total_tokens for event in model_events),
-                estimated_cost_usd=_sum_float_optional(
-                    event.estimated_cost_usd for event in model_events
-                ),
             )
         )
     return sorted(
@@ -189,9 +178,6 @@ def _build_daily_usage(events: list[UsageEvent]) -> list[MetricsDailyUsage]:
                 event_count=len(daily_events),
                 average_duration_ms=_average_optional(event.duration_ms for event in daily_events),
                 total_tokens=_sum_optional(event.total_tokens for event in daily_events),
-                estimated_cost_usd=_sum_float_optional(
-                    event.estimated_cost_usd for event in daily_events
-                ),
             )
         )
     return sorted(summaries, key=lambda summary: summary.date)
@@ -238,10 +224,3 @@ def _sum_optional(values: Iterable[int | None]) -> int | None:
     if not known_values:
         return None
     return sum(known_values)
-
-
-def _sum_float_optional(values: Iterable[float | None]) -> float | None:
-    known_values = [float(value) for value in values if value is not None]
-    if not known_values:
-        return None
-    return round(sum(known_values), 6)

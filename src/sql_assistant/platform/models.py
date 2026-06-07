@@ -611,7 +611,6 @@ class UsageEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    estimated_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[UsageEventStatus] = mapped_column(
         Enum(UsageEventStatus, name="usage_event_status", values_callable=enum_values),

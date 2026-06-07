@@ -69,7 +69,6 @@ def test_create_usage_event_stores_secretless_operation_metrics(session: Session
         input_tokens=820,
         output_tokens=140,
         total_tokens=960,
-        estimated_cost_usd=0.0012,
         duration_ms=438,
         status=UsageEventStatus.SUCCEEDED,
         metadata={"provider_type": LLMProviderType.GROQ.value},
@@ -87,7 +86,6 @@ def test_create_usage_event_stores_secretless_operation_metrics(session: Session
     assert usage_event.input_tokens == 820
     assert usage_event.output_tokens == 140
     assert usage_event.total_tokens == 960
-    assert usage_event.estimated_cost_usd == 0.0012
     assert usage_event.duration_ms == 438
     assert usage_event.status == UsageEventStatus.SUCCEEDED
     assert usage_event.error_code is None
@@ -110,7 +108,6 @@ def test_create_usage_event_keeps_unknown_usage_values_null(session: Session) ->
     assert usage_event.input_tokens is None
     assert usage_event.output_tokens is None
     assert usage_event.total_tokens is None
-    assert usage_event.estimated_cost_usd is None
     assert usage_event.duration_ms is None
     assert usage_event.metadata_json == {}
 

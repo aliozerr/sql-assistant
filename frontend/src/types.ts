@@ -91,7 +91,6 @@ export type MetricsTotals = {
   input_tokens: number | null;
   output_tokens: number | null;
   total_tokens: number | null;
-  estimated_cost_usd: number | null;
 };
 
 export type MetricsCount = {
@@ -107,7 +106,6 @@ export type MetricsOperationSummary = {
   skipped_count: number;
   average_duration_ms: number | null;
   total_tokens: number | null;
-  estimated_cost_usd: number | null;
 };
 
 export type MetricsModelSummary = {
@@ -116,7 +114,6 @@ export type MetricsModelSummary = {
   event_count: number;
   average_duration_ms: number | null;
   total_tokens: number | null;
-  estimated_cost_usd: number | null;
 };
 
 export type MetricsDailyUsage = {
@@ -124,7 +121,6 @@ export type MetricsDailyUsage = {
   event_count: number;
   average_duration_ms: number | null;
   total_tokens: number | null;
-  estimated_cost_usd: number | null;
 };
 
 export type WorkspaceMetricsSummary = {

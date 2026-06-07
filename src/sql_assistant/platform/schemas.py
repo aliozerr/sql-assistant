@@ -218,7 +218,6 @@ class MetricsTotalsResponse(BaseModel):
     input_tokens: int | None
     output_tokens: int | None
     total_tokens: int | None
-    estimated_cost_usd: float | None
 
 
 class MetricsCountResponse(BaseModel):
@@ -238,7 +237,6 @@ class MetricsOperationSummaryResponse(BaseModel):
     skipped_count: int
     average_duration_ms: float | None
     total_tokens: int | None
-    estimated_cost_usd: float | None
 
 
 class MetricsModelSummaryResponse(BaseModel):
@@ -249,7 +247,6 @@ class MetricsModelSummaryResponse(BaseModel):
     event_count: int
     average_duration_ms: float | None
     total_tokens: int | None
-    estimated_cost_usd: float | None
 
 
 class MetricsDailyUsageResponse(BaseModel):
@@ -259,7 +256,6 @@ class MetricsDailyUsageResponse(BaseModel):
     event_count: int
     average_duration_ms: float | None
     total_tokens: int | None
-    estimated_cost_usd: float | None
 
 
 class WorkspaceMetricsSummaryResponse(BaseModel):

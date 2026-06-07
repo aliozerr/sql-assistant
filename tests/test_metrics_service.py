@@ -38,7 +38,6 @@ def test_get_workspace_metrics_summary_aggregates_secretless_usage_events(
         input_tokens=100,
         output_tokens=25,
         total_tokens=125,
-        estimated_cost_usd=0.001,
         duration_ms=100,
         status=UsageEventStatus.SUCCEEDED,
         metadata={"provider_type": "groq"},
@@ -86,7 +85,6 @@ def test_get_workspace_metrics_summary_aggregates_secretless_usage_events(
     assert summary.totals.input_tokens == 100
     assert summary.totals.output_tokens == 25
     assert summary.totals.total_tokens == 175
-    assert summary.totals.estimated_cost_usd == 0.001
     assert [(count.name, count.count) for count in summary.status_counts] == [
         ("failed", 1),
         ("skipped", 1),

@@ -44,7 +44,6 @@ def upgrade() -> None:
         sa.Column("input_tokens", sa.Integer(), nullable=True),
         sa.Column("output_tokens", sa.Integer(), nullable=True),
         sa.Column("total_tokens", sa.Integer(), nullable=True),
-        sa.Column("estimated_cost_usd", sa.Float(), nullable=True),
         sa.Column("duration_ms", sa.Integer(), nullable=True),
         sa.Column(
             "status",

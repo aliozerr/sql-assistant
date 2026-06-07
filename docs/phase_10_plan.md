@@ -2,7 +2,7 @@
 
 Phase 10 makes SQL Assistant measurable across providers, models, workspaces,
 chat workflows, memory usage, judge results, query latency, token usage, and
-estimated cost.
+evaluation signals.
 
 ## Goal
 
@@ -12,7 +12,6 @@ Create workspace-scoped observability that can answer:
 - How many queries succeed or fail?
 - Where does latency come from?
 - How many tokens are consumed per operation?
-- What is the estimated cost when provider usage data is available?
 - Does memory retrieval improve SQL generation quality?
 - How often do safety, quality, judge, or visualization steps warn or fail?
 
@@ -28,13 +27,14 @@ Phase 10 includes:
 - Query pipeline instrumentation.
 - Workspace-level metrics summary endpoints.
 - Frontend Metrics navigation and dashboard.
-- Charts for usage, cost, latency, success rate, feedback, memory, and judge
+- Charts for usage, latency, success rate, feedback, memory, and judge
   signals.
 - Evaluation run foundations for provider/model benchmarking.
 
 Phase 10 does not need to build a full analytics warehouse or production-grade
-billing system. Unknown token and cost values must remain `null` rather than
-being guessed.
+billing system. Cost estimation is intentionally deferred until provider/model
+pricing can be configured explicitly. Unknown token values must remain `null`
+rather than being guessed.
 
 ## Usage Event Contract
 
@@ -50,7 +50,6 @@ Each measured operation should create a secretless usage event with:
 - `input_tokens`
 - `output_tokens`
 - `total_tokens`
-- `estimated_cost_usd`
 - `duration_ms`
 - `status`
 - `error_code`
@@ -90,13 +89,11 @@ Initial statuses:
    - failure rate
    - average latency
    - token usage
-   - estimated cost
    - memory hit rate
    - judge warning rate
    - feedback split
 3. Add charts:
    - token usage over time
-   - estimated cost over time
    - average latency over time
    - success versus failure over time
    - operation type breakdown
@@ -120,7 +117,7 @@ Use several layers:
 
 3. Manual regression eval
    - Larger golden set.
-   - Reports accuracy, safety, latency, cost, memory usage, and warning rate.
+   - Reports accuracy, safety, latency, token usage, memory usage, and warning rate.
 
 4. Production replay eval
    - Uses anonymized and secretless metadata only.
@@ -131,8 +128,7 @@ Use several layers:
 - Metrics are scoped by workspace.
 - Usage events never store provider keys, database credentials, or raw sensitive
   row values.
-- Token and cost values are stored only when available or configured; unknown
-  values remain `null`.
+- Token values are stored only when available; unknown values remain `null`.
 - Different LLM providers and models can be compared on the same evaluation
   dataset.
 - The product can report whether memory retrieval correlates with better SQL

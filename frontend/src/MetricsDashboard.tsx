@@ -46,7 +46,7 @@ export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboard
         <MetricCard label="Success rate" value={formatPercent(totals?.success_rate)} />
         <MetricCard label="Total tokens" value={formatInteger(totals?.total_tokens)} />
         <MetricCard label="Avg latency" value={formatDuration(totals?.average_duration_ms)} />
-        <MetricCard label="Estimated cost" value={formatCurrency(totals?.estimated_cost_usd)} />
+        <MetricCard label="Failed events" value={formatInteger(totals?.failed_count)} />
       </div>
 
       {summary === null && !isLoading ? (
@@ -189,17 +189,6 @@ function formatDuration(value: number | null | undefined): string {
     return "n/a";
   }
   return `${formatInteger(value)} ms`;
-}
-
-function formatCurrency(value: number | null | undefined): string {
-  if (value === null || value === undefined) {
-    return "n/a";
-  }
-  return new Intl.NumberFormat("en-US", {
-    currency: "USD",
-    maximumFractionDigits: 4,
-    style: "currency",
-  }).format(value);
 }
 
 function formatTooltipValue(value: unknown): string {
