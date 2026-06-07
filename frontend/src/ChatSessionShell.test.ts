@@ -7,7 +7,7 @@ import {
   getVisualizationPlanPreview,
   numericValue,
 } from "./ChatSessionShell";
-import { chartRows, chartSeriesKeys } from "./ChatVisualizationChart";
+import { VisualizationChart, chartRows, chartSeriesKeys } from "./ChatVisualizationChart";
 
 describe("formatCellValue", () => {
   it("keeps integers unchanged", () => {
@@ -196,6 +196,35 @@ describe("visualization metadata helpers", () => {
 
     expect(rows).toEqual([{ quarter: "Q2", TR: 140, US: 110 }]);
     expect(chartSeriesKeys(rows, "quarter")).toEqual(["TR", "US"]);
+  });
+
+  it("renders histogram charts without a category encoding", () => {
+    const chart = VisualizationChart({
+      result: {
+        columns: ["OrderID", "OrderTotal"],
+        durationMs: 12,
+        rowCount: 3,
+        rowLimit: 100,
+        rows: [
+          { OrderID: 1, OrderTotal: 12.5 },
+          { OrderID: 2, OrderTotal: 80 },
+          { OrderID: 3, OrderTotal: 156 },
+        ],
+      },
+      visualization: {
+        chartType: "histogram",
+        confidence: 0.8,
+        encoding: {
+          value: { field: "OrderTotal", type: "quantitative" },
+        },
+        limits: {},
+        reason: "Shows the distribution of order totals.",
+        sort: null,
+        title: "Order Total Distribution",
+      },
+    });
+
+    expect(chart).not.toBeNull();
   });
 
   it("parses finite numeric values only", () => {

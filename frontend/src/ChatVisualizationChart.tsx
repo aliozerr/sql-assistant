@@ -60,8 +60,16 @@ export function VisualizationChart({
     visualization.encoding.x?.field ?? visualization.encoding.category?.field ?? null;
   const valueField =
     visualization.encoding.y?.field ?? visualization.encoding.value?.field ?? null;
+  if (valueField === null) {
+    return null;
+  }
+
+  if (visualization.chartType === "histogram") {
+    return <HistogramChart field={valueField} result={result} />;
+  }
+
   const seriesField = visualization.encoding.series?.field ?? null;
-  if (categoryField === null || valueField === null) {
+  if (categoryField === null) {
     return null;
   }
 
@@ -120,10 +128,6 @@ export function VisualizationChart({
         </ResponsiveContainer>
       </div>
     );
-  }
-
-  if (visualization.chartType === "histogram") {
-    return <HistogramChart field={valueField} result={result} />;
   }
 
   return (
