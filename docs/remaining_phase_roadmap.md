@@ -27,7 +27,7 @@ The next phases should move in this order:
    operational.
 2. Add visualization through a bounded LLM visualization planner and safe UI
    rendering.
-3. Add usage metrics, token/cost tracking, and evaluation dashboards.
+3. Add usage metrics, token tracking, latency tracking, and evaluation dashboards.
 4. Harden workspace administration, production operations, and deployment.
 5. Keep MCP optional until exposing the product to external agents becomes an
    explicit product goal.
@@ -38,7 +38,7 @@ The next phases should move in this order:
 | --- | --- | --- |
 | Phase 8 | Review operations and workspace foundations | Memory review, retention, invitations, product docs, and baseline evaluation are usable. |
 | Phase 9 | LLM-guided visualization | Query results can produce validated chart specs and deterministic frontend charts. |
-| Phase 10 | Metrics and evaluation observability | Token/cost, latency, quality, retrieval, judge, and benchmark metrics are visible. |
+| Phase 10 | Metrics and evaluation observability | Token, latency, quality, retrieval, judge, and benchmark metrics are visible. |
 | Phase 11 | Admin and operational hardening | Workspace management, retention scheduling, background jobs, and operational controls mature. |
 | Phase 12 | Production deployment | The app can run safely on a VPS/cloud setup with backups, monitoring, and deployment docs. |
 | Optional later | MCP adapter | Backend capabilities can be exposed as tenant-aware tools if external agent access is needed. |
@@ -116,7 +116,7 @@ humans can operate reliably.
      expected SQL traits, expected result traits, and difficulty band.
    - Track model/provider under test because SQL quality is model-dependent.
    - Report execution success, result correctness, safety pass rate, answer
-     faithfulness, latency, token usage, cost estimate, memory hit rate, and
+     faithfulness, latency, token usage, memory hit rate, and
      judge agreement.
 
 ### Acceptance Criteria
@@ -291,7 +291,7 @@ memory usage, and user workflows.
 
 ### Scope
 
-- Token and cost tracking.
+- Token tracking.
 - Query latency and execution metrics.
 - Evaluation dashboard or reports.
 - Provider/model benchmark comparison.
@@ -310,7 +310,6 @@ memory usage, and user workflows.
   - input tokens,
   - output tokens,
   - total tokens,
-  - estimated cost,
   - duration,
   - status.
 - Normalize provider usage metadata where available.
@@ -326,11 +325,10 @@ memory usage, and user workflows.
   - success/failure rate,
   - average latency,
   - token usage,
-  - estimated cost,
   - memory hit rate,
   - judge warning rate,
   - feedback split.
-- Add charts for time-based usage and cost.
+- Add charts for time-based usage.
 - Keep raw operational detail in audit logs, not in the metrics overview.
 
 ### Evaluation Strategy
@@ -347,7 +345,7 @@ Use multiple levels:
 
 3. **Nightly or manual regression eval**
    - Larger golden set.
-   - Reports accuracy, safety, latency, cost, and memory benefit.
+   - Reports accuracy, safety, latency, token usage, and memory benefit.
 
 4. **Production replay eval**
    - Uses anonymized/secretless metadata from real interactions.
@@ -358,7 +356,9 @@ Use multiple levels:
 - Usage and evaluation metrics are scoped by workspace.
 - Different LLM models can be compared on the same dataset.
 - The product can answer whether memory improves SQL generation quality.
-- Token/cost visibility exists before broader production rollout.
+- Token visibility exists before broader production rollout.
+- Cost estimation stays deferred until explicit provider/model pricing
+  configuration exists.
 
 ## Phase 11: Admin And Operational Hardening
 
@@ -488,6 +488,6 @@ The product is close to the intended platform shape when:
 - Approved memory improves similar future questions measurably.
 - Judge, feedback, safety, and evaluation signals guide review decisions.
 - Suitable results can be visualized through validated chart specs.
-- Token/cost/latency/quality metrics are visible.
+- Token, latency, and quality metrics are visible.
 - Audit retention and operational maintenance are safe and repeatable.
 - Deployment docs cover setup, migration, backup, monitoring, and rollback.
