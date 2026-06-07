@@ -1,8 +1,8 @@
 # Frontend Smoke Test
 
 Use this checklist before opening the frontend foundation PR and after changes
-that touch auth, workspace, connections, metadata, audit logs, chat, or memory
-review UI.
+that touch auth, workspace, connections, metadata, audit logs, metrics, chat, or
+memory review UI.
 
 ## Setup
 
@@ -141,6 +141,25 @@ Expected:
 - Audit entries show event names and timestamps.
 - Metadata renders as field/value rows, not raw JSON blobs.
 - Empty audit logs show a clear empty state.
+
+## Metrics
+
+1. Open the Metrics section as a workspace owner or admin.
+2. Confirm summary cards render success rate, total tokens, average latency,
+   and failed event count.
+3. Confirm token usage, operation breakdown, status split, and provider/model
+   comparison charts render from backend summary data.
+4. Ask a chat question, then revisit Metrics and confirm event counts or token
+   totals update after refresh.
+5. Sign in as a non-admin member and revisit Metrics.
+
+Expected:
+
+- Metrics are visible only to owner/admin users.
+- The Metrics section does not expose provider keys, database credentials, raw
+  prompt text, raw result rows, or cost estimates.
+- Empty workspaces show stable empty or `n/a` states instead of chart crashes.
+- Charts remain within the workspace viewport on desktop and mobile widths.
 
 ## Chat
 
