@@ -157,10 +157,11 @@ Expected:
    `Pgvector` or `Json Python`, plus the top match score when approved-memory
    metadata is present.
 10. When visualization metadata is present with `status=chart`, confirm the
-    assistant message shows a Chart/Table toggle and the chart renders without
-    horizontal page overflow.
-11. Switch from Chart to Table and confirm the same result rows remain
-    available as a table fallback.
+    assistant message shows a Chart/Table toggle with Table selected by
+    default.
+11. Switch from Table to Chart and back, then confirm the chart renders without
+    horizontal page overflow and the same result rows remain available as a
+    table fallback.
 12. Confirm SQL trace shows generated SQL and does not duplicate the result
     table preview.
 13. If Safety, Quality, or Judge is warning/failed, confirm the warning or issue
