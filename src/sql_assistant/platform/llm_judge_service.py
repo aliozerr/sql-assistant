@@ -3,11 +3,16 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
-from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMMessage
+from sql_assistant.llm.providers import (
+    LLMChatRequest,
+    LLMChatResult,
+    LLMMessage,
+    LLMUsageMetadata,
+)
 from sql_assistant.platform.models import LLMProviderConnection
 from sql_assistant.prompts import PromptName, render_prompt
 
@@ -43,6 +48,8 @@ class LLMJudgeResult:
     issues: list[str] = field(default_factory=list)
     summary: str = ""
     recommended_action: str = "needs_review"
+    usage: LLMUsageMetadata | None = None
+    provider_error_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -101,10 +108,13 @@ def run_llm_judge(
                 max_tokens=settings.llm_judge_max_tokens,
             ),
         )
-    except LLMClientError:
-        return _error_result("LLM judge provider request failed.")
+    except LLMClientError as error:
+        return _error_result(
+            "LLM judge provider request failed.",
+            provider_error_code=error.__class__.__name__,
+        )
 
-    return parse_llm_judge_response(judge_response.content)
+    return replace(parse_llm_judge_response(judge_response.content), usage=judge_response.usage)
 
 
 def render_llm_judge_prompt(
@@ -321,7 +331,11 @@ def _bounded_text(value: str, max_length: int) -> str:
     return value[: max_length - 3].rstrip() + "..."
 
 
-def _error_result(summary: str) -> LLMJudgeResult:
+def _error_result(
+    summary: str,
+    *,
+    provider_error_code: str | None = None,
+) -> LLMJudgeResult:
     return LLMJudgeResult(
         status="error",
         score=0.0,
@@ -331,4 +345,5 @@ def _error_result(summary: str) -> LLMJudgeResult:
         issues=[summary],
         summary=summary,
         recommended_action="needs_review",
+        provider_error_code=provider_error_code,
     )

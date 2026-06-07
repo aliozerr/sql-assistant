@@ -383,6 +383,127 @@ def test_run_sql_pipeline_skeleton_records_sql_and_answer_usage_events(
     assert answer_event.total_tokens == 92
 
 
+def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        llm_judge_enabled=True,
+        visualization_planner_enabled=True,
+        visualization_planner_llm_enabled=True,
+    )
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE orders (
+                    id INTEGER PRIMARY KEY,
+                    country TEXT NOT NULL,
+                    revenue NUMERIC NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text("INSERT INTO orders (country, revenue) VALUES ('TR', 120), ('US', 80)")
+        )
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if "visualization planner" in request.messages[1].content:
+            return LLMChatResult(
+                content=(
+                    '{"status":"chart","chart_type":"bar","confidence":0.86,'
+                    '"title":"Revenue by country",'
+                    '"reason":"The result compares revenue by country.",'
+                    '"encoding":{"x":{"field":"country","type":"nominal"},'
+                    '"y":{"field":"revenue","type":"quantitative"}},'
+                    '"sort":{"field":"revenue","direction":"descending"},'
+                    '"limits":{"max_categories":10}}'
+                ),
+                usage=LLMUsageMetadata(input_tokens=33, output_tokens=17, total_tokens=50),
+            )
+        if request.response_format == "json":
+            if "Generated SQL:" in request.messages[1].content:
+                return LLMChatResult(
+                    content=(
+                        '{"status":"passed","score":0.92,'
+                        '"question_sql_alignment":"passed",'
+                        '"result_answer_alignment":"passed",'
+                        '"memory_usage_alignment":"not_applicable",'
+                        '"issues":[],"summary":"The answer is grounded.",'
+                        '"recommended_action":"allow_review"}'
+                    ),
+                    usage=LLMUsageMetadata(input_tokens=41, output_tokens=19, total_tokens=60),
+                )
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country, revenue FROM orders ORDER BY revenue DESC",'
+                    '"confidence":0.9,"explanation":"Lists revenue by country."}'
+                ),
+                usage=LLMUsageMetadata(input_tokens=120, output_tokens=30, total_tokens=150),
+            )
+        return LLMChatResult(
+            content="TR has 120 total revenue.",
+            usage=LLMUsageMetadata(input_tokens=80, output_tokens=12, total_tokens=92),
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="Show revenue by country",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    judge_event = event_by_operation[UsageOperationType.LLM_JUDGE]
+    visualization_event = event_by_operation[UsageOperationType.VISUALIZATION_PLANNER]
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert len(usage_events) == 4
+    assert judge_event.status == UsageEventStatus.SUCCEEDED
+    assert judge_event.input_tokens == 41
+    assert judge_event.output_tokens == 19
+    assert judge_event.total_tokens == 60
+    assert judge_event.error_code is None
+    assert visualization_event.status == UsageEventStatus.SUCCEEDED
+    assert visualization_event.input_tokens == 33
+    assert visualization_event.output_tokens == 17
+    assert visualization_event.total_tokens == 50
+    assert visualization_event.error_code is None
+
+
 def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(
     tmp_path: Path,
     session: Session,

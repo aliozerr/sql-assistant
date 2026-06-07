@@ -8,7 +8,7 @@ import pytest
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError
-from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult
+from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMUsageMetadata
 from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 from sql_assistant.platform.visualization_service import (
     VisualizationPlannerContext,
@@ -422,7 +422,10 @@ def test_run_visualization_planner_calls_provider_and_parses_response() -> None:
         request: LLMChatRequest,
     ) -> LLMChatResult:
         seen_requests.append(request)
-        return LLMChatResult(content=json.dumps(valid_bar_plan_payload()))
+        return LLMChatResult(
+            content=json.dumps(valid_bar_plan_payload()),
+            usage=LLMUsageMetadata(input_tokens=33, output_tokens=17, total_tokens=50),
+        )
 
     plan = run_visualization_planner(
         context=planner_context(),
@@ -446,6 +449,12 @@ def test_run_visualization_planner_calls_provider_and_parses_response() -> None:
     assert '"sample_row_limit": 1' in seen_requests[0].messages[1].content
     assert '"country": "US"' not in seen_requests[0].messages[1].content
     assert "encrypted" not in seen_requests[0].messages[1].content
+    assert plan.usage == LLMUsageMetadata(
+        input_tokens=33,
+        output_tokens=17,
+        total_tokens=50,
+    )
+    assert "usage" not in plan.to_dict()
 
 
 def test_run_visualization_planner_retries_without_json_mode() -> None:
@@ -549,6 +558,7 @@ def test_run_visualization_planner_converts_provider_failure_to_fallback() -> No
         plan.fallback_reason
         == "Visualization planner provider request failed: LLM provider request failed: HTTP 429"
     )
+    assert plan.provider_error_code == "LLMClientError"
     assert [request.response_format for request in seen_requests] == ["json"]
 
 

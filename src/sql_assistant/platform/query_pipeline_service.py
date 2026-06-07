@@ -25,6 +25,7 @@ from sql_assistant.platform.database_metadata_service import (
 from sql_assistant.platform.llm_judge_service import (
     LLMJudgeChatSender,
     LLMJudgeContext,
+    LLMJudgeResult,
     run_llm_judge,
     serialize_llm_judge_metadata,
 )
@@ -66,6 +67,7 @@ from sql_assistant.platform.schema_snapshot_service import (
 )
 from sql_assistant.platform.usage_event_service import create_usage_event
 from sql_assistant.platform.visualization_service import (
+    VisualizationPlan,
     VisualizationPlannerContext,
     run_visualization_planner,
     skipped_visualization_plan,
@@ -477,6 +479,7 @@ def run_sql_pipeline_skeleton(
     )
     serialized_query_safety = serialize_query_safety_metadata(query_safety)
     serialized_quality_judge = serialize_quality_judge_metadata(quality_judge)
+    llm_judge_started_at = perf_counter()
     llm_judge = run_llm_judge(
         context=LLMJudgeContext(
             question=question,
@@ -500,6 +503,21 @@ def run_sql_pipeline_skeleton(
         settings=settings,
         send_llm_chat=send_llm_chat,
     )
+    if settings.llm_judge_enabled:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.LLM_JUDGE,
+            status=_llm_judge_usage_status(llm_judge.status),
+            started_at=llm_judge_started_at,
+            usage=llm_judge.usage,
+            error_code=_llm_judge_usage_error_code(llm_judge),
+        )
+
+    visualization_planner_started_at = perf_counter()
     visualization_plan = run_visualization_planner(
         context=VisualizationPlannerContext(
             question=question,
@@ -511,6 +529,19 @@ def run_sql_pipeline_skeleton(
         settings=settings,
         send_llm_chat=send_llm_chat,
     )
+    if settings.visualization_planner_enabled and settings.visualization_planner_llm_enabled:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.VISUALIZATION_PLANNER,
+            status=_visualization_planner_usage_status(visualization_plan),
+            started_at=visualization_planner_started_at,
+            usage=visualization_plan.usage,
+            error_code=_visualization_planner_usage_error_code(visualization_plan),
+        )
 
     return QueryPipelineSkeletonResult(
         assistant_content=answer_content,
@@ -848,6 +879,38 @@ def _record_llm_usage_event(
         error_code=error_code,
         metadata={"provider_type": llm_connection.provider_type.value},
     )
+
+
+def _llm_judge_usage_status(status: str) -> UsageEventStatus:
+    if status == "error":
+        return UsageEventStatus.FAILED
+    return UsageEventStatus.SUCCEEDED
+
+
+def _llm_judge_usage_error_code(result: LLMJudgeResult) -> str | None:
+    if result.provider_error_code is not None:
+        return result.provider_error_code
+    if result.status == "error":
+        return "llm_judge_error"
+    return None
+
+
+def _visualization_planner_usage_status(plan: VisualizationPlan) -> UsageEventStatus:
+    if _visualization_planner_usage_error_code(plan) is not None:
+        return UsageEventStatus.FAILED
+    return UsageEventStatus.SUCCEEDED
+
+
+def _visualization_planner_usage_error_code(plan: VisualizationPlan) -> str | None:
+    if plan.provider_error_code is not None:
+        return plan.provider_error_code
+    if plan.fallback_reason is None:
+        return None
+    if plan.fallback_reason.startswith("Planner response"):
+        return "visualization_planner_validation_error"
+    if "provider request failed" in plan.fallback_reason:
+        return "visualization_planner_provider_error"
+    return None
 
 
 def _retrieve_memory_context(

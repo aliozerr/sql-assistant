@@ -3,14 +3,19 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from math import isfinite
 from typing import Literal
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
-from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMMessage
+from sql_assistant.llm.providers import (
+    LLMChatRequest,
+    LLMChatResult,
+    LLMMessage,
+    LLMUsageMetadata,
+)
 from sql_assistant.platform.models import LLMProviderConnection
 from sql_assistant.prompts import PromptName, render_prompt
 
@@ -159,6 +164,8 @@ class VisualizationPlan:
     limits: dict[str, int] = field(default_factory=dict)
     validation_warnings: list[str] = field(default_factory=list)
     fallback_reason: str | None = None
+    usage: LLMUsageMetadata | None = None
+    provider_error_code: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Serialize the validated plan for assistant metadata and UI use."""
@@ -276,14 +283,20 @@ def run_visualization_planner(
             send_llm_chat=send_llm_chat,
         )
     except LLMClientError as error:
-        return _fallback_plan(f"Visualization planner provider request failed: {error}")
+        return _fallback_plan(
+            f"Visualization planner provider request failed: {error}",
+            provider_error_code=error.__class__.__name__,
+        )
     if planner_response is None:
         return _fallback_plan("Visualization planner provider request failed.")
 
-    return parse_visualization_planner_response(
-        planner_response.content,
-        profile=profile,
-        allowed_chart_types=allowed_chart_types,
+    return replace(
+        parse_visualization_planner_response(
+            planner_response.content,
+            profile=profile,
+            allowed_chart_types=allowed_chart_types,
+        ),
+        usage=planner_response.usage,
     )
 
 
@@ -854,7 +867,11 @@ def _parse_limits(value: object) -> dict[str, int]:
     return {}
 
 
-def _fallback_plan(reason: str) -> VisualizationPlan:
+def _fallback_plan(
+    reason: str,
+    *,
+    provider_error_code: str | None = None,
+) -> VisualizationPlan:
     return VisualizationPlan(
         status="table_only",
         chart_type="table",
@@ -866,6 +883,7 @@ def _fallback_plan(reason: str) -> VisualizationPlan:
         limits={},
         validation_warnings=[reason],
         fallback_reason=reason,
+        provider_error_code=provider_error_code,
     )
 
 
