@@ -21,6 +21,8 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     """Create workspace-scoped usage event storage for metrics."""
 
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
     op.create_table(
         "usage_events",
         sa.Column("workspace_id", sa.Uuid(), nullable=False),

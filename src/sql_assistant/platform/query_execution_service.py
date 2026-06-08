@@ -98,9 +98,8 @@ def _configure_readonly_session(
         return
     if provider_type == DatabaseProviderType.POSTGRESQL:
         target_connection.execute(text("SET TRANSACTION READ ONLY"))
-        target_connection.execute(text("SET LOCAL statement_timeout = :timeout_ms"), {
-            "timeout_ms": timeout_seconds * 1000,
-        })
+        timeout_ms = timeout_seconds * 1000
+        target_connection.execute(text(f"SET LOCAL statement_timeout = {timeout_ms}"))
         return
     if provider_type == DatabaseProviderType.MYSQL:
         target_connection.execute(text("SET SESSION max_execution_time = :timeout_ms"), {

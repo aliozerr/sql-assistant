@@ -144,7 +144,13 @@ def _extract_usage_metadata(
         input_tokens = _int_value(usage, "prompt_tokens")
         output_tokens = _int_value(usage, "completion_tokens")
         total_tokens = _int_value(usage, "total_tokens")
-        return _usage_or_none(input_tokens, output_tokens, total_tokens)
+        return _usage_or_none(
+            input_tokens,
+            output_tokens,
+            total_tokens
+            if total_tokens is not None
+            else _sum_tokens(input_tokens, output_tokens),
+        )
     if provider_type == LLMProviderType.ANTHROPIC:
         usage = response_json.get("usage")
         if not isinstance(usage, dict):
@@ -163,7 +169,13 @@ def _extract_usage_metadata(
         input_tokens = _int_value(usage, "promptTokenCount")
         output_tokens = _int_value(usage, "candidatesTokenCount")
         total_tokens = _int_value(usage, "totalTokenCount")
-        return _usage_or_none(input_tokens, output_tokens, total_tokens)
+        return _usage_or_none(
+            input_tokens,
+            output_tokens,
+            total_tokens
+            if total_tokens is not None
+            else _sum_tokens(input_tokens, output_tokens),
+        )
     return None
 
 
