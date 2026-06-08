@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from decimal import Decimal
 from typing import NoReturn
 
 import pytest
@@ -101,6 +102,22 @@ def test_profile_query_result_builds_metric_contract_for_single_kpi_row() -> Non
     assert profile.suggestions[0].chart_type == "metric"
     assert profile.suggestions[0].fields == {"values": "total_revenue,order_count"}
     assert profile.suggestions[0].confidence == 0.9
+
+
+def test_profile_query_result_treats_decimal_values_as_quantitative() -> None:
+    profile = profile_query_result(
+        columns=["category", "revenue"],
+        rows=[
+            {"category": "A", "revenue": Decimal("10.25")},
+            {"category": "B", "revenue": Decimal("20.50")},
+        ],
+    )
+
+    assert profile.columns[1].inferred_type == "quantitative"
+    assert profile.sample_rows == [
+        {"category": "A", "revenue": 10.25},
+        {"category": "B", "revenue": 20.5},
+    ]
 
 
 def test_profile_query_result_bounds_rows_columns_and_text() -> None:
@@ -246,6 +263,48 @@ def test_parse_visualization_planner_response_rejects_unknown_fields_safely() ->
     assert plan.status == "table_only"
     assert plan.chart_type == "table"
     assert plan.fallback_reason == "Planner response referenced an unknown result field."
+
+
+def test_parse_visualization_response_trusts_model_chart_type() -> None:
+    payload = valid_bar_plan_payload()
+    payload["chart_type"] = "donut"
+    payload["encoding"] = {
+        "category": {"field": "COUNTRY", "type": "nominal"},
+        "value": {"field": "REVENUE", "type": "quantitative"},
+    }
+    payload["sort"] = {"field": "REVENUE", "direction": "descending"}
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=bar_profile())
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "donut"
+    assert plan.encoding["category"].field == "country"
+    assert plan.encoding["value"].field == "revenue"
+    assert plan.sort is not None
+    assert plan.sort.field == "revenue"
+
+
+def test_parse_visualization_response_allows_llm_type_mismatch() -> None:
+    profile = profile_query_result(
+        columns=["category", "revenue"],
+        rows=[
+            {"category": "A", "revenue": "10.25"},
+            {"category": "B", "revenue": "20.50"},
+        ],
+    )
+    payload = valid_bar_plan_payload()
+    payload["encoding"] = {
+        "x": {"field": "category", "type": "nominal"},
+        "y": {"field": "revenue", "type": "quantitative"},
+    }
+    payload["sort"] = {"field": "revenue", "direction": "descending"}
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=profile)
+
+    assert profile.columns[1].inferred_type == "nominal"
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert plan.encoding["y"].type == "quantitative"
 
 
 def test_parse_visualization_planner_response_rejects_executable_payload_safely() -> None:

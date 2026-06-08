@@ -51,8 +51,10 @@ Rules:
 - Do not use strings, arrays, or nulls inside "encoding".
 - Use {{}} for no sort. Use {{"max_categories": 10}} or {{}} for limits.
 - Do not return null for "encoding", "sort", or "limits".
-- The "field" value must exactly match one column name from result_profile.columns.
-- The "type" value must exactly match that column's inferred_type.
+- The "field" value must match one column name from result_profile.columns.
+- The "type" value should describe how you want the chart renderer to treat the
+  field. Use "quantitative" for numeric-looking measures even when the profile
+  inference is uncertain.
 - Required encoding by chart type:
   - "metric": "value"
   - "bar": "x" and "y"
@@ -67,7 +69,9 @@ Rules:
 - Use "pie" or "donut" only for a meaningful whole with a small number of
   categories.
 - Prefer "histogram" only for a single quantitative distribution.
-- Use only fields that exist in the deterministic result profile.
+- Choose chart_type from the user's question and the result shape. The profile's
+  suggestions are hints, not a policy or allowlist.
+- Use only fields that exist in the bounded result profile.
 - Keep labels short and neutral.
 - Let the user question influence chart_type when multiple chart types are valid.
 - For share/percentage/part-of-whole questions with category + value, prefer
@@ -82,5 +86,5 @@ Generated SQL summary:
 Allowed chart types:
 {allowed_chart_types}
 
-Deterministic result profile:
+Bounded result profile:
 {result_profile}

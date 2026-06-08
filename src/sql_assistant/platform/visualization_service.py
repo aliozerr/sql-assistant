@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal
 from math import isfinite
 from typing import Literal
 
@@ -477,8 +478,8 @@ def parse_visualization_planner_response(
     if validation_error is not None:
         return _fallback_plan(validation_error)
 
-    encoding = _parse_encoding(payload["encoding"])
-    sort = _parse_sort(payload["sort"])
+    encoding = _parse_encoding(payload["encoding"], profile=profile)
+    sort = _parse_sort(payload["sort"], profile=profile)
     return VisualizationPlan(
         status=payload["status"],
         chart_type=payload["chart_type"],
@@ -524,6 +525,9 @@ def _normalize_cell(value: object, *, text_limit: int) -> VisualizationCellValue
         return value
     if isinstance(value, float):
         return value if isfinite(value) else None
+    if isinstance(value, Decimal):
+        numeric_value = float(value)
+        return numeric_value if isfinite(numeric_value) else None
     if isinstance(value, date | datetime):
         return value.isoformat()
     text = str(value)
@@ -814,7 +818,7 @@ def _validate_encoding(
     if extra_keys:
         return f"Planner response encoding included unsupported keys: {', '.join(extra_keys)}."
 
-    profile_columns = {column.name: column.inferred_type for column in profile.columns}
+    profile_columns = _canonical_profile_columns(profile)
     for key, encoding_value in value.items():
         if not isinstance(key, str):
             return "Planner response encoding keys must be strings."
@@ -824,13 +828,11 @@ def _validate_encoding(
         if encoding_keys != {"field", "type"}:
             return "Planner response encoding entries must include exactly field and type."
         field_name = encoding_value["field"]
-        if not isinstance(field_name, str) or field_name not in profile_columns:
+        if not isinstance(field_name, str) or field_name.casefold() not in profile_columns:
             return "Planner response referenced an unknown result field."
         field_type = encoding_value["type"]
         if field_type not in ALLOWED_VISUALIZATION_ENCODING_TYPES:
             return "Planner response included an unsupported encoding type."
-        if field_type != profile_columns[field_name]:
-            return "Planner response encoding type did not match the result profile."
         if key in {"y", "value"} and field_type != "quantitative":
             return "Planner response measure encodings must be quantitative."
 
@@ -879,8 +881,8 @@ def _validate_sort(
     if set(value) != {"field", "direction"}:
         return "Planner response sort must include exactly field and direction."
     field_name = value["field"]
-    profile_column_names = {column.name for column in profile.columns}
-    if not isinstance(field_name, str) or field_name not in profile_column_names:
+    profile_columns = _canonical_profile_columns(profile)
+    if not isinstance(field_name, str) or field_name.casefold() not in profile_columns:
         return "Planner response sort referenced an unknown result field."
     if value["direction"] not in ALLOWED_VISUALIZATION_SORT_DIRECTIONS:
         return "Planner response sort included an unsupported direction."
@@ -906,31 +908,51 @@ def _validate_limits(value: object) -> str | None:
     return None
 
 
-def _parse_encoding(value: object) -> dict[str, VisualizationEncodingField]:
+def _parse_encoding(
+    value: object,
+    *,
+    profile: VisualizationResultProfile,
+) -> dict[str, VisualizationEncodingField]:
     if not isinstance(value, dict):
         return {}
     encoding: dict[str, VisualizationEncodingField] = {}
+    profile_columns = _canonical_profile_columns(profile)
     for key, encoding_value in value.items():
         if not isinstance(key, str) or not isinstance(encoding_value, dict):
             continue
         field_name = encoding_value.get("field")
         field_type = encoding_value.get("type")
         if isinstance(field_name, str) and field_type in ALLOWED_VISUALIZATION_ENCODING_TYPES:
+            canonical_field_name = profile_columns.get(field_name.casefold(), field_name)
             encoding[key] = VisualizationEncodingField(
-                field=field_name,
+                field=canonical_field_name,
                 type=field_type,
             )
     return encoding
 
 
-def _parse_sort(value: object) -> VisualizationSort | None:
+def _parse_sort(
+    value: object,
+    *,
+    profile: VisualizationResultProfile,
+) -> VisualizationSort | None:
     if not isinstance(value, dict) or value == {}:
         return None
     field_name = value.get("field")
     direction = value.get("direction")
     if isinstance(field_name, str) and direction in ALLOWED_VISUALIZATION_SORT_DIRECTIONS:
-        return VisualizationSort(field=field_name, direction=direction)
+        canonical_field_name = _canonical_profile_columns(profile).get(
+            field_name.casefold(),
+            field_name,
+        )
+        return VisualizationSort(field=canonical_field_name, direction=direction)
     return None
+
+
+def _canonical_profile_columns(profile: VisualizationResultProfile) -> dict[str, str]:
+    """Map result field names case-insensitively while preserving rendered names."""
+
+    return {column.name.casefold(): column.name for column in profile.columns}
 
 
 def _parse_limits(value: object) -> dict[str, int]:
