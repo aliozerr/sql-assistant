@@ -38,7 +38,7 @@ The next phases should move in this order:
 | --- | --- | --- |
 | Phase 8 | Review operations and workspace foundations | Memory review, retention, invitations, product docs, and baseline evaluation are usable. |
 | Phase 9 | LLM-guided visualization | Query results can produce validated chart specs and deterministic frontend charts. |
-| Phase 10 | Metrics and evaluation observability | Token, latency, quality, retrieval, judge, and benchmark metrics are visible. |
+| Phase 10 | Metrics and evaluation observability | Initial token, latency, operation status, provider/model, and benchmark metrics are visible. |
 | Phase 11 | Admin and operational hardening | Workspace management, retention scheduling, background jobs, and operational controls mature. |
 | Phase 12 | Production deployment | The app can run safely on a VPS/cloud setup with backups, monitoring, and deployment docs. |
 | Optional later | MCP adapter | Backend capabilities can be exposed as tenant-aware tools if external agent access is needed. |

@@ -1,19 +1,25 @@
 # Phase 10 Plan: Metrics And Evaluation Observability
 
-Phase 10 makes SQL Assistant measurable across providers, models, workspaces,
-chat workflows, memory usage, judge results, query latency, token usage, and
-evaluation signals.
+Phase 10 adds the first workspace-scoped metrics and evaluation observability
+slice. It makes provider/model usage, operation status, token usage, latency,
+and local benchmark runs visible without trying to finish every product KPI in
+one PR.
 
 ## Goal
 
-Create workspace-scoped observability that can answer:
+Create workspace-scoped observability that can answer the initial questions:
 
 - Which providers and models are used most?
 - How many queries succeed or fail?
 - Where does latency come from?
 - How many tokens are consumed per operation?
+
+The broader product questions below are explicitly deferred to a follow-up
+metrics slice:
+
 - Does memory retrieval improve SQL generation quality?
 - How often do safety, quality, judge, or visualization steps warn or fail?
+- How does user feedback split by provider, model, and workflow?
 
 Metrics must be useful for product decisions without exposing credentials,
 provider keys, database secrets, or sensitive result row values.
@@ -27,14 +33,18 @@ Phase 10 includes:
 - Query pipeline instrumentation.
 - Workspace-level metrics summary endpoints.
 - Frontend Metrics navigation and dashboard.
-- Charts for usage, latency, success rate, feedback, memory, and judge
-  signals.
+- Initial charts for token usage over time, operation breakdown, status split,
+  and provider/model comparison.
 - Evaluation run foundations for provider/model benchmarking.
 
 Phase 10 does not need to build a full analytics warehouse or production-grade
 billing system. Cost estimation is intentionally deferred until provider/model
 pricing can be configured explicitly. Unknown token values must remain `null`
 rather than being guessed.
+
+Memory hit-rate trends, judge warning-rate KPIs, feedback split charts, and
+broader quality analytics are intentionally deferred so this phase stays a
+reviewable observability foundation.
 
 ## Usage Event Contract
 
@@ -84,24 +94,32 @@ Initial statuses:
 
 1. Add a Metrics nav item.
 2. Add workspace-level summary cards:
-   - total questions
    - success rate
-   - failure rate
+   - total tokens
    - average latency
+   - failed event count
+3. Add initial charts:
+   - token usage over time
+   - operation type breakdown
+   - status split
+   - provider/model comparison
+4. Keep raw operational details in audit logs or detailed traces, not in the
+   Metrics overview.
+
+Deferred frontend metrics:
+
+1. Add workspace-level summary cards:
+   - total questions
+   - failure rate
    - token usage
    - memory hit rate
    - judge warning rate
    - feedback split
-3. Add charts:
-   - token usage over time
+2. Add broader charts:
    - average latency over time
    - success versus failure over time
-   - operation type breakdown
-   - provider/model comparison
    - feedback split
    - memory hit rate trend
-4. Keep raw operational details in audit logs or detailed traces, not in the
-   Metrics overview.
 
 ## Evaluation Strategy
 
@@ -131,13 +149,18 @@ Use several layers:
 - Token values are stored only when available; unknown values remain `null`.
 - Different LLM providers and models can be compared on the same evaluation
   dataset.
-- The product can report whether memory retrieval correlates with better SQL
-  quality and fewer warnings.
 - Query latency is visible by operation type.
 - Frontend Metrics charts render from backend summaries rather than raw audit
   logs.
 - Tests cover usage event storage, provider usage normalization, and workspace
   scoping.
+
+Deferred acceptance criteria:
+
+- The product can report whether memory retrieval correlates with better SQL
+  quality and fewer warnings.
+- Judge warning rate, memory hit rate, and feedback split are available as
+  first-class metrics.
 
 ## Suggested Slices
 
