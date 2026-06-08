@@ -27,6 +27,7 @@ sql-assistant-evaluate-judge = "sql_assistant.evaluation.llm_judge:main"
 sql-assistant-evaluate-memory = "sql_assistant.evaluation.query_memory:main"
 sql-assistant-prune-audit-logs = "sql_assistant.maintenance.audit_logs:main"
 sql-assistant-cleanup-invitations = "sql_assistant.maintenance.invitations:main"
+sql-assistant-backfill-query-memory = "sql_assistant.maintenance.query_memory:main"
 
 [build-system]
 requires = ["uv_build>=0.9.4,<0.10.0"]

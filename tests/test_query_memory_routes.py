@@ -258,10 +258,7 @@ def test_query_memory_candidate_review_flow(client: TestClient, session: Session
     }
 
     approval_queue_response = client.get(
-        (
-            f"/workspaces/{workspace['id']}/query-memory/candidates"
-            "?review_filter=approval_candidate"
-        ),
+        (f"/workspaces/{workspace['id']}/query-memory/candidates?review_filter=approval_candidate"),
         headers=auth_headers(token),
     )
     assert approval_queue_response.status_code == 200, approval_queue_response.text
@@ -387,6 +384,7 @@ def test_query_memory_embedding_backfill_retries_failed_embeddings(
         "attempted": 1,
         "embedded": 1,
         "failed": 0,
+        "limit": 50,
         "skipped": 0,
     }
 

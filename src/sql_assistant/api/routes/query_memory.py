@@ -23,6 +23,8 @@ from sql_assistant.platform.models import (
     WorkspaceRole,
 )
 from sql_assistant.platform.query_memory_embedding_service import (
+    DEFAULT_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
+    MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
     backfill_query_memory_embeddings,
     ensure_query_memory_embedding,
 )
@@ -162,10 +164,10 @@ def query_memory_candidate_matches_review_filter(
         return recommendation_status == "reject_candidate"
     if review_filter == QueryMemoryReviewFilter.APPROVED_NEEDS_REVIEW:
         health_status = query_memory_candidate_health_status(candidate)
-        needs_attention = (
-            recommendation_status in {"needs_review", "reject_candidate"}
-            or health_status not in {"healthy", "unknown"}
-        )
+        needs_attention = recommendation_status in {
+            "needs_review",
+            "reject_candidate",
+        } or health_status not in {"healthy", "unknown"}
         return candidate.status == QueryMemoryCandidateStatus.APPROVED and needs_attention
     return True
 
@@ -251,6 +253,10 @@ def backfill_query_memory_embeddings_endpoint(
     session: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
     database_connection_id: Annotated[UUID | None, Query()] = None,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT),
+    ] = DEFAULT_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
 ) -> QueryMemoryEmbeddingBackfillResponse:
     """Retry missing or failed approved-memory embeddings in a workspace."""
 
@@ -275,6 +281,7 @@ def backfill_query_memory_embeddings_endpoint(
         workspace,
         settings,
         database_connection_id=database_connection_id,
+        limit=limit,
     )
     create_audit_log(
         session,
@@ -288,6 +295,7 @@ def backfill_query_memory_embeddings_endpoint(
             "attempted": result.attempted,
             "embedded": result.embedded,
             "failed": result.failed,
+            "limit": limit,
             "skipped": result.skipped,
         },
     )

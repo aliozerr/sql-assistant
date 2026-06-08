@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from sql_assistant.auth.service import create_user
+from sql_assistant.core.config import Settings
+from sql_assistant.db.base import Base
+from sql_assistant.maintenance.query_memory import run_query_memory_embedding_backfill
+from sql_assistant.platform.chat_message_service import create_chat_message
+from sql_assistant.platform.database_connection_service import create_database_connection
+from sql_assistant.platform.models import (
+    AuditLog,
+    ChatMessageRole,
+    DatabaseConnection,
+    DatabaseProviderType,
+    MaintenanceRun,
+    MaintenanceRunStatus,
+    QueryMemoryCandidate,
+    QueryMemoryCandidateStatus,
+    QueryMemoryEmbedding,
+    User,
+    Workspace,
+)
+from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
+from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.session_service import create_chat_session
+
+
+@pytest.fixture
+def session() -> Generator[Session]:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory() as db_session:
+        yield db_session
+
+
+def test_query_memory_embedding_backfill_command_is_bounded_and_recorded(
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", embedding_provider_type="fake")
+    user = create_user(session, email="owner@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Memory Ops")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Northwind",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name="northwind.sqlite",
+    )
+    first_candidate = _create_approved_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        question="Show revenue by country",
+        sql_hash="sql-hash-1",
+    )
+    second_candidate = _create_approved_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        question="Show revenue by category",
+        sql_hash="sql-hash-2",
+    )
+    now = datetime(2026, 6, 8, 12, 0, tzinfo=UTC)
+
+    result = run_query_memory_embedding_backfill(
+        session,
+        settings=settings,
+        workspace=workspace,
+        limit=1,
+        now=now,
+    )
+
+    assert result.backfill.attempted == 1
+    assert result.backfill.embedded == 1
+    assert result.backfill.failed == 0
+    assert result.backfill.skipped == 0
+    assert result.workspace_id == workspace.id
+    assert result.database_connection_id is None
+    assert result.limit == 1
+    assert result.ran_at == now
+    embeddings = list(
+        session.scalars(select(QueryMemoryEmbedding).order_by(QueryMemoryEmbedding.created_at))
+    )
+    assert len(embeddings) == 1
+    assert embeddings[0].query_memory_candidate_id == first_candidate.id
+    assert embeddings[0].query_memory_candidate_id != second_candidate.id
+    maintenance_run = session.get(MaintenanceRun, result.maintenance_run_id)
+    assert maintenance_run is not None
+    assert maintenance_run.workspace_id == workspace.id
+    assert maintenance_run.task_name == "query_memory_embedding_backfill"
+    assert maintenance_run.status == MaintenanceRunStatus.SUCCEEDED
+    assert maintenance_run.summary_json == {
+        "attempted": 1,
+        "embedded": 1,
+        "failed": 0,
+        "skipped": 0,
+    }
+    assert maintenance_run.metadata_json == {
+        "database_connection_id": None,
+        "limit": 1,
+    }
+    audit_log = session.scalar(
+        select(AuditLog).where(AuditLog.event_type == "query_memory_embeddings.backfilled")
+    )
+    assert audit_log is not None
+    assert audit_log.user_id is None
+    assert audit_log.workspace_id == workspace.id
+    assert audit_log.metadata_json == {
+        "attempted": 1,
+        "database_connection_id": None,
+        "embedded": 1,
+        "failed": 0,
+        "limit": 1,
+        "maintenance_run_id": str(result.maintenance_run_id),
+        "skipped": 0,
+    }
+
+
+def _create_approved_candidate(
+    session: Session,
+    *,
+    user: User,
+    workspace: Workspace,
+    database_connection: DatabaseConnection,
+    question: str,
+    sql_hash: str,
+) -> QueryMemoryCandidate:
+    chat_session = create_chat_session(session, user, workspace, "Memory backfill")
+    user_message = create_chat_message(session, user, workspace, chat_session, question)
+    assistant_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "The result is ready.",
+        role=ChatMessageRole.ASSISTANT,
+    )
+    candidate = maybe_create_query_memory_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata={
+            "query_pipeline_status": "answered",
+            "schema_hash": "schema-hash-123",
+            "sql_generation": {
+                "sql": f"SELECT '{question}' AS question",
+                "sql_hash": sql_hash,
+                "confidence": 0.9,
+                "explanation": "Backfill test query.",
+            },
+            "sql_validation": {"is_valid": True, "errors": []},
+            "sql_execution_status": "succeeded",
+            "sql_execution": {
+                "columns": ["question"],
+                "row_count": 1,
+                "row_limit": 100,
+            },
+        },
+    )
+    assert candidate is not None
+    candidate.status = QueryMemoryCandidateStatus.APPROVED
+    session.flush()
+    return candidate
