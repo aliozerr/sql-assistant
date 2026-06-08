@@ -55,6 +55,15 @@ class WorkspaceInvitationCreation:
     token: str
 
 
+@dataclass(frozen=True)
+class WorkspaceInvitationCleanupResult:
+    """Summary of expired invitation cleanup work."""
+
+    revoked_count: int
+    workspace_counts: dict[UUID, int]
+    cleaned_at: datetime
+
+
 def normalize_invitation_email(email: str) -> str:
     """Normalize email addresses used for workspace invitations."""
 
@@ -169,6 +178,35 @@ def revoke_workspace_invitation(
     session.add(invitation)
     session.flush()
     return invitation
+
+
+def cleanup_expired_workspace_invitations(
+    session: Session,
+    *,
+    now: datetime | None = None,
+) -> WorkspaceInvitationCleanupResult:
+    """Revoke expired pending invitations and return a bounded cleanup summary."""
+
+    resolved_now = now or datetime.now(UTC)
+    statement = select(WorkspaceInvitation).where(
+        WorkspaceInvitation.accepted_at.is_(None),
+        WorkspaceInvitation.revoked_at.is_(None),
+        WorkspaceInvitation.expires_at <= resolved_now,
+    )
+    expired_invitations = list(session.scalars(statement).all())
+    workspace_counts: dict[UUID, int] = {}
+    for invitation in expired_invitations:
+        invitation.revoked_at = resolved_now
+        workspace_counts[invitation.workspace_id] = (
+            workspace_counts.get(invitation.workspace_id, 0) + 1
+        )
+        session.add(invitation)
+    session.flush()
+    return WorkspaceInvitationCleanupResult(
+        revoked_count=len(expired_invitations),
+        workspace_counts=workspace_counts,
+        cleaned_at=resolved_now,
+    )
 
 
 def accept_workspace_invitation(
