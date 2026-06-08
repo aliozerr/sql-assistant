@@ -55,6 +55,11 @@ from sql_assistant.platform.llm_provider_test_service import (
     build_llm_provider_test_request,
     check_llm_provider_connection,
 )
+from sql_assistant.platform.maintenance_run_service import (
+    complete_maintenance_run,
+    create_maintenance_run,
+    list_maintenance_runs_for_workspace,
+)
 from sql_assistant.platform.metrics_service import get_workspace_metrics_summary
 from sql_assistant.platform.models import (
     AuditLog,
@@ -68,6 +73,8 @@ from sql_assistant.platform.models import (
     EvaluationRun,
     LLMProviderConnection,
     LLMProviderType,
+    MaintenanceRun,
+    MaintenanceRunStatus,
     PlatformRole,
     QueryMemoryEmbedding,
     QueryMemoryEmbeddingStatus,
@@ -135,6 +142,8 @@ __all__ = [
     "LLMProviderTestRequest",
     "LLMProviderTestResult",
     "LLMProviderType",
+    "MaintenanceRun",
+    "MaintenanceRunStatus",
     "PlatformRole",
     "QueryMemoryEmbedding",
     "QueryMemoryEmbeddingStatus",
@@ -153,10 +162,12 @@ __all__ = [
     "build_llm_provider_test_request",
     "check_database_connection",
     "check_llm_provider_connection",
+    "complete_maintenance_run",
     "create_audit_log",
     "create_database_connection",
     "create_evaluation_run",
     "create_llm_provider_connection",
+    "create_maintenance_run",
     "create_usage_event",
     "create_workspace",
     "create_chat_session",
@@ -180,6 +191,7 @@ __all__ = [
     "list_database_connections",
     "list_evaluation_runs_for_workspace",
     "list_llm_provider_connections",
+    "list_maintenance_runs_for_workspace",
     "list_usage_events_for_workspace",
     "list_audit_logs_for_user",
     "list_audit_logs_for_workspace",

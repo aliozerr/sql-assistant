@@ -9,7 +9,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
 from sql_assistant.maintenance.invitations import cleanup_workspace_invitations
-from sql_assistant.platform.models import AuditLog, WorkspaceRole
+from sql_assistant.platform.models import (
+    AuditLog,
+    MaintenanceRun,
+    MaintenanceRunStatus,
+    WorkspaceRole,
+)
 from sql_assistant.platform.service import create_workspace
 from sql_assistant.platform.workspace_invitation_service import (
     _invitation_lifecycle_lock_key,
@@ -132,14 +137,30 @@ def test_cleanup_workspace_invitations_command_commits_and_audits(
     result = cleanup_workspace_invitations(session, now=now)
 
     assert result.revoked_count == 1
+    assert result.maintenance_run_id is not None
     session.refresh(invitation)
     assert invitation.revoked_at == now.replace(tzinfo=None)
-    audit_log = session.query(AuditLog).filter_by(
-        event_type="workspace_invitation.cleanup",
-    ).one()
+    audit_log = (
+        session.query(AuditLog)
+        .filter_by(
+            event_type="workspace_invitation.cleanup",
+        )
+        .one()
+    )
     assert audit_log.user_id is None
     assert audit_log.workspace_id == workspace.id
     assert audit_log.metadata_json == {
         "revoked_count": 1,
         "cleaned_at": now.isoformat(),
     }
+    maintenance_run = session.get(MaintenanceRun, result.maintenance_run_id)
+    assert maintenance_run is not None
+    assert maintenance_run.workspace_id is None
+    assert maintenance_run.task_name == "workspace_invitation_cleanup"
+    assert maintenance_run.status == MaintenanceRunStatus.SUCCEEDED
+    assert maintenance_run.completed_at == now.replace(tzinfo=None)
+    assert maintenance_run.summary_json == {
+        "revoked_count": 1,
+        "workspace_count": 1,
+    }
+    assert maintenance_run.metadata_json == {"audit": True}

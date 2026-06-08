@@ -62,6 +62,7 @@ class WorkspaceInvitationCleanupResult:
     revoked_count: int
     workspace_counts: dict[UUID, int]
     cleaned_at: datetime
+    maintenance_run_id: UUID | None = None
 
 
 def normalize_invitation_email(email: str) -> str:
