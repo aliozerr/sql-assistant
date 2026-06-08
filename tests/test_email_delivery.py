@@ -24,7 +24,8 @@ def settings_without_smtp(**overrides: object) -> Settings:
 
     values: dict[str, Any] = {
         "jwt_secret_key": "test-secret-with-at-least-32-bytes",
-        "fernet_key": "test-fernet-key",
+        "fernet_key": "test-fernet-key-with-at-least-32-bytes",
+        "database_url": "postgresql+psycopg://sql:secret@db.example.com/sql_assistant",
         "reload": False,
         "enable_docs": False,
         "frontend_base_url": "https://app.example.com",

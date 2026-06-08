@@ -8,6 +8,11 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 EmbeddingProviderType = Literal["fake", "local_http", "openai_compatible"]
+LOCAL_APP_ENVS = {"local", "development", "test"}
+LOCAL_HOSTS = {None, "localhost", "127.0.0.1", "0.0.0.0", "::1"}
+PLACEHOLDER_SECRET = "change-me-before-use"
+MIN_PRODUCTION_SECRET_LENGTH = 32
+DEFAULT_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/sql_assistant"
 
 
 class Settings(BaseSettings):
@@ -62,23 +67,49 @@ class Settings(BaseSettings):
     def require_non_default_secrets_outside_development(self) -> Self:
         """Reject unsafe runtime settings outside local development and tests."""
 
-        if self.app_env.lower() in {"local", "development", "test"}:
+        if self.app_env.lower() in LOCAL_APP_ENVS:
             return self
-        placeholder = "change-me-before-use"
-        if self.jwt_secret_key == placeholder or self.fernet_key == placeholder:
-            raise ValueError(
-                "JWT_SECRET_KEY and FERNET_KEY must be configured outside local/test environments."
-            )
+        _validate_production_secret("JWT_SECRET_KEY", self.jwt_secret_key)
+        _validate_production_secret("FERNET_KEY", self.fernet_key)
         if self.reload:
             raise ValueError("RELOAD must be disabled outside local/test environments.")
         if self.enable_docs:
             raise ValueError("ENABLE_DOCS must be disabled outside local/test environments.")
         frontend_host = urlparse(self.frontend_base_url).hostname
-        if frontend_host in {None, "localhost", "127.0.0.1", "0.0.0.0", "::1"}:
+        if frontend_host in LOCAL_HOSTS:
             raise ValueError(
                 "FRONTEND_BASE_URL must use a non-localhost URL outside local/test environments."
             )
+        _validate_production_database_url(self.database_url)
         return self
+
+
+def _validate_production_secret(name: str, value: str) -> None:
+    """Reject placeholder, blank, or weak production secrets."""
+
+    stripped_value = value.strip()
+    if not stripped_value or stripped_value == PLACEHOLDER_SECRET:
+        raise ValueError(
+            "JWT_SECRET_KEY and FERNET_KEY must be configured outside local/test environments."
+        )
+    if len(stripped_value) < MIN_PRODUCTION_SECRET_LENGTH:
+        raise ValueError(
+            f"{name} must be at least {MIN_PRODUCTION_SECRET_LENGTH} characters "
+            "outside local/test environments."
+        )
+
+
+def _validate_production_database_url(database_url: str) -> None:
+    """Reject default or local internal database URLs outside local/test envs."""
+
+    stripped_url = database_url.strip()
+    if not stripped_url or stripped_url == DEFAULT_DATABASE_URL:
+        raise ValueError("DATABASE_URL must be configured outside local/test environments.")
+    database_host = urlparse(stripped_url).hostname
+    if database_host in LOCAL_HOSTS:
+        raise ValueError(
+            "DATABASE_URL must use a non-localhost database outside local/test environments."
+        )
 
 
 @lru_cache
