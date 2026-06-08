@@ -16,6 +16,7 @@ from sql_assistant.platform.audit_service import (
     list_audit_logs_for_workspace,
     prune_old_audit_logs,
 )
+from sql_assistant.platform.models import MaintenanceRun, MaintenanceRunStatus
 from sql_assistant.platform.service import create_workspace
 
 
@@ -115,7 +116,16 @@ def test_prune_audit_logs_maintenance_command_commits_deleted_events(session: Se
     recent_log.created_at = now - timedelta(days=2)
     session.flush()
 
-    deleted_count = prune_audit_logs(session, retention_days=30, now=now)
+    result = prune_audit_logs(session, retention_days=30, now=now)
 
-    assert deleted_count == 1
+    assert result.deleted_count == 1
+    assert result.retention_days == 30
+    assert result.pruned_at == now
+    assert result.maintenance_run_id is not None
     assert list_audit_logs_for_workspace(session, workspace) == [recent_log]
+    maintenance_run = session.get(MaintenanceRun, result.maintenance_run_id)
+    assert maintenance_run is not None
+    assert maintenance_run.task_name == "audit_log_prune"
+    assert maintenance_run.status == MaintenanceRunStatus.SUCCEEDED
+    assert maintenance_run.summary_json == {"deleted_count": 1}
+    assert maintenance_run.metadata_json == {"retention_days": 30}
