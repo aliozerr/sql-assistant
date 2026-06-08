@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -21,7 +23,22 @@ from sql_assistant.evaluation.query_memory import (
     serialize_query_memory_recommendation_evaluation_report,
 )
 from sql_assistant.platform.evaluation_run_service import create_evaluation_run
+from sql_assistant.platform.maintenance_run_service import (
+    complete_maintenance_run,
+    create_maintenance_run,
+)
+from sql_assistant.platform.models import MaintenanceRunStatus
 from sql_assistant.platform.service import get_workspace_by_id
+
+TASK_NAME = "local_benchmark"
+
+
+@dataclass(frozen=True)
+class StoredLocalBenchmarkReport:
+    """Identifiers produced when a local benchmark report is stored."""
+
+    evaluation_run_id: UUID
+    maintenance_run_id: UUID
 
 
 def run_local_benchmark(
@@ -75,12 +92,24 @@ def store_local_benchmark_report(
     workspace_id: UUID,
     name: str,
     report: dict[str, object],
-) -> UUID:
+) -> StoredLocalBenchmarkReport:
     """Store a local benchmark report for a workspace and commit it."""
 
     workspace = get_workspace_by_id(session, workspace_id)
     if workspace is None:
         raise ValueError("Workspace was not found.")
+    resolved_now = datetime.now(UTC)
+    maintenance_run = create_maintenance_run(
+        session,
+        task_name=TASK_NAME,
+        workspace=workspace,
+        metadata={
+            "benchmark_type": str(report["benchmark_type"]),
+            "dataset_name": str(report["dataset_name"]),
+            "name": name,
+        },
+        now=resolved_now,
+    )
     evaluation_run = create_evaluation_run(
         session,
         workspace=workspace,
@@ -93,16 +122,30 @@ def store_local_benchmark_report(
         summary=_dict_value(report["summary"]),
         report=_dict_value(report),
     )
+    session.flush()
+    complete_maintenance_run(
+        session,
+        maintenance_run,
+        status=_maintenance_status(str(report["status"])),
+        summary={
+            "benchmark_type": str(report["benchmark_type"]),
+            "dataset_name": str(report["dataset_name"]),
+            "evaluation_run_id": str(evaluation_run.id),
+            "status": str(report["status"]),
+        },
+        now=resolved_now,
+    )
     session.commit()
-    return evaluation_run.id
+    return StoredLocalBenchmarkReport(
+        evaluation_run_id=evaluation_run.id,
+        maintenance_run_id=maintenance_run.id,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Run local benchmark fixtures and optionally store the report."""
 
-    parser = argparse.ArgumentParser(
-        description="Run SQL Assistant local benchmark fixtures."
-    )
+    parser = argparse.ArgumentParser(description="Run SQL Assistant local benchmark fixtures.")
     parser.add_argument("--top-k", type=int, default=None)
     parser.add_argument("--min-similarity", type=float, default=None)
     parser.add_argument("--strong-similarity", type=float, default=None)
@@ -130,13 +173,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     if args.workspace_id is not None:
         with SessionLocal() as session:
-            evaluation_run_id = store_local_benchmark_report(
+            stored_report = store_local_benchmark_report(
                 session,
                 workspace_id=args.workspace_id,
                 name=args.name,
                 report=report,
             )
-        report["evaluation_run_id"] = str(evaluation_run_id)
+        report["evaluation_run_id"] = str(stored_report.evaluation_run_id)
+        report["maintenance_run_id"] = str(stored_report.maintenance_run_id)
     print(json.dumps(report, indent=2))
 
 
@@ -166,6 +210,12 @@ def _benchmark_status(*reports: dict[str, Any]) -> str:
         if summary.get("false_allows", 0) or summary.get("false_rejects", 0):
             return "warning"
     return "succeeded"
+
+
+def _maintenance_status(status: str) -> MaintenanceRunStatus:
+    if status == "failed":
+        return MaintenanceRunStatus.FAILED
+    return MaintenanceRunStatus.SUCCEEDED
 
 
 def _optional_string(value: object) -> str | None:

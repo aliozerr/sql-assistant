@@ -16,6 +16,7 @@ from sql_assistant.evaluation.benchmark import (
     store_local_benchmark_report,
 )
 from sql_assistant.platform.evaluation_run_service import list_evaluation_runs_for_workspace
+from sql_assistant.platform.models import MaintenanceRun, MaintenanceRunStatus
 from sql_assistant.platform.service import create_workspace
 
 
@@ -58,7 +59,7 @@ def test_store_local_benchmark_report_persists_workspace_run(session: Session) -
         min_similarity=0.0,
     )
 
-    evaluation_run_id = store_local_benchmark_report(
+    stored_report = store_local_benchmark_report(
         session,
         workspace_id=workspace.id,
         name="Local benchmark",
@@ -66,11 +67,30 @@ def test_store_local_benchmark_report_persists_workspace_run(session: Session) -
     )
 
     runs = list_evaluation_runs_for_workspace(session, workspace)
-    assert [run.id for run in runs] == [evaluation_run_id]
+    assert [run.id for run in runs] == [stored_report.evaluation_run_id]
     assert runs[0].benchmark_type == "local_fixture"
     assert runs[0].dataset_name == "built_in_northwind"
     assert runs[0].summary_json == report["summary"]
     assert runs[0].report_json["benchmark_type"] == "local_fixture"
+    maintenance_run = session.get(MaintenanceRun, stored_report.maintenance_run_id)
+    assert maintenance_run is not None
+    assert maintenance_run.workspace_id == workspace.id
+    assert maintenance_run.task_name == "local_benchmark"
+    assert maintenance_run.status in {
+        MaintenanceRunStatus.SUCCEEDED,
+        MaintenanceRunStatus.FAILED,
+    }
+    assert maintenance_run.summary_json == {
+        "benchmark_type": "local_fixture",
+        "dataset_name": "built_in_northwind",
+        "evaluation_run_id": str(stored_report.evaluation_run_id),
+        "status": report["status"],
+    }
+    assert maintenance_run.metadata_json == {
+        "benchmark_type": "local_fixture",
+        "dataset_name": "built_in_northwind",
+        "name": "Local benchmark",
+    }
 
 
 def test_benchmark_cli_prints_json_report(capsys: pytest.CaptureFixture[str]) -> None:
