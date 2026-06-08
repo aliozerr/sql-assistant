@@ -53,7 +53,17 @@ class LLMChatResult:
     """Provider-agnostic chat generation result."""
 
     content: str
+    usage: LLMUsageMetadata | None = None
     raw_response: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LLMUsageMetadata:
+    """Provider-normalized token usage metadata."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
 
 
 @dataclass(frozen=True)

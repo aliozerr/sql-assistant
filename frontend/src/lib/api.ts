@@ -20,6 +20,7 @@ import type {
   QueryMemoryCandidateStatus,
   User,
   Workspace,
+  WorkspaceMetricsSummary,
   WorkspaceInvitation,
   WorkspaceInvitationAcceptResponse,
   WorkspaceInvitationPublic,
@@ -178,6 +179,15 @@ export function listWorkspaceAuditLogs(
   workspaceId: string,
 ): Promise<AuditLog[]> {
   return request<AuditLog[]>(`/workspaces/${workspaceId}/audit-logs`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function getWorkspaceMetricsSummary(
+  accessToken: string,
+  workspaceId: string,
+): Promise<WorkspaceMetricsSummary> {
+  return request<WorkspaceMetricsSummary>(`/workspaces/${workspaceId}/metrics/summary`, {
     headers: authHeaders(accessToken),
   });
 }

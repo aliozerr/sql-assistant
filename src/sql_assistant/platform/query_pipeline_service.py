@@ -1,37 +1,49 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from hashlib import sha256
+from time import perf_counter
 from typing import cast
 
+import sqlglot
 from sqlalchemy.orm import Session
+from sqlglot import expressions as exp
+from sqlglot.errors import ParseError
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
-from sql_assistant.llm.providers import LLMChatRequest, LLMMessage
+from sql_assistant.llm.providers import LLMChatRequest, LLMMessage, LLMUsageMetadata
 from sql_assistant.platform.conversation_context_service import (
     DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT,
     build_recent_conversation_context,
     serialize_conversation_context,
 )
 from sql_assistant.platform.database_metadata_service import (
+    DatabaseRoutineMetadata,
     DatabaseRoutinesMetadata,
     DatabaseSchemaMetadata,
+    DatabaseTableMetadata,
     try_discover_database_routines,
     try_discover_database_schema,
 )
 from sql_assistant.platform.llm_judge_service import (
     LLMJudgeChatSender,
     LLMJudgeContext,
+    LLMJudgeResult,
     run_llm_judge,
     serialize_llm_judge_metadata,
 )
 from sql_assistant.platform.models import (
     ChatMessage,
+    ChatSession,
     DatabaseConnection,
     DatabaseProviderType,
     LLMProviderConnection,
+    UsageEventStatus,
+    UsageOperationType,
+    User,
 )
 from sql_assistant.platform.quality_judge_service import (
     evaluate_deterministic_quality,
@@ -59,7 +71,9 @@ from sql_assistant.platform.schema_snapshot_service import (
     deserialize_database_schema_metadata,
     get_latest_database_schema_snapshot,
 )
+from sql_assistant.platform.usage_event_service import create_usage_event
 from sql_assistant.platform.visualization_service import (
+    VisualizationPlan,
     VisualizationPlannerContext,
     run_visualization_planner,
     skipped_visualization_plan,
@@ -92,9 +106,22 @@ class QueryPipelineSkeletonResult:
     metadata: dict[str, object]
 
 
+@dataclass(frozen=True)
+class QueryRowLimitDecision:
+    """Resolved row limit for a query execution."""
+
+    row_limit: int
+    source: str
+    requested_row_limit: int | None = None
+
+
 LLMChatSender = LLMJudgeChatSender
-DEFAULT_QUERY_ROW_LIMIT = 100
+DEFAULT_QUERY_ROW_LIMIT = 20
+MAX_QUERY_ROW_LIMIT = 100
 DEFAULT_QUERY_TIMEOUT_SECONDS = 10
+ANSWER_SYNTHESIS_RESULT_ROW_LIMIT = 20
+MAX_SQL_GENERATION_SCHEMA_TABLES = 8
+MAX_SQL_GENERATION_ROUTINES = 4
 
 
 def run_sql_pipeline_skeleton(
@@ -104,6 +131,8 @@ def run_sql_pipeline_skeleton(
     database_connection: DatabaseConnection,
     settings: Settings,
     platform_session: Session | None = None,
+    user: User | None = None,
+    chat_session: ChatSession | None = None,
     conversation_messages: list[ChatMessage] | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
 ) -> QueryPipelineSkeletonResult:
@@ -188,6 +217,8 @@ def run_sql_pipeline_skeleton(
         database_connection,
         question,
         settings,
+        user=user,
+        chat_session=chat_session,
         schema_hash=schema_hash,
     )
     base_metadata["memory_retrieval"] = serialize_memory_retrieval_metadata(memory_retrieval)
@@ -206,6 +237,7 @@ def run_sql_pipeline_skeleton(
         conversation_context=conversation_context_text,
     )
 
+    sql_generation_started_at = perf_counter()
     try:
         llm_result = send_llm_chat(
             llm_connection,
@@ -221,18 +253,41 @@ def run_sql_pipeline_skeleton(
             ),
         )
     except LLMClientError as error:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.SQL_GENERATION,
+            status=UsageEventStatus.FAILED,
+            started_at=sql_generation_started_at,
+            error_code=error.__class__.__name__,
+        )
         return QueryPipelineSkeletonResult(
             assistant_content="I could not generate SQL for this question yet.",
             metadata={
                 **base_metadata,
                 "query_pipeline_status": "llm_failed",
                 "llm_error": error.__class__.__name__,
+                "llm_error_detail": _safe_llm_error_detail(error),
             },
         )
-
     try:
         draft = parse_sql_generation_response(llm_result.content)
     except ValueError as error:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.SQL_GENERATION,
+            status=UsageEventStatus.FAILED,
+            started_at=sql_generation_started_at,
+            usage=llm_result.usage,
+            error_code="parse_failed",
+        )
         return QueryPipelineSkeletonResult(
             assistant_content="I could not parse the SQL generation response.",
             metadata={
@@ -243,6 +298,18 @@ def run_sql_pipeline_skeleton(
         )
 
     if draft.sql is None:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.SQL_GENERATION,
+            status=UsageEventStatus.FAILED,
+            started_at=sql_generation_started_at,
+            usage=llm_result.usage,
+            error_code="no_sql",
+        )
         return QueryPipelineSkeletonResult(
             assistant_content=draft.explanation,
             metadata={
@@ -260,6 +327,18 @@ def run_sql_pipeline_skeleton(
     validation = validate_readonly_sql(draft.sql, dialect=dialect)
     sql_hash = hash_sql(draft.sql)
     if not validation.is_valid:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.SQL_GENERATION,
+            status=UsageEventStatus.FAILED,
+            started_at=sql_generation_started_at,
+            usage=llm_result.usage,
+            error_code="validation_failed",
+        )
         query_safety = evaluate_generated_sql_safety(
             sql=draft.sql,
             dialect=dialect,
@@ -301,16 +380,29 @@ def run_sql_pipeline_skeleton(
         schema=schema,
         validation_passed=True,
     )
+    row_limit_decision = resolve_query_row_limit(question)
     try:
         execution = execute_readonly_query(
             database_connection,
             settings,
             draft.sql,
             dialect=dialect,
-            row_limit=DEFAULT_QUERY_ROW_LIMIT,
+            row_limit=row_limit_decision.row_limit,
             timeout_seconds=DEFAULT_QUERY_TIMEOUT_SECONDS,
         )
     except ReadOnlyQueryExecutionError as error:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.SQL_GENERATION,
+            status=UsageEventStatus.FAILED,
+            started_at=sql_generation_started_at,
+            usage=llm_result.usage,
+            error_code="execution_failed",
+        )
         quality_judge = evaluate_deterministic_quality(
             question=question,
             sql=draft.sql,
@@ -349,12 +441,35 @@ def run_sql_pipeline_skeleton(
         "duration_ms": execution.duration_ms,
         "timeout_seconds": execution.timeout_seconds,
         "timeout_enforced": execution.timeout_enforced,
+        "row_limit_source": row_limit_decision.source,
+        "requested_row_limit": row_limit_decision.requested_row_limit,
     }
+    _record_llm_usage_event(
+        platform_session=platform_session,
+        user=user,
+        chat_session=chat_session,
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        operation_type=UsageOperationType.SQL_GENERATION,
+        status=UsageEventStatus.SUCCEEDED,
+        started_at=sql_generation_started_at,
+        usage=llm_result.usage,
+    )
+    result_coverage = evaluate_result_coverage(
+        question=question,
+        sql=draft.sql,
+        schema=schema,
+        database_connection=database_connection,
+        settings=settings,
+        dialect=dialect,
+        execution_metadata=execution_metadata,
+    )
     answer_prompt = render_answer_synthesis_prompt(
         question=question,
         sql=draft.sql,
         execution_metadata=execution_metadata,
     )
+    answer_synthesis_started_at = perf_counter()
     try:
         answer_result = send_llm_chat(
             llm_connection,
@@ -370,6 +485,17 @@ def run_sql_pipeline_skeleton(
             ),
         )
     except LLMClientError as error:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.ANSWER_SYNTHESIS,
+            status=UsageEventStatus.FAILED,
+            started_at=answer_synthesis_started_at,
+            error_code=error.__class__.__name__,
+        )
         visualization_plan = skipped_visualization_plan(
             "Answer synthesis failed; visualization planner was skipped."
         )
@@ -401,12 +527,25 @@ def run_sql_pipeline_skeleton(
                 "query_safety": serialize_query_safety_metadata(query_safety),
                 "quality_judge": serialize_quality_judge_metadata(quality_judge),
                 "visualization": visualization_plan.to_dict(),
+                "result_coverage": result_coverage,
                 "sql_execution_status": "succeeded",
                 "sql_execution": execution_metadata,
                 "answer_synthesis_status": "failed",
                 "answer_synthesis_error": error.__class__.__name__,
+                "answer_synthesis_error_detail": _safe_llm_error_detail(error),
             },
         )
+    _record_llm_usage_event(
+        platform_session=platform_session,
+        user=user,
+        chat_session=chat_session,
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        operation_type=UsageOperationType.ANSWER_SYNTHESIS,
+        status=UsageEventStatus.SUCCEEDED,
+        started_at=answer_synthesis_started_at,
+        usage=answer_result.usage,
+    )
 
     answer_content = answer_result.content.strip()
     if not answer_content:
@@ -423,6 +562,7 @@ def run_sql_pipeline_skeleton(
     )
     serialized_query_safety = serialize_query_safety_metadata(query_safety)
     serialized_quality_judge = serialize_quality_judge_metadata(quality_judge)
+    llm_judge_started_at = perf_counter()
     llm_judge = run_llm_judge(
         context=LLMJudgeContext(
             question=question,
@@ -446,6 +586,21 @@ def run_sql_pipeline_skeleton(
         settings=settings,
         send_llm_chat=send_llm_chat,
     )
+    if settings.llm_judge_enabled:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.LLM_JUDGE,
+            status=_llm_judge_usage_status(llm_judge.status),
+            started_at=llm_judge_started_at,
+            usage=llm_judge.usage,
+            error_code=_llm_judge_usage_error_code(llm_judge),
+        )
+
+    visualization_planner_started_at = perf_counter()
     visualization_plan = run_visualization_planner(
         context=VisualizationPlannerContext(
             question=question,
@@ -457,6 +612,19 @@ def run_sql_pipeline_skeleton(
         settings=settings,
         send_llm_chat=send_llm_chat,
     )
+    if settings.visualization_planner_enabled and settings.visualization_planner_llm_enabled:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.VISUALIZATION_PLANNER,
+            status=_visualization_planner_usage_status(visualization_plan),
+            started_at=visualization_planner_started_at,
+            usage=visualization_plan.usage,
+            error_code=_visualization_planner_usage_error_code(visualization_plan),
+        )
 
     return QueryPipelineSkeletonResult(
         assistant_content=answer_content,
@@ -477,6 +645,7 @@ def run_sql_pipeline_skeleton(
             "quality_judge": serialized_quality_judge,
             "llm_judge": serialize_llm_judge_metadata(llm_judge),
             "visualization": visualization_plan.to_dict(),
+            "result_coverage": result_coverage,
             "sql_execution_status": "succeeded",
             "sql_execution": execution_metadata,
             "answer_synthesis_status": "succeeded",
@@ -500,11 +669,97 @@ def render_sql_generation_prompt(
         {
             "question": question,
             "dialect": database_connection.provider_type.value,
-            "schema_context": serialize_schema_context(schema),
-            "routine_context": serialize_routine_context(routines),
+            "schema_context": serialize_schema_context(schema, question=question),
+            "routine_context": serialize_routine_context(routines, question=question),
             "memory_context": memory_context,
             "conversation_context": conversation_context,
         },
+    )
+
+
+def resolve_query_row_limit(question: str) -> QueryRowLimitDecision:
+    """Resolve a bounded result row limit from explicit user wording."""
+
+    requested_row_limit = _extract_requested_row_limit(question)
+    if requested_row_limit is None:
+        return QueryRowLimitDecision(
+            row_limit=DEFAULT_QUERY_ROW_LIMIT,
+            source="default",
+        )
+
+    bounded_limit = max(1, min(requested_row_limit, MAX_QUERY_ROW_LIMIT))
+    return QueryRowLimitDecision(
+        row_limit=bounded_limit,
+        source="user_requested_capped"
+        if bounded_limit != requested_row_limit
+        else "user_requested",
+        requested_row_limit=requested_row_limit,
+    )
+
+
+def evaluate_result_coverage(
+    *,
+    question: str,
+    sql: str,
+    schema: DatabaseSchemaMetadata,
+    database_connection: DatabaseConnection,
+    settings: Settings,
+    dialect: str,
+    execution_metadata: dict[str, object],
+) -> dict[str, object]:
+    """Return deterministic metadata for broad-scope result coverage checks."""
+
+    row_count = _integer_execution_metadata(execution_metadata, "row_count")
+    row_limit = _integer_execution_metadata(execution_metadata, "row_limit")
+    if not _has_broad_scope_intent(question):
+        return _result_coverage_metadata("not_run", row_count=row_count, row_limit=row_limit)
+    if row_count is None or row_limit is None:
+        return _result_coverage_metadata(
+            "not_run",
+            row_count=row_count,
+            row_limit=row_limit,
+            warnings=["Result coverage could not be evaluated without execution counts."],
+        )
+    if row_count >= row_limit:
+        return _result_coverage_metadata(
+            "passed",
+            row_count=row_count,
+            row_limit=row_limit,
+            warnings=["Result reached the configured row limit and may be capped."],
+        )
+
+    candidate_tables = _coverage_candidate_tables(
+        sql=sql,
+        schema=schema,
+        dialect=dialect,
+        result_columns=_string_list_execution_metadata(execution_metadata, "columns"),
+    )
+    table_counts: dict[str, int] = {}
+    warnings: list[str] = []
+    for table_name in candidate_tables:
+        total_rows = _count_table_rows(
+            database_connection,
+            settings,
+            table_name=table_name,
+            dialect=dialect,
+        )
+        if total_rows is None:
+            continue
+        table_counts[table_name] = total_rows
+        if total_rows > row_count:
+            warnings.append(
+                f"Result may not cover every {table_name} row; "
+                f"{table_name} has {total_rows} rows but the query returned {row_count} rows."
+            )
+
+    status = "warning" if warnings else "passed"
+    return _result_coverage_metadata(
+        status,
+        row_count=row_count,
+        row_limit=row_limit,
+        candidate_tables=candidate_tables,
+        table_counts=table_counts,
+        warnings=warnings,
     )
 
 
@@ -629,9 +884,14 @@ def parse_sql_generation_response(content: str) -> SQLGenerationDraft:
     )
 
 
-def serialize_schema_context(schema: DatabaseSchemaMetadata) -> str:
+def serialize_schema_context(
+    schema: DatabaseSchemaMetadata,
+    *,
+    question: str | None = None,
+) -> str:
     """Serialize discovered table metadata for prompt context."""
 
+    selected_tables = _select_schema_tables_for_prompt(schema, question)
     tables = [
         {
             "name": table.name,
@@ -653,15 +913,32 @@ def serialize_schema_context(schema: DatabaseSchemaMetadata) -> str:
                 for foreign_key in table.foreign_keys
             ],
         }
-        for table in schema.tables
+        for table in selected_tables
     ]
-    return json.dumps({"tables": tables}, sort_keys=True)
+    return json.dumps(
+        {
+            "selection": {
+                "mode": "filtered" if len(selected_tables) < len(schema.tables) else "full",
+                "table_count": len(selected_tables),
+                "total_table_count": len(schema.tables),
+            },
+            "tables": tables,
+        },
+        sort_keys=True,
+    )
 
 
-def serialize_routine_context(routines: DatabaseRoutinesMetadata | None) -> str:
+def serialize_routine_context(
+    routines: DatabaseRoutinesMetadata | None,
+    *,
+    question: str | None = None,
+) -> str:
     """Serialize discovered routine metadata for prompt context."""
 
     if routines is None:
+        return "none"
+    selected_routines = _select_routines_for_prompt(routines, question)
+    if not selected_routines:
         return "none"
     routine_payload = [
         {
@@ -678,19 +955,160 @@ def serialize_routine_context(routines: DatabaseRoutinesMetadata | None) -> str:
                 for parameter in routine.parameters
             ],
         }
+        for routine in selected_routines
+    ]
+    return json.dumps(
+        {
+            "selection": {
+                "mode": "filtered"
+                if len(selected_routines) < len(routines.routines)
+                else "full",
+                "routine_count": len(selected_routines),
+                "total_routine_count": len(routines.routines),
+            },
+            "routines": routine_payload,
+        },
+        sort_keys=True,
+    )
+
+
+def _select_schema_tables_for_prompt(
+    schema: DatabaseSchemaMetadata,
+    question: str | None,
+) -> list[DatabaseTableMetadata]:
+    if not question:
+        return schema.tables
+
+    question_terms = _prompt_selection_terms(question)
+    if not question_terms:
+        return schema.tables
+
+    table_scores = {
+        table.name: _table_prompt_score(table, question_terms)
+        for table in schema.tables
+    }
+    matched_table_names = {
+        table_name for table_name, score in table_scores.items() if score > 0
+    }
+    if not matched_table_names:
+        return schema.tables
+
+    selected_table_names = set(matched_table_names)
+    for table in schema.tables:
+        if table.name in matched_table_names:
+            for foreign_key in table.foreign_keys:
+                if foreign_key.referred_table:
+                    selected_table_names.add(foreign_key.referred_table)
+        if any(
+            foreign_key.referred_table in matched_table_names
+            for foreign_key in table.foreign_keys
+        ):
+            selected_table_names.add(table.name)
+
+    ranked_tables = sorted(
+        schema.tables,
+        key=lambda table: (
+            table.name not in selected_table_names,
+            -table_scores.get(table.name, 0),
+            table.name,
+        ),
+    )
+    selected_tables = [
+        table for table in ranked_tables if table.name in selected_table_names
+    ][:MAX_SQL_GENERATION_SCHEMA_TABLES]
+    return selected_tables or schema.tables
+
+
+def _select_routines_for_prompt(
+    routines: DatabaseRoutinesMetadata,
+    question: str | None,
+) -> list[DatabaseRoutineMetadata]:
+    if not question:
+        return routines.routines[:MAX_SQL_GENERATION_ROUTINES]
+
+    question_terms = _prompt_selection_terms(question)
+    if not question_terms:
+        return routines.routines[:MAX_SQL_GENERATION_ROUTINES]
+
+    scored_routines = [
+        (routine, _routine_prompt_score(routine, question_terms))
         for routine in routines.routines
     ]
-    return json.dumps({"routines": routine_payload}, sort_keys=True)
+    matched_routines = [
+        (routine, score) for routine, score in scored_routines if score > 0
+    ]
+    if not matched_routines:
+        return []
+
+    return [
+        routine
+        for routine, _score in sorted(
+            matched_routines,
+            key=lambda item: (-item[1], item[0].name),
+        )[:MAX_SQL_GENERATION_ROUTINES]
+    ]
+
+
+def _table_prompt_score(
+    table: DatabaseTableMetadata,
+    question_terms: set[str],
+) -> int:
+    score = _identifier_prompt_score(table.name, question_terms) * 3
+    for column in table.columns:
+        score += _identifier_prompt_score(column.name, question_terms)
+    return score
+
+
+def _routine_prompt_score(
+    routine: DatabaseRoutineMetadata,
+    question_terms: set[str],
+) -> int:
+    score = _identifier_prompt_score(routine.name, question_terms) * 3
+    if routine.return_type:
+        score += _identifier_prompt_score(routine.return_type, question_terms)
+    for parameter in routine.parameters:
+        if parameter.name:
+            score += _identifier_prompt_score(parameter.name, question_terms)
+        if parameter.data_type:
+            score += _identifier_prompt_score(parameter.data_type, question_terms)
+    return score
+
+
+def _identifier_prompt_score(identifier: str, question_terms: set[str]) -> int:
+    identifier_terms = _prompt_selection_terms(identifier)
+    score = 0
+    for question_term in question_terms:
+        if len(question_term) < 3:
+            continue
+        if any(
+            question_term in identifier_term or identifier_term in question_term
+            for identifier_term in identifier_terms
+            if len(identifier_term) >= 3
+        ):
+            score += 1
+    return score
+
+
+def _prompt_selection_terms(value: str) -> set[str]:
+    normalized_value = value.casefold().replace("_", " ")
+    return {
+        term
+        for term in re.split(r"[^a-z0-9]+", normalized_value)
+        if len(term) >= 3
+    }
 
 
 def serialize_result_context(execution_metadata: dict[str, object]) -> str:
     """Serialize bounded result rows for answer synthesis."""
 
+    rows = execution_metadata.get("rows", [])
+    bounded_rows = rows[:ANSWER_SYNTHESIS_RESULT_ROW_LIMIT] if isinstance(rows, list) else []
     return json.dumps(
         {
             "columns": execution_metadata.get("columns", []),
-            "rows": execution_metadata.get("rows", []),
+            "sample_rows": bounded_rows,
             "row_count": execution_metadata.get("row_count", 0),
+            "sample_row_count": len(bounded_rows),
         },
         sort_keys=True,
     )
@@ -736,6 +1154,170 @@ def hash_text(value: str) -> str:
     return sha256(value.encode("utf-8")).hexdigest()
 
 
+def _safe_llm_error_detail(error: LLMClientError) -> str:
+    """Return a provider error summary that does not include request payloads or secrets."""
+
+    detail = str(error).strip()
+    return detail or error.__class__.__name__
+
+
+def _extract_requested_row_limit(question: str) -> int | None:
+    normalized_question = question.casefold()
+    patterns = (
+        r"\b(?:top|first|limit)\s+(\d{1,4})\b",
+        r"\b(?:show|list|return|get|display)\s+(?:me\s+)?(?:the\s+)?"
+        r"(?:first\s+|top\s+)?(\d{1,4})\b",
+        r"\b(?:ilk|top|limit)\s+(\d{1,4})\b",
+        r"\b(\d{1,4})\s+(?:satır|kayıt|sonuç|adet|tane|kişi|personel|"
+        r"personeli|müşteri|müşteriyi|customer|customers|staff|rows|records|results)"
+        r"\s+(?:göster|listele|getir|döndür|show|list|return)\b",
+        r"\b(?:göster|listele|getir|döndür)\s+(?:ilk\s+|top\s+)?(\d{1,4})\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, normalized_question)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _has_broad_scope_intent(question: str) -> bool:
+    normalized_question = question.casefold()
+    ranking_terms = (
+        "top",
+        "highest",
+        "lowest",
+        "most",
+        "least",
+        "best",
+        "en çok",
+        "en fazla",
+        "en yüksek",
+        "en düşük",
+        "en az",
+    )
+    if any(term in normalized_question for term in ranking_terms):
+        return False
+    broad_terms = ("all", "each", "every", "her", "tüm", "bütün", "tamamı")
+    return any(term in normalized_question for term in broad_terms)
+
+
+def _coverage_candidate_tables(
+    *,
+    sql: str,
+    schema: DatabaseSchemaMetadata,
+    dialect: str,
+    result_columns: list[str],
+) -> list[str]:
+    referenced_tables = _referenced_table_names(sql, dialect)
+    if not referenced_tables or not result_columns:
+        return []
+
+    result_column_names = {_normalize_identifier(column) for column in result_columns}
+    schema_tables = {table.name: table for table in schema.tables}
+    candidates: set[str] = set()
+    for table_name in referenced_tables:
+        table = schema_tables.get(table_name)
+        if table is None:
+            continue
+        if any(
+            _normalize_identifier(column) in result_column_names
+            for column in table.primary_key_columns
+        ):
+            candidates.add(table.name)
+        for foreign_key in table.foreign_keys:
+            if all(
+                _normalize_identifier(column) in result_column_names
+                for column in foreign_key.constrained_columns
+            ):
+                referred_table = foreign_key.referred_table
+                if referred_table is not None and referred_table in schema_tables:
+                    candidates.add(referred_table)
+
+    return sorted(candidates)
+
+
+def _referenced_table_names(sql: str, dialect: str) -> set[str]:
+    try:
+        expression = sqlglot.parse_one(sql, read=dialect)
+    except ParseError:
+        return set()
+    return {
+        str(table.name)
+        for table in expression.find_all(exp.Table)
+        if table.name
+    }
+
+
+def _count_table_rows(
+    database_connection: DatabaseConnection,
+    settings: Settings,
+    *,
+    table_name: str,
+    dialect: str,
+) -> int | None:
+    sql = f"SELECT COUNT(*) AS row_count FROM {_quote_identifier(table_name, dialect)}"
+    try:
+        result = execute_readonly_query(
+            database_connection,
+            settings,
+            sql,
+            dialect=dialect,
+            row_limit=1,
+            timeout_seconds=DEFAULT_QUERY_TIMEOUT_SECONDS,
+        )
+    except ReadOnlyQueryExecutionError:
+        return None
+    if not result.rows:
+        return None
+    value = result.rows[0].get("row_count")
+    return value if isinstance(value, int) else None
+
+
+def _quote_identifier(identifier: str, dialect: str) -> str:
+    escaped_identifier = identifier.replace('"', '""')
+    if dialect == "mysql":
+        return f"`{identifier.replace('`', '``')}`"
+    if dialect == "tsql":
+        return f"[{identifier.replace(']', ']]')}]"
+    return f'"{escaped_identifier}"'
+
+
+def _normalize_identifier(identifier: str) -> str:
+    return identifier.casefold().strip('"`[]')
+
+
+def _result_coverage_metadata(
+    status: str,
+    *,
+    row_count: int | None,
+    row_limit: int | None,
+    candidate_tables: list[str] | None = None,
+    table_counts: dict[str, int] | None = None,
+    warnings: list[str] | None = None,
+) -> dict[str, object]:
+    return {
+        "status": status,
+        "mode": "deterministic",
+        "row_count": row_count,
+        "row_limit": row_limit,
+        "candidate_tables": candidate_tables or [],
+        "table_counts": table_counts or {},
+        "warnings": warnings or [],
+    }
+
+
+def _integer_execution_metadata(metadata: dict[str, object], key: str) -> int | None:
+    value = metadata.get(key)
+    return value if isinstance(value, int) else None
+
+
+def _string_list_execution_metadata(metadata: dict[str, object], key: str) -> list[str]:
+    value = metadata.get(key)
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
 def _base_metadata(
     database_connection: DatabaseConnection,
     schema_error: str | None,
@@ -760,12 +1342,140 @@ def _base_metadata(
     }
 
 
+def _record_llm_usage_event(
+    *,
+    platform_session: Session | None,
+    user: User | None,
+    chat_session: ChatSession | None,
+    llm_connection: LLMProviderConnection,
+    database_connection: DatabaseConnection,
+    operation_type: UsageOperationType,
+    status: UsageEventStatus,
+    started_at: float,
+    usage: LLMUsageMetadata | None = None,
+    error_code: str | None = None,
+) -> None:
+    """Record a secretless LLM usage event when platform persistence is available."""
+
+    if platform_session is None:
+        return
+    create_usage_event(
+        platform_session,
+        workspace=database_connection.workspace,
+        user=user,
+        chat_session=chat_session,
+        llm_provider_connection=llm_connection,
+        database_connection=database_connection,
+        model=llm_connection.default_model,
+        operation_type=operation_type,
+        input_tokens=usage.input_tokens if usage is not None else None,
+        output_tokens=usage.output_tokens if usage is not None else None,
+        total_tokens=usage.total_tokens if usage is not None else None,
+        duration_ms=max(round((perf_counter() - started_at) * 1000), 0),
+        status=status,
+        error_code=error_code,
+        metadata={"provider_type": llm_connection.provider_type.value},
+    )
+
+
+def _llm_judge_usage_status(status: str) -> UsageEventStatus:
+    if status == "error":
+        return UsageEventStatus.FAILED
+    return UsageEventStatus.SUCCEEDED
+
+
+def _llm_judge_usage_error_code(result: LLMJudgeResult) -> str | None:
+    if result.provider_error_code is not None:
+        return result.provider_error_code
+    if result.status == "error":
+        return "llm_judge_error"
+    return None
+
+
+def _visualization_planner_usage_status(plan: VisualizationPlan) -> UsageEventStatus:
+    if _visualization_planner_usage_error_code(plan) is not None:
+        return UsageEventStatus.FAILED
+    return UsageEventStatus.SUCCEEDED
+
+
+def _visualization_planner_usage_error_code(plan: VisualizationPlan) -> str | None:
+    if plan.provider_error_code is not None:
+        return plan.provider_error_code
+    if plan.fallback_reason is None:
+        return None
+    if plan.fallback_reason.startswith("Planner response"):
+        return "visualization_planner_validation_error"
+    if "provider request failed" in plan.fallback_reason:
+        return "visualization_planner_provider_error"
+    return None
+
+
+def _record_embedding_usage_event(
+    *,
+    platform_session: Session,
+    database_connection: DatabaseConnection,
+    user: User | None,
+    chat_session: ChatSession | None,
+    settings: Settings,
+    started_at: float,
+    retrieval: QueryMemoryRetrievalResult,
+) -> None:
+    """Record query-memory embedding attempts without storing prompt text."""
+
+    status = _embedding_usage_status(retrieval.status)
+    if status is None:
+        return
+    create_usage_event(
+        platform_session,
+        workspace=database_connection.workspace,
+        user=user,
+        chat_session=chat_session,
+        database_connection=database_connection,
+        model=_embedding_usage_model(settings),
+        operation_type=UsageOperationType.EMBEDDING,
+        duration_ms=max(round((perf_counter() - started_at) * 1000), 0),
+        status=status,
+        error_code=_embedding_usage_error_code(retrieval),
+        metadata={
+            "provider_type": settings.embedding_provider_type,
+            "backend": retrieval.backend,
+            "retrieval_status": retrieval.status,
+            "retrieval_fallback_reason": retrieval.fallback_reason,
+            "scope": "query_memory_retrieval",
+        },
+    )
+
+
+def _embedding_usage_status(status: str) -> UsageEventStatus | None:
+    if status in {"used", "no_match"}:
+        return UsageEventStatus.SUCCEEDED
+    if status in {"no_embedding", "not_configured"}:
+        return UsageEventStatus.SKIPPED
+    return UsageEventStatus.FAILED
+
+
+def _embedding_usage_error_code(retrieval: QueryMemoryRetrievalResult) -> str | None:
+    if retrieval.status in {"used", "no_match"}:
+        return None
+    return retrieval.fallback_reason or retrieval.status
+
+
+def _embedding_usage_model(settings: Settings) -> str | None:
+    if settings.embedding_provider_type == "fake":
+        return "fake-deterministic"
+    if settings.embedding_provider_type is None:
+        return None
+    return settings.embedding_model
+
+
 def _retrieve_memory_context(
     platform_session: Session | None,
     database_connection: DatabaseConnection,
     question: str,
     settings: Settings,
     *,
+    user: User | None,
+    chat_session: ChatSession | None,
     schema_hash: str | None,
 ) -> QueryMemoryRetrievalResult:
     if platform_session is None:
@@ -778,8 +1488,9 @@ def _retrieve_memory_context(
             fallback_reason="platform_session_missing",
             backend="none",
         )
+    started_at = perf_counter()
     try:
-        return retrieve_approved_query_memories(
+        result = retrieve_approved_query_memories(
             platform_session,
             database_connection.workspace,
             database_connection,
@@ -787,8 +1498,18 @@ def _retrieve_memory_context(
             settings,
             schema_hash=schema_hash,
         )
+        _record_embedding_usage_event(
+            platform_session=platform_session,
+            database_connection=database_connection,
+            user=user,
+            chat_session=chat_session,
+            settings=settings,
+            started_at=started_at,
+            retrieval=result,
+        )
+        return result
     except Exception:
-        return QueryMemoryRetrievalResult(
+        result = QueryMemoryRetrievalResult(
             status="failed",
             matches=[],
             top_k=settings.query_memory_top_k,
@@ -797,6 +1518,16 @@ def _retrieve_memory_context(
             fallback_reason="retrieval_failed",
             backend="none",
         )
+        _record_embedding_usage_event(
+            platform_session=platform_session,
+            database_connection=database_connection,
+            user=user,
+            chat_session=chat_session,
+            settings=settings,
+            started_at=started_at,
+            retrieval=result,
+        )
+        return result
 
 
 def _strip_json_fence(content: str) -> str:

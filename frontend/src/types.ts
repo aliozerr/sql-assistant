@@ -81,6 +81,58 @@ export type AuditLog = {
   created_at: string;
 };
 
+export type MetricsTotals = {
+  event_count: number;
+  succeeded_count: number;
+  failed_count: number;
+  skipped_count: number;
+  success_rate: number | null;
+  average_duration_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+};
+
+export type MetricsCount = {
+  name: string;
+  count: number;
+};
+
+export type MetricsOperationSummary = {
+  operation_type: string;
+  event_count: number;
+  succeeded_count: number;
+  failed_count: number;
+  skipped_count: number;
+  average_duration_ms: number | null;
+  total_tokens: number | null;
+};
+
+export type MetricsModelSummary = {
+  provider_type: string | null;
+  model: string | null;
+  event_count: number;
+  average_duration_ms: number | null;
+  total_tokens: number | null;
+};
+
+export type MetricsDailyUsage = {
+  date: string;
+  event_count: number;
+  average_duration_ms: number | null;
+  total_tokens: number | null;
+};
+
+export type WorkspaceMetricsSummary = {
+  workspace_id: string;
+  totals: MetricsTotals;
+  status_counts: MetricsCount[];
+  operation_counts: MetricsCount[];
+  operation_summaries: MetricsOperationSummary[];
+  model_summaries: MetricsModelSummary[];
+  daily_usage: MetricsDailyUsage[];
+};
+
 export type ChatSession = {
   id: string;
   workspace_id: string;

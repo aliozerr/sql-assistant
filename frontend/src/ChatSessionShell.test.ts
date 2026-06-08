@@ -269,6 +269,27 @@ describe("visualization metadata helpers", () => {
     });
   });
 
+  it("shows result coverage warnings in trace insights", () => {
+    const insights = getPhaseFourTraceInsights({
+      result_coverage: {
+        status: "warning",
+        warnings: [
+          "Result may not cover every staff row; staff has 3 rows but the query returned 2 rows.",
+        ],
+      },
+    });
+
+    expect(insights).toContainEqual({
+      label: "Coverage",
+      tone: "warning",
+      value: "Warning",
+      detail: "1 warning",
+      notes: [
+        "Result may not cover every staff row; staff has 3 rows but the query returned 2 rows.",
+      ],
+    });
+  });
+
   it("shows visualization fallback reasons in trace insights", () => {
     const insights = getPhaseFourTraceInsights({
       visualization: {
@@ -285,7 +306,7 @@ describe("visualization metadata helpers", () => {
       tone: "neutral",
       value: "Table Only",
       detail: "Visualization planner is disabled.",
-      notes: ["Visualization planner is disabled."],
+      notes: [],
     });
   });
 });

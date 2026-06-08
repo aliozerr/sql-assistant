@@ -27,6 +27,58 @@ def test_settings_reject_placeholder_secrets_outside_development() -> None:
         Settings(app_env="production")
 
 
+def test_settings_reject_blank_jwt_secret_outside_development() -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRET_KEY and FERNET_KEY"):
+        Settings(
+            app_env="production",
+            jwt_secret_key=" ",
+            fernet_key="test-fernet-key-with-at-least-32-bytes",
+            reload=False,
+            enable_docs=False,
+            frontend_base_url="https://app.example.com",
+            database_url="postgresql+psycopg://sql:secret@db.example.com/sql_assistant",
+        )
+
+
+def test_settings_reject_short_jwt_secret_outside_development() -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRET_KEY must be at least"):
+        Settings(
+            app_env="production",
+            jwt_secret_key="short",
+            fernet_key="test-fernet-key-with-at-least-32-bytes",
+            reload=False,
+            enable_docs=False,
+            frontend_base_url="https://app.example.com",
+            database_url="postgresql+psycopg://sql:secret@db.example.com/sql_assistant",
+        )
+
+
+def test_settings_reject_blank_fernet_key_outside_development() -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRET_KEY and FERNET_KEY"):
+        Settings(
+            app_env="production",
+            jwt_secret_key="test-secret-with-at-least-32-bytes",
+            fernet_key=" ",
+            reload=False,
+            enable_docs=False,
+            frontend_base_url="https://app.example.com",
+            database_url="postgresql+psycopg://sql:secret@db.example.com/sql_assistant",
+        )
+
+
+def test_settings_reject_short_fernet_key_outside_development() -> None:
+    with pytest.raises(ValidationError, match="FERNET_KEY must be at least"):
+        Settings(
+            app_env="production",
+            jwt_secret_key="test-secret-with-at-least-32-bytes",
+            fernet_key="short",
+            reload=False,
+            enable_docs=False,
+            frontend_base_url="https://app.example.com",
+            database_url="postgresql+psycopg://sql:secret@db.example.com/sql_assistant",
+        )
+
+
 def test_settings_reject_reload_outside_development() -> None:
     with pytest.raises(ValidationError, match="RELOAD must be disabled"):
         Settings(
@@ -61,6 +113,32 @@ def test_settings_reject_local_frontend_url_outside_development() -> None:
         )
 
 
+def test_settings_reject_default_database_url_outside_development() -> None:
+    with pytest.raises(ValidationError, match="DATABASE_URL must be configured"):
+        Settings(
+            app_env="production",
+            jwt_secret_key="test-secret-with-at-least-32-bytes",
+            fernet_key="test-fernet-key-with-at-least-32-bytes",
+            reload=False,
+            enable_docs=False,
+            frontend_base_url="https://app.example.com",
+            database_url="postgresql+psycopg://postgres:postgres@localhost:5432/sql_assistant",
+        )
+
+
+def test_settings_reject_local_database_url_outside_development() -> None:
+    with pytest.raises(ValidationError, match="DATABASE_URL must use a non-localhost"):
+        Settings(
+            app_env="production",
+            jwt_secret_key="test-secret-with-at-least-32-bytes",
+            fernet_key="test-fernet-key-with-at-least-32-bytes",
+            reload=False,
+            enable_docs=False,
+            frontend_base_url="https://app.example.com",
+            database_url="postgresql+psycopg://sql:secret@127.0.0.1/sql_assistant",
+        )
+
+
 def test_settings_allow_hardened_production_configuration() -> None:
     settings = Settings(
         app_env="production",
@@ -69,9 +147,11 @@ def test_settings_allow_hardened_production_configuration() -> None:
         reload=False,
         enable_docs=False,
         frontend_base_url="https://app.example.com",
+        database_url="postgresql+psycopg://sql:secret@db.example.com/sql_assistant",
     )
 
     assert settings.app_env == "production"
     assert settings.reload is False
     assert settings.enable_docs is False
     assert settings.frontend_base_url == "https://app.example.com"
+    assert settings.database_url == "postgresql+psycopg://sql:secret@db.example.com/sql_assistant"

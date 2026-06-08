@@ -43,7 +43,14 @@ def test_send_chat_request_posts_openai_payload_and_extracts_content(
         seen_request["body"] = request.read().decode("utf-8")
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": "SELECT 1"}}]},
+            json={
+                "choices": [{"message": {"content": "SELECT 1"}}],
+                "usage": {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 4,
+                    "total_tokens": 16,
+                },
+            },
         )
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
@@ -69,9 +76,55 @@ def test_send_chat_request_posts_openai_payload_and_extracts_content(
     )
 
     assert result.content == "SELECT 1"
+    assert result.usage is not None
+    assert result.usage.input_tokens == 12
+    assert result.usage.output_tokens == 4
+    assert result.usage.total_tokens == 16
     assert seen_request["url"] == "https://api.openai.com/v1/chat/completions"
     assert seen_request["authorization"] == "Bearer sk-test-secret"
     assert '"model":"gpt-4.1"' in str(seen_request["body"])
+
+
+def test_send_chat_request_derives_openai_total_tokens_when_missing(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": "SELECT 1"}}],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 4},
+                },
+            )
+        )
+    )
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="gpt-4.1",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+        ),
+        client,
+    )
+
+    assert result.usage is not None
+    assert result.usage.input_tokens == 12
+    assert result.usage.output_tokens == 4
+    assert result.usage.total_tokens == 16
 
 
 def test_send_chat_request_uses_connection_default_model(
@@ -111,6 +164,7 @@ def test_send_chat_request_uses_connection_default_model(
     )
 
     assert result.content == "SELECT 1"
+    assert result.usage is None
     assert '"model":"gpt-default"' in str(seen_request["body"])
 
 
@@ -189,7 +243,13 @@ def test_send_chat_request_extracts_anthropic_content(
     )
     client = httpx.Client(
         transport=httpx.MockTransport(
-            lambda _: httpx.Response(200, json={"content": [{"text": "SELECT 2"}]})
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "content": [{"text": "SELECT 2"}],
+                    "usage": {"input_tokens": 20, "output_tokens": 5},
+                },
+            )
         )
     )
 
@@ -204,6 +264,10 @@ def test_send_chat_request_extracts_anthropic_content(
     )
 
     assert result.content == "SELECT 2"
+    assert result.usage is not None
+    assert result.usage.input_tokens == 20
+    assert result.usage.output_tokens == 5
+    assert result.usage.total_tokens == 25
 
 
 def test_send_chat_request_extracts_google_content(
@@ -227,7 +291,12 @@ def test_send_chat_request_extracts_google_content(
                 json={
                     "candidates": [
                         {"content": {"parts": [{"text": "SELECT 3"}]}},
-                    ]
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 30,
+                        "candidatesTokenCount": 6,
+                        "totalTokenCount": 36,
+                    },
                 },
             )
         )
@@ -244,6 +313,57 @@ def test_send_chat_request_extracts_google_content(
     )
 
     assert result.content == "SELECT 3"
+    assert result.usage is not None
+    assert result.usage.input_tokens == 30
+    assert result.usage.output_tokens == 6
+    assert result.usage.total_tokens == 36
+
+
+def test_send_chat_request_derives_google_total_tokens_when_missing(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Google",
+        provider_type=LLMProviderType.GOOGLE,
+        api_key="google-secret",
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "SELECT 3"}]}},
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 30,
+                        "candidatesTokenCount": 6,
+                    },
+                },
+            )
+        )
+    )
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="gemini-2.5-pro",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+        ),
+        client,
+    )
+
+    assert result.usage is not None
+    assert result.usage.input_tokens == 30
+    assert result.usage.output_tokens == 6
+    assert result.usage.total_tokens == 36
 
 
 def test_send_chat_request_posts_groq_payload_to_groq_base_url(
@@ -257,7 +377,14 @@ def test_send_chat_request_posts_groq_payload_to_groq_base_url(
         seen_request["authorization"] = request.headers["authorization"]
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": "SELECT 4"}}]},
+            json={
+                "choices": [{"message": {"content": "SELECT 4"}}],
+                "usage": {
+                    "prompt_tokens": 44,
+                    "completion_tokens": 8,
+                    "total_tokens": 52,
+                },
+            },
         )
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
@@ -283,8 +410,56 @@ def test_send_chat_request_posts_groq_payload_to_groq_base_url(
     )
 
     assert result.content == "SELECT 4"
+    assert result.usage is not None
+    assert result.usage.input_tokens == 44
+    assert result.usage.output_tokens == 8
+    assert result.usage.total_tokens == 52
     assert seen_request["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert seen_request["authorization"] == "Bearer gsk-test-secret"
+
+
+def test_send_chat_request_ignores_invalid_usage_values(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": "SELECT 1"}}],
+                    "usage": {
+                        "prompt_tokens": True,
+                        "completion_tokens": -1,
+                        "total_tokens": "unknown",
+                    },
+                },
+            )
+        )
+    )
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="gpt-4.1",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+        ),
+        client,
+    )
+
+    assert result.content == "SELECT 1"
+    assert result.usage is None
 
 
 def test_send_chat_request_raises_for_http_error(

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -77,6 +77,7 @@ def create_workspace_invitation(
 
     normalized_email = normalize_invitation_email(email)
     resolved_now = now or datetime.now(UTC)
+    _acquire_invitation_lifecycle_lock(session, workspace.id, normalized_email)
     existing_user = _get_user_by_email(session, normalized_email)
     if existing_user is not None and _get_workspace_member(session, workspace, existing_user):
         raise WorkspaceMemberAlreadyExistsError("User already belongs to this workspace.")
@@ -182,6 +183,7 @@ def accept_workspace_invitation(
     resolved_now = now or datetime.now(UTC)
     if invitation.email != normalize_invitation_email(user.email):
         raise WorkspaceInvitationEmailMismatchError("Invitation email does not match user.")
+    _acquire_invitation_lifecycle_lock(session, invitation.workspace_id, invitation.email)
     if invitation_status(invitation, now=resolved_now) != "pending":
         membership = _get_workspace_member(session, invitation.workspace, user)
         if invitation.accepted_by_user_id == user.id and membership is not None:
@@ -272,3 +274,30 @@ def _get_active_invitation(
         WorkspaceInvitation.expires_at > now,
     )
     return session.scalars(statement).first()
+
+
+def _acquire_invitation_lifecycle_lock(
+    session: Session,
+    workspace_id: UUID,
+    email: str,
+) -> None:
+    """Serialize invitation creation and acceptance for a workspace email."""
+
+    bind = session.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(:lock_key)"),
+        {"lock_key": _invitation_lifecycle_lock_key(workspace_id, email)},
+    )
+
+
+def _invitation_lifecycle_lock_key(workspace_id: UUID, email: str) -> int:
+    """Return a stable signed 64-bit advisory lock key for workspace invitation state."""
+
+    digest = hashlib.sha256(f"{workspace_id}:{normalize_invitation_email(email)}".encode()).digest()
+    unsigned_key = int.from_bytes(digest[:8], byteorder="big", signed=False)
+    signed_64_bit_limit = 2**63
+    if unsigned_key >= signed_64_bit_limit:
+        return unsigned_key - 2**64
+    return unsigned_key

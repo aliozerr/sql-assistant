@@ -16,6 +16,7 @@ from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.models import (
     AuditLog,
+    ChatMessage,
     ChatMessageFeedback,
     ChatSession,
     QueryMemoryCandidate,
@@ -372,7 +373,9 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
     def fake_run_sql_pipeline_skeleton(**kwargs: object) -> QueryPipelineSkeletonResult:
         pipeline_session = kwargs["platform_session"]
         assert isinstance(pipeline_session, Session)
-        assert not pipeline_session.in_transaction()
+        assert pipeline_session.in_transaction()
+        assert kwargs["user"] is not None
+        assert kwargs["chat_session"] is not None
         return QueryPipelineSkeletonResult(
             assistant_content="TR has 120 revenue.",
             metadata={
@@ -542,6 +545,41 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "timeout_enforced": False,
     }
     assert [message["role"] for message in list_response.json()] == ["user", "assistant"]
+
+
+def test_ask_chat_question_does_not_commit_orphan_user_message_on_pipeline_error(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_run_sql_pipeline_skeleton(**_kwargs: object) -> QueryPipelineSkeletonResult:
+        raise RuntimeError("pipeline exploded")
+
+    monkeypatch.setattr(
+        "sql_assistant.api.routes.chat_messages.run_sql_pipeline_skeleton",
+        fake_run_sql_pipeline_skeleton,
+    )
+    token = register_and_get_token(client, "orphan@example.com")
+    workspace = create_workspace(client, token, "Orphan Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(client, token, workspace["id"], "OpenAI")
+    database_connection = create_database_connection(client, token, workspace["id"], "SQLite")
+
+    with pytest.raises(RuntimeError, match="pipeline exploded"):
+        client.post(
+            f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask",
+            json={
+                "question": "Show revenue by country",
+                "llm_provider_connection_id": llm_connection["id"],
+                "database_connection_id": database_connection["id"],
+            },
+            headers=auth_headers(token),
+        )
+
+    session.rollback()
+
+    assert session.query(ChatMessage).count() == 0
+    assert session.query(AuditLog).filter_by(event_type="chat_query.completed").count() == 0
 
 
 def test_upsert_chat_message_feedback_records_audit_and_updates_existing_feedback(

@@ -497,13 +497,14 @@ def ask_chat_question_endpoint(
         payload.question,
         metadata=request_metadata,
     )
-    session.commit()
     pipeline_result = run_sql_pipeline_skeleton(
         question=payload.question,
         llm_connection=llm_connection,
         database_connection=database_connection,
         settings=settings,
         platform_session=session,
+        user=current_user,
+        chat_session=chat_session,
         conversation_messages=conversation_messages,
     )
     assistant_message = create_chat_message(

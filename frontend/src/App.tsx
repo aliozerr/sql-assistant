@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  BarChart3,
   Brain,
   Cable,
   Check,
@@ -30,6 +31,7 @@ import { AuditLogList } from "./AuditLogList";
 import { ChatSessionShell } from "./ChatSessionShell";
 import { ConnectionList } from "./ConnectionList";
 import { MemoryReviewPanel } from "./MemoryReviewPanel";
+import { MetricsDashboard } from "./MetricsDashboard";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
 import { WorkspaceAccessPanel } from "./WorkspaceAccessPanel";
 import {
@@ -50,6 +52,7 @@ import {
   discoverDatabaseSchema,
   getWorkspaceInvitation,
   getProviderCapabilities,
+  getWorkspaceMetricsSummary,
   listChatMessages,
   listChatSessions,
   listDatabaseConnections,
@@ -87,6 +90,7 @@ import type {
   QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
   Workspace,
+  WorkspaceMetricsSummary,
   WorkspaceInvitation,
   WorkspaceInvitationPublic,
   WorkspaceInvitationRole,
@@ -100,6 +104,7 @@ const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: n
   chat: MessageSquare,
   memory: Brain,
   workspace: Users,
+  metrics: BarChart3,
 };
 
 type ThemeMode = "light" | "dark";
@@ -459,6 +464,9 @@ function Dashboard({
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [auditLogError, setAuditLogError] = useState<string | null>(null);
   const [isLoadingAuditLogs, setIsLoadingAuditLogs] = useState(false);
+  const [metricsSummary, setMetricsSummary] = useState<WorkspaceMetricsSummary | null>(null);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
+  const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
   const [queryMemoryCandidates, setQueryMemoryCandidates] = useState<QueryMemoryCandidate[]>([]);
   const [queryMemoryError, setQueryMemoryError] = useState<string | null>(null);
   const [isLoadingQueryMemory, setIsLoadingQueryMemory] = useState(false);
@@ -599,6 +607,9 @@ function Dashboard({
     setAuditLogs([]);
     setAuditLogError(null);
     setIsLoadingAuditLogs(false);
+    setMetricsSummary(null);
+    setMetricsError(null);
+    setIsLoadingMetrics(false);
     setQueryMemoryCandidates([]);
     setQueryMemoryError(null);
     setIsLoadingQueryMemory(false);
@@ -1042,6 +1053,38 @@ function Dashboard({
     }
   }
 
+  async function refreshMetrics(workspace: Workspace | null = selectedWorkspace): Promise<void> {
+    if (workspace === null || !canManageWorkspace(workspace)) {
+      setMetricsSummary(null);
+      setMetricsError(null);
+      return;
+    }
+    const workspaceId = workspace.id;
+    setIsLoadingMetrics(true);
+
+    try {
+      const summary = await withAuthenticatedSession((accessToken) =>
+        getWorkspaceMetricsSummary(accessToken, workspaceId),
+      );
+      if (!isCurrentWorkspace(workspaceId)) {
+        return;
+      }
+      setMetricsSummary(summary);
+      setMetricsError(null);
+    } catch (error) {
+      if (!isCurrentWorkspace(workspaceId)) {
+        return;
+      }
+      setMetricsError(
+        error instanceof ApiError ? error.message : "Could not refresh metrics.",
+      );
+    } finally {
+      if (isCurrentWorkspace(workspaceId)) {
+        setIsLoadingMetrics(false);
+      }
+    }
+  }
+
   async function refreshQueryMemoryCandidates(
     workspace: Workspace | null = selectedWorkspace,
   ): Promise<void> {
@@ -1269,6 +1312,55 @@ function Dashboard({
       isMounted = false;
     };
   }, [authState.accessToken, canManageSelectedWorkspace, selectedWorkspace]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadMetrics(workspace: Workspace) {
+      setMetricsError(null);
+      setIsLoadingMetrics(true);
+
+      try {
+        const summary = await withAuthenticatedSession((accessToken) =>
+          getWorkspaceMetricsSummary(accessToken, workspace.id),
+        );
+        if (!isMounted) {
+          return;
+        }
+        setMetricsSummary(summary);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setMetricsSummary(null);
+        setMetricsError(error instanceof ApiError ? error.message : "Could not load metrics.");
+      } finally {
+        if (isMounted) {
+          setIsLoadingMetrics(false);
+        }
+      }
+    }
+
+    if (
+      activeSection !== "metrics" ||
+      selectedWorkspace === null ||
+      !canManageSelectedWorkspace
+    ) {
+      if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+        setMetricsSummary(null);
+        setMetricsError(null);
+      }
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadMetrics(selectedWorkspace);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeSection, authState.accessToken, canManageSelectedWorkspace, selectedWorkspace]);
 
   useEffect(() => {
     let isMounted = true;
@@ -2658,6 +2750,18 @@ function Dashboard({
             </>
           )}
           </section>
+        ) : null}
+
+        {activeSection === "metrics" ? (
+          !canManageSelectedWorkspace ? (
+            <AccessNotice message="Workspace admin access is required to review workspace metrics." />
+          ) : (
+            <MetricsDashboard
+              error={metricsError}
+              isLoading={isLoadingMetrics}
+              summary={metricsSummary}
+            />
+          )
         ) : null}
 
         {activeSection === "chat" ? (

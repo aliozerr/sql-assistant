@@ -5,7 +5,7 @@ from typing import NoReturn
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError
-from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult
+from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMUsageMetadata
 from sql_assistant.platform.llm_judge_service import (
     LLMJudgeContext,
     parse_llm_judge_response,
@@ -106,7 +106,10 @@ def test_run_llm_judge_calls_provider_and_parses_response() -> None:
         request: LLMChatRequest,
     ) -> LLMChatResult:
         seen_requests.append(request)
-        return LLMChatResult(content=json.dumps(valid_judge_payload()))
+        return LLMChatResult(
+            content=json.dumps(valid_judge_payload()),
+            usage=LLMUsageMetadata(input_tokens=41, output_tokens=19, total_tokens=60),
+        )
 
     result = run_llm_judge(
         context=judge_context(),
@@ -121,6 +124,11 @@ def test_run_llm_judge_calls_provider_and_parses_response() -> None:
     assert seen_requests[0].response_format == "json"
     assert seen_requests[0].max_tokens == 700
     assert '"sample_row_limit": 1' in seen_requests[0].messages[1].content
+    assert result.usage == LLMUsageMetadata(
+        input_tokens=41,
+        output_tokens=19,
+        total_tokens=60,
+    )
 
 
 def test_run_llm_judge_converts_provider_failure_to_error_metadata() -> None:
@@ -148,6 +156,7 @@ def test_run_llm_judge_converts_provider_failure_to_error_metadata() -> None:
         "summary": "LLM judge provider request failed.",
         "recommended_action": "needs_review",
     }
+    assert result.provider_error_code == "LLMClientError"
 
 
 def test_parse_llm_judge_response_accepts_valid_json() -> None:

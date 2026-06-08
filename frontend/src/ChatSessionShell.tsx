@@ -779,6 +779,24 @@ export function getPhaseFourTraceInsights(metadata: Record<string, unknown>): Pi
     }
   }
 
+  const resultCoverage = objectMetadata(metadata, "result_coverage");
+  if (resultCoverage) {
+    const status = stringMetadata(resultCoverage, "status");
+    const warnings = stringArrayMetadata(resultCoverage, "warnings");
+    if (status && status !== "not_run") {
+      insights.push({
+        label: "Coverage",
+        tone: status === "passed" ? "success" : statusTone(status),
+        value: formatStatusValue(status),
+        detail:
+          warnings.length > 0
+            ? `${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+            : undefined,
+        notes: warnings,
+      });
+    }
+  }
+
   const llmJudge = objectMetadata(metadata, "llm_judge");
   if (llmJudge) {
     const status = stringMetadata(llmJudge, "status");
@@ -811,7 +829,9 @@ export function getPhaseFourTraceInsights(metadata: Record<string, unknown>): Pi
     const chartType = stringMetadata(visualization, "chart_type");
     const confidence = numberMetadata(visualization, "confidence");
     const fallbackReason = stringMetadata(visualization, "fallback_reason");
-    const warnings = stringArrayMetadata(visualization, "validation_warnings");
+    const warnings = stringArrayMetadata(visualization, "validation_warnings").filter(
+      (warning) => warning !== fallbackReason,
+    );
     if (status) {
       insights.push({
         label: "Visualization",
@@ -851,15 +871,26 @@ function formatMemoryRetrievalDetail(
 
 function getPipelineErrors(metadata: Record<string, unknown>): PipelineBadge[] {
   const errorKeys = [
-    ["LLM", "llm_error", "The assistant provider could not complete the request."],
-    ["Parse", "parse_error", "The assistant response could not be processed."],
-    ["Execution", "sql_execution_error", "The generated query could not be executed."],
-    ["Answer", "answer_synthesis_error", "The final answer could not be generated."],
+    [
+      "LLM",
+      "llm_error",
+      "llm_error_detail",
+      "The assistant provider could not complete the request.",
+    ],
+    ["Parse", "parse_error", null, "The assistant response could not be processed."],
+    ["Execution", "sql_execution_error", null, "The generated query could not be executed."],
+    [
+      "Answer",
+      "answer_synthesis_error",
+      "answer_synthesis_error_detail",
+      "The final answer could not be generated.",
+    ],
   ] as const;
 
-  return errorKeys.flatMap(([label, key, publicMessage]) => {
+  return errorKeys.flatMap(([label, key, detailKey, publicMessage]) => {
     const value = stringMetadata(metadata, key);
-    return value ? [{ label, tone: "danger" as const, value: publicMessage }] : [];
+    const detail = detailKey ? stringMetadata(metadata, detailKey) : null;
+    return value ? [{ label, tone: "danger" as const, value: detail || publicMessage }] : [];
   });
 }
 

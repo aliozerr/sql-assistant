@@ -318,7 +318,43 @@ Expected: assistant message metadata is bounded, credential-free, and includes:
 If no approved embedded memory exists, `memory_retrieval.status` should be a
 cold-start value such as `no_embedding`, `no_match`, or `not_configured`.
 
-## 11. Phase 5 pgvector Retrieval
+## 11. Metrics Summary
+
+After at least one chat question has run, fetch workspace metrics:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/metrics/summary \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: the response is scoped to the workspace and contains aggregate,
+secretless metrics only:
+
+- `totals.event_count`
+- `totals.succeeded_count`
+- `totals.failed_count`
+- `totals.skipped_count`
+- `totals.success_rate`
+- `totals.average_duration_ms`
+- `totals.input_tokens`
+- `totals.output_tokens`
+- `totals.total_tokens`
+- `status_counts`
+- `operation_counts`
+- `operation_summaries`
+- `model_summaries`
+- `daily_usage`
+
+The response must not include provider keys, database credentials, raw prompt
+text, raw result rows, or cost estimates. Unknown token values should remain
+`null` rather than being guessed.
+
+Verify non-member access is denied by calling the same endpoint with a token
+from a user who is not in the workspace.
+
+Expected: the response status is `403`.
+
+## 12. Phase 5 pgvector Retrieval
 
 Phase 5 moves approved-memory retrieval toward PostgreSQL `pgvector`. The local
 compose image is expected to support the extension. In managed PostgreSQL,
@@ -357,7 +393,7 @@ curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/mess
 Expected: `memory_retrieval.backend` is `pgvector` when vector retrieval ran, or
 `json_python` with a fallback reason when pgvector was unavailable.
 
-## 12. Retrieval Evaluation Fixture
+## 13. Retrieval Evaluation Fixture
 
 Run the local Northwind-style retrieval evaluation:
 
@@ -379,7 +415,7 @@ uv run sql-assistant-evaluate-memory --recommendations-only
 Expected: the command prints JSON with pass rate, false allow/reject counts,
 warning count, average score, and per-case recommendation outcomes.
 
-## 13. LLM Judge Evaluation Fixture
+## 14. LLM Judge Evaluation Fixture
 
 Run the local judge contract fixture:
 
@@ -392,7 +428,7 @@ false-reject rate, warning count, error count, average score, and per-case
 results. The fixture parses saved judge outputs and does not call an external
 LLM provider.
 
-## 14. Audit Retention
+## 15. Audit Retention
 
 Run the audit retention command with a short window in a disposable local
 environment:

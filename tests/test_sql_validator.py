@@ -83,3 +83,36 @@ def test_mysql_lock_function_is_rejected() -> None:
 
     assert not result.is_valid
     assert "get_lock" in result.errors[0]
+
+
+def test_postgres_sequence_side_effect_functions_are_rejected() -> None:
+    result = validate_readonly_sql(
+        "select nextval('order_id_seq'), setval('order_id_seq', 10)",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "nextval" in result.errors[0]
+    assert "setval" in result.errors[0]
+
+
+def test_postgres_session_state_function_is_rejected() -> None:
+    result = validate_readonly_sql(
+        "select set_config('search_path', 'public', false)",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "set_config" in result.errors[0]
+
+
+def test_postgres_side_effecting_admin_functions_are_rejected() -> None:
+    result = validate_readonly_sql(
+        "select pg_notify('channel', 'message'), "
+        "pg_logical_emit_message(false, 'prefix', 'message')",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "pg_logical_emit_message" in result.errors[0]
+    assert "pg_notify" in result.errors[0]

@@ -3,14 +3,20 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal
 from math import isfinite
 from typing import Literal
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
-from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMMessage
+from sql_assistant.llm.providers import (
+    LLMChatRequest,
+    LLMChatResult,
+    LLMMessage,
+    LLMUsageMetadata,
+)
 from sql_assistant.platform.models import LLMProviderConnection
 from sql_assistant.prompts import PromptName, render_prompt
 
@@ -46,6 +52,11 @@ DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
 VISUALIZATION_PLANNER_SYSTEM_PROMPT = (
     "You are a strict JSON visualization planner. Return exactly one JSON object."
 )
+VISUALIZATION_PLANNER_REPAIR_SYSTEM_PROMPT = (
+    "You repair visualization planner output. Return exactly one valid JSON object."
+)
+VISUALIZATION_PLANNER_INVALID_JSON_FALLBACK = "Planner response was not valid JSON."
+MAX_VISUALIZATION_REPAIR_RESPONSE_LENGTH = 2000
 
 VisualizationPlannerChatSender = Callable[
     [LLMProviderConnection, Settings, LLMChatRequest],
@@ -159,6 +170,8 @@ class VisualizationPlan:
     limits: dict[str, int] = field(default_factory=dict)
     validation_warnings: list[str] = field(default_factory=list)
     fallback_reason: str | None = None
+    usage: LLMUsageMetadata | None = None
+    provider_error_code: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Serialize the validated plan for assistant metadata and UI use."""
@@ -276,14 +289,42 @@ def run_visualization_planner(
             send_llm_chat=send_llm_chat,
         )
     except LLMClientError as error:
-        return _fallback_plan(f"Visualization planner provider request failed: {error}")
+        return _fallback_plan(
+            _visualization_provider_error_reason(error),
+            provider_error_code=error.__class__.__name__,
+        )
     if planner_response is None:
         return _fallback_plan("Visualization planner provider request failed.")
 
-    return parse_visualization_planner_response(
+    plan = parse_visualization_planner_response(
         planner_response.content,
         profile=profile,
         allowed_chart_types=allowed_chart_types,
+    )
+    if plan.fallback_reason != VISUALIZATION_PLANNER_INVALID_JSON_FALLBACK:
+        return replace(plan, usage=planner_response.usage)
+
+    try:
+        repaired_response = _send_visualization_planner_repair_request(
+            llm_connection=llm_connection,
+            settings=settings,
+            prompt=prompt,
+            invalid_response=planner_response.content,
+            send_llm_chat=send_llm_chat,
+        )
+    except LLMClientError:
+        return replace(plan, usage=planner_response.usage)
+    if repaired_response is None:
+        return replace(plan, usage=planner_response.usage)
+
+    repaired_plan = parse_visualization_planner_response(
+        repaired_response.content,
+        profile=profile,
+        allowed_chart_types=allowed_chart_types,
+    )
+    return replace(
+        repaired_plan,
+        usage=_combine_usage(planner_response.usage, repaired_response.usage),
     )
 
 
@@ -335,12 +376,60 @@ def _send_visualization_planner_request(
     return None
 
 
+def _send_visualization_planner_repair_request(
+    *,
+    llm_connection: LLMProviderConnection,
+    settings: Settings,
+    prompt: str,
+    invalid_response: str,
+    send_llm_chat: VisualizationPlannerChatSender,
+) -> LLMChatResult | None:
+    """Retry invalid planner output once with a targeted JSON repair prompt."""
+
+    max_tokens = min(
+        settings.visualization_planner_max_tokens,
+        MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
+    )
+    repair_prompt = (
+        "The previous visualization planner response was not valid JSON.\n"
+        "Return exactly one minified JSON object that satisfies the original task.\n"
+        "Do not include markdown, prose, comments, or code fences.\n\n"
+        "Original task:\n"
+        f"{prompt}\n\n"
+        "Invalid response excerpt:\n"
+        f"{_bounded_text(invalid_response, MAX_VISUALIZATION_REPAIR_RESPONSE_LENGTH)}"
+    )
+    messages = [
+        LLMMessage(role="system", content=VISUALIZATION_PLANNER_REPAIR_SYSTEM_PROMPT),
+        LLMMessage(role="user", content=repair_prompt),
+    ]
+    return send_llm_chat(
+        llm_connection,
+        settings,
+        LLMChatRequest(
+            model="",
+            messages=messages,
+            temperature=0,
+            response_format="json",
+            max_tokens=max_tokens,
+            timeout_seconds=settings.visualization_planner_timeout_seconds,
+        ),
+    )
+
+
 def _should_retry_visualization_provider_error(error: LLMClientError) -> bool:
     message = str(error)
     return not any(
         provider_error in message
         for provider_error in NON_RETRYABLE_VISUALIZATION_PROVIDER_ERRORS
     )
+
+
+def _visualization_provider_error_reason(error: LLMClientError) -> str:
+    message = str(error)
+    if "HTTP 429" in message:
+        return "Visualization planner provider rate limit reached."
+    return f"Visualization planner provider request failed: {message}"
 
 
 def render_visualization_planner_prompt(
@@ -389,8 +478,8 @@ def parse_visualization_planner_response(
     if validation_error is not None:
         return _fallback_plan(validation_error)
 
-    encoding = _parse_encoding(payload["encoding"])
-    sort = _parse_sort(payload["sort"])
+    encoding = _parse_encoding(payload["encoding"], profile=profile)
+    sort = _parse_sort(payload["sort"], profile=profile)
     return VisualizationPlan(
         status=payload["status"],
         chart_type=payload["chart_type"],
@@ -436,6 +525,9 @@ def _normalize_cell(value: object, *, text_limit: int) -> VisualizationCellValue
         return value
     if isinstance(value, float):
         return value if isfinite(value) else None
+    if isinstance(value, Decimal):
+        numeric_value = float(value)
+        return numeric_value if isfinite(numeric_value) else None
     if isinstance(value, date | datetime):
         return value.isoformat()
     text = str(value)
@@ -726,7 +818,7 @@ def _validate_encoding(
     if extra_keys:
         return f"Planner response encoding included unsupported keys: {', '.join(extra_keys)}."
 
-    profile_columns = {column.name: column.inferred_type for column in profile.columns}
+    profile_columns = _canonical_profile_columns(profile)
     for key, encoding_value in value.items():
         if not isinstance(key, str):
             return "Planner response encoding keys must be strings."
@@ -736,13 +828,11 @@ def _validate_encoding(
         if encoding_keys != {"field", "type"}:
             return "Planner response encoding entries must include exactly field and type."
         field_name = encoding_value["field"]
-        if not isinstance(field_name, str) or field_name not in profile_columns:
+        if not isinstance(field_name, str) or field_name.casefold() not in profile_columns:
             return "Planner response referenced an unknown result field."
         field_type = encoding_value["type"]
         if field_type not in ALLOWED_VISUALIZATION_ENCODING_TYPES:
             return "Planner response included an unsupported encoding type."
-        if field_type != profile_columns[field_name]:
-            return "Planner response encoding type did not match the result profile."
         if key in {"y", "value"} and field_type != "quantitative":
             return "Planner response measure encodings must be quantitative."
 
@@ -791,8 +881,8 @@ def _validate_sort(
     if set(value) != {"field", "direction"}:
         return "Planner response sort must include exactly field and direction."
     field_name = value["field"]
-    profile_column_names = {column.name for column in profile.columns}
-    if not isinstance(field_name, str) or field_name not in profile_column_names:
+    profile_columns = _canonical_profile_columns(profile)
+    if not isinstance(field_name, str) or field_name.casefold() not in profile_columns:
         return "Planner response sort referenced an unknown result field."
     if value["direction"] not in ALLOWED_VISUALIZATION_SORT_DIRECTIONS:
         return "Planner response sort included an unsupported direction."
@@ -818,31 +908,51 @@ def _validate_limits(value: object) -> str | None:
     return None
 
 
-def _parse_encoding(value: object) -> dict[str, VisualizationEncodingField]:
+def _parse_encoding(
+    value: object,
+    *,
+    profile: VisualizationResultProfile,
+) -> dict[str, VisualizationEncodingField]:
     if not isinstance(value, dict):
         return {}
     encoding: dict[str, VisualizationEncodingField] = {}
+    profile_columns = _canonical_profile_columns(profile)
     for key, encoding_value in value.items():
         if not isinstance(key, str) or not isinstance(encoding_value, dict):
             continue
         field_name = encoding_value.get("field")
         field_type = encoding_value.get("type")
         if isinstance(field_name, str) and field_type in ALLOWED_VISUALIZATION_ENCODING_TYPES:
+            canonical_field_name = profile_columns.get(field_name.casefold(), field_name)
             encoding[key] = VisualizationEncodingField(
-                field=field_name,
+                field=canonical_field_name,
                 type=field_type,
             )
     return encoding
 
 
-def _parse_sort(value: object) -> VisualizationSort | None:
+def _parse_sort(
+    value: object,
+    *,
+    profile: VisualizationResultProfile,
+) -> VisualizationSort | None:
     if not isinstance(value, dict) or value == {}:
         return None
     field_name = value.get("field")
     direction = value.get("direction")
     if isinstance(field_name, str) and direction in ALLOWED_VISUALIZATION_SORT_DIRECTIONS:
-        return VisualizationSort(field=field_name, direction=direction)
+        canonical_field_name = _canonical_profile_columns(profile).get(
+            field_name.casefold(),
+            field_name,
+        )
+        return VisualizationSort(field=canonical_field_name, direction=direction)
     return None
+
+
+def _canonical_profile_columns(profile: VisualizationResultProfile) -> dict[str, str]:
+    """Map result field names case-insensitively while preserving rendered names."""
+
+    return {column.name.casefold(): column.name for column in profile.columns}
 
 
 def _parse_limits(value: object) -> dict[str, int]:
@@ -854,7 +964,11 @@ def _parse_limits(value: object) -> dict[str, int]:
     return {}
 
 
-def _fallback_plan(reason: str) -> VisualizationPlan:
+def _fallback_plan(
+    reason: str,
+    *,
+    provider_error_code: str | None = None,
+) -> VisualizationPlan:
     return VisualizationPlan(
         status="table_only",
         chart_type="table",
@@ -866,7 +980,29 @@ def _fallback_plan(reason: str) -> VisualizationPlan:
         limits={},
         validation_warnings=[reason],
         fallback_reason=reason,
+        provider_error_code=provider_error_code,
     )
+
+
+def _combine_usage(
+    first: LLMUsageMetadata | None,
+    second: LLMUsageMetadata | None,
+) -> LLMUsageMetadata | None:
+    if first is None:
+        return second
+    if second is None:
+        return first
+    return LLMUsageMetadata(
+        input_tokens=_sum_optional_tokens(first.input_tokens, second.input_tokens),
+        output_tokens=_sum_optional_tokens(first.output_tokens, second.output_tokens),
+        total_tokens=_sum_optional_tokens(first.total_tokens, second.total_tokens),
+    )
+
+
+def _sum_optional_tokens(first: int | None, second: int | None) -> int | None:
+    if first is None and second is None:
+        return None
+    return (first or 0) + (second or 0)
 
 
 def _bounded_text(value: str, max_length: int) -> str:

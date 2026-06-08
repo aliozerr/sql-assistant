@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from pathlib import Path
 
@@ -12,10 +13,12 @@ from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.llm.client import LLMClientError
-from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult
+from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMUsageMetadata
 from sql_assistant.platform.chat_message_service import create_chat_message
 from sql_assistant.platform.database_connection_service import create_database_connection
 from sql_assistant.platform.database_metadata_service import (
+    DatabaseColumnMetadata,
+    DatabaseForeignKeyMetadata,
     DatabaseRoutineMetadata,
     DatabaseRoutineParameterMetadata,
     DatabaseRoutinesMetadata,
@@ -30,6 +33,8 @@ from sql_assistant.platform.models import (
     LLMProviderConnection,
     LLMProviderType,
     QueryMemoryCandidateStatus,
+    UsageEventStatus,
+    UsageOperationType,
 )
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
@@ -51,6 +56,7 @@ from sql_assistant.platform.routine_snapshot_service import create_database_rout
 from sql_assistant.platform.schema_snapshot_service import create_database_schema_snapshot
 from sql_assistant.platform.service import create_workspace
 from sql_assistant.platform.session_service import create_chat_session
+from sql_assistant.platform.usage_event_service import list_usage_events_for_workspace
 
 
 @pytest.fixture
@@ -202,7 +208,9 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         {"country": "TR", "total_revenue": 120},
     ]
     assert execution_metadata["row_count"] == 2
-    assert execution_metadata["row_limit"] == 100
+    assert execution_metadata["row_limit"] == 20
+    assert execution_metadata["row_limit_source"] == "default"
+    assert execution_metadata["requested_row_limit"] is None
     assert isinstance(execution_metadata["duration_ms"], int)
     assert execution_metadata["timeout_seconds"] == 10
     assert execution_metadata["timeout_enforced"] is False
@@ -269,6 +277,7 @@ def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
 
     assert result.metadata["query_pipeline_status"] == "answer_synthesis_failed"
     assert result.metadata["answer_synthesis_status"] == "failed"
+    assert result.metadata["answer_synthesis_error_detail"] == "answer synthesis provider failed"
     assert result.metadata["sql_execution_status"] == "succeeded"
     assert result.metadata["visualization"] == {
         "status": "table_only",
@@ -285,6 +294,308 @@ def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
         "fallback_reason": "Answer synthesis failed; visualization planner was skipped.",
     }
     assert len(seen_requests) == 2
+
+
+def test_run_sql_pipeline_skeleton_records_sql_and_answer_usage_events(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if request.response_format == "json":
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                ),
+                usage=LLMUsageMetadata(
+                    input_tokens=120,
+                    output_tokens=30,
+                    total_tokens=150,
+                ),
+            )
+        return LLMChatResult(
+            content="TR",
+            usage=LLMUsageMetadata(
+                input_tokens=80,
+                output_tokens=12,
+                total_tokens=92,
+            ),
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    sql_event = event_by_operation[UsageOperationType.SQL_GENERATION]
+    answer_event = event_by_operation[UsageOperationType.ANSWER_SYNTHESIS]
+    embedding_event = event_by_operation[UsageOperationType.EMBEDDING]
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert len(usage_events) == 3
+    assert embedding_event.status == UsageEventStatus.SKIPPED
+    assert embedding_event.error_code == "no_embedding"
+    assert sql_event.status == UsageEventStatus.SUCCEEDED
+    assert sql_event.user == user
+    assert sql_event.chat_session == chat_session
+    assert sql_event.llm_provider_connection == llm_connection
+    assert sql_event.database_connection == database_connection
+    assert sql_event.model == "gpt-test"
+    assert sql_event.input_tokens == 120
+    assert sql_event.output_tokens == 30
+    assert sql_event.total_tokens == 150
+    assert sql_event.duration_ms is not None
+    assert sql_event.duration_ms >= 0
+    assert sql_event.metadata_json == {"provider_type": "openai"}
+    assert answer_event.status == UsageEventStatus.SUCCEEDED
+    assert answer_event.input_tokens == 80
+    assert answer_event.output_tokens == 12
+    assert answer_event.total_tokens == 92
+
+
+def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        llm_judge_enabled=True,
+        visualization_planner_enabled=True,
+        visualization_planner_llm_enabled=True,
+    )
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE orders (
+                    id INTEGER PRIMARY KEY,
+                    country TEXT NOT NULL,
+                    revenue NUMERIC NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text("INSERT INTO orders (country, revenue) VALUES ('TR', 120), ('US', 80)")
+        )
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if "visualization planner" in request.messages[1].content:
+            return LLMChatResult(
+                content=(
+                    '{"status":"chart","chart_type":"bar","confidence":0.86,'
+                    '"title":"Revenue by country",'
+                    '"reason":"The result compares revenue by country.",'
+                    '"encoding":{"x":{"field":"country","type":"nominal"},'
+                    '"y":{"field":"revenue","type":"quantitative"}},'
+                    '"sort":{"field":"revenue","direction":"descending"},'
+                    '"limits":{"max_categories":10}}'
+                ),
+                usage=LLMUsageMetadata(input_tokens=33, output_tokens=17, total_tokens=50),
+            )
+        if request.response_format == "json":
+            if "Generated SQL:" in request.messages[1].content:
+                return LLMChatResult(
+                    content=(
+                        '{"status":"passed","score":0.92,'
+                        '"question_sql_alignment":"passed",'
+                        '"result_answer_alignment":"passed",'
+                        '"memory_usage_alignment":"not_applicable",'
+                        '"issues":[],"summary":"The answer is grounded.",'
+                        '"recommended_action":"allow_review"}'
+                    ),
+                    usage=LLMUsageMetadata(input_tokens=41, output_tokens=19, total_tokens=60),
+                )
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country, revenue FROM orders ORDER BY revenue DESC",'
+                    '"confidence":0.9,"explanation":"Lists revenue by country."}'
+                ),
+                usage=LLMUsageMetadata(input_tokens=120, output_tokens=30, total_tokens=150),
+            )
+        return LLMChatResult(
+            content="TR has 120 total revenue.",
+            usage=LLMUsageMetadata(input_tokens=80, output_tokens=12, total_tokens=92),
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="Show revenue by country",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    judge_event = event_by_operation[UsageOperationType.LLM_JUDGE]
+    visualization_event = event_by_operation[UsageOperationType.VISUALIZATION_PLANNER]
+    embedding_event = event_by_operation[UsageOperationType.EMBEDDING]
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert len(usage_events) == 5
+    assert embedding_event.status == UsageEventStatus.SKIPPED
+    assert embedding_event.error_code == "no_embedding"
+    assert judge_event.status == UsageEventStatus.SUCCEEDED
+    assert judge_event.input_tokens == 41
+    assert judge_event.output_tokens == 19
+    assert judge_event.total_tokens == 60
+    assert judge_event.error_code is None
+    assert visualization_event.status == UsageEventStatus.SUCCEEDED
+    assert visualization_event.input_tokens == 33
+    assert visualization_event.output_tokens == 17
+    assert visualization_event.total_tokens == 50
+    assert visualization_event.error_code is None
+
+
+@pytest.mark.parametrize(
+    ("llm_content", "expected_status", "expected_error_code"),
+    [
+        ("not-json", "parse_failed", "parse_failed"),
+        (
+            '{"sql":null,"confidence":0.1,"explanation":"No safe SQL."}',
+            "no_sql",
+            "no_sql",
+        ),
+        (
+            '{"sql":"DELETE FROM orders","confidence":0.4,"explanation":"Deletes orders."}',
+            "validation_failed",
+            "validation_failed",
+        ),
+        (
+            '{"sql":"SELECT country FROM missing_orders","confidence":0.8,'
+            '"explanation":"Lists countries."}',
+            "execution_failed",
+            "execution_failed",
+        ),
+    ],
+)
+def test_run_sql_pipeline_skeleton_records_failed_sql_generation_usage_events(
+    tmp_path: Path,
+    session: Session,
+    llm_content: str,
+    expected_status: str,
+    expected_error_code: str,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+
+    user = create_user(session, email="failure@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Failure Analytics")
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=lambda *_args: LLMChatResult(
+            content=llm_content,
+            usage=LLMUsageMetadata(input_tokens=10, output_tokens=3, total_tokens=13),
+        ),
+    )
+
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    sql_event = event_by_operation[UsageOperationType.SQL_GENERATION]
+    assert result.metadata["query_pipeline_status"] == expected_status
+    assert len(usage_events) == 2
+    assert sql_event.status == UsageEventStatus.FAILED
+    assert sql_event.error_code == expected_error_code
+    assert sql_event.input_tokens == 10
+    assert sql_event.output_tokens == 3
+    assert sql_event.total_tokens == 13
 
 
 def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(
@@ -733,10 +1044,15 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
         database_connection=database_connection,
         settings=settings,
         platform_session=session,
+        user=user,
+        chat_session=chat_session,
         conversation_messages=[user_message, assistant_message],
         send_llm_chat=fake_send_chat,
     )
 
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    embedding_event = event_by_operation[UsageOperationType.EMBEDDING]
     memory_retrieval = result.metadata["memory_retrieval"]
     conversation_context = result.metadata["conversation_context"]
     assert isinstance(memory_retrieval, dict)
@@ -753,6 +1069,102 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
     assert "SELECT country FROM orders" in seen_prompts[0]
     assert "Recent conversation context" in seen_prompts[0]
     assert "recent_messages" in seen_prompts[0]
+    assert len(usage_events) == 3
+    assert embedding_event.status == UsageEventStatus.SUCCEEDED
+    assert embedding_event.user == user
+    assert embedding_event.chat_session == chat_session
+    assert embedding_event.database_connection == database_connection
+    assert embedding_event.llm_provider_connection is None
+    assert embedding_event.model == "fake-deterministic"
+    assert embedding_event.input_tokens is None
+    assert embedding_event.output_tokens is None
+    assert embedding_event.total_tokens is None
+    assert embedding_event.error_code is None
+    assert embedding_event.metadata_json == {
+        "provider_type": "fake",
+        "backend": "json_python",
+        "retrieval_status": "used",
+        "retrieval_fallback_reason": None,
+        "scope": "query_memory_retrieval",
+    }
+
+
+def test_run_sql_pipeline_skeleton_records_skipped_embedding_when_no_memory_exists(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", embedding_provider_type=None)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT)"))
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="no-memory@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="No Memory Analytics")
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    seen_requests: list[LLMChatRequest] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        if request.response_format == "json":
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders","confidence":0.9,'
+                    '"explanation":"Lists countries."}'
+                )
+            )
+        return LLMChatResult(content="TR")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    embedding_event = event_by_operation[UsageOperationType.EMBEDDING]
+    memory_retrieval = result.metadata["memory_retrieval"]
+    assert isinstance(memory_retrieval, dict)
+    assert memory_retrieval["status"] == "no_embedding"
+    assert len(seen_requests) == 2
+    assert len(usage_events) == 3
+    assert embedding_event.status == UsageEventStatus.SKIPPED
+    assert embedding_event.error_code == "no_embedding"
+    assert embedding_event.metadata_json == {
+        "provider_type": None,
+        "backend": "json_python",
+        "retrieval_status": "no_embedding",
+        "retrieval_fallback_reason": "no_embedding",
+        "scope": "query_memory_retrieval",
+    }
 
 
 def test_run_sql_pipeline_skeleton_excludes_schema_mismatch_memory_from_prompt(
@@ -1147,6 +1559,249 @@ def test_render_answer_synthesis_prompt_includes_result_and_execution_context() 
     assert "Do not use bullet lists" in prompt
 
 
+def test_serialize_result_context_limits_rows_for_answer_synthesis() -> None:
+    payload = json.loads(
+        query_pipeline_service.serialize_result_context(
+            {
+                "columns": ["id"],
+                "rows": [{"id": value} for value in range(25)],
+                "row_count": 25,
+            }
+        )
+    )
+
+    assert payload["row_count"] == 25
+    assert payload["sample_row_count"] == 20
+    assert payload["sample_rows"] == [{"id": value} for value in range(20)]
+
+
+def test_serialize_schema_context_filters_question_relevant_tables() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="film",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="film_id",
+                        data_type="integer",
+                        is_nullable=False,
+                    ),
+                    DatabaseColumnMetadata(
+                        name="release_year",
+                        data_type="integer",
+                        is_nullable=True,
+                    ),
+                ],
+                primary_key_columns=["film_id"],
+            ),
+            DatabaseTableMetadata(
+                name="inventory",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="inventory_id",
+                        data_type="integer",
+                        is_nullable=False,
+                    ),
+                    DatabaseColumnMetadata(
+                        name="film_id",
+                        data_type="integer",
+                        is_nullable=False,
+                    ),
+                ],
+                primary_key_columns=["inventory_id"],
+                foreign_keys=[
+                    DatabaseForeignKeyMetadata(
+                        constrained_columns=["film_id"],
+                        referred_table="film",
+                        referred_columns=["film_id"],
+                    )
+                ],
+            ),
+            DatabaseTableMetadata(
+                name="payment",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="amount",
+                        data_type="numeric",
+                        is_nullable=False,
+                    )
+                ],
+            ),
+        ]
+    )
+
+    payload = json.loads(
+        query_pipeline_service.serialize_schema_context(
+            schema,
+            question="2018 yılında yayınlanan filmler hangileri",
+        )
+    )
+
+    assert payload["selection"] == {
+        "mode": "filtered",
+        "table_count": 2,
+        "total_table_count": 3,
+    }
+    assert [table["name"] for table in payload["tables"]] == ["film", "inventory"]
+
+
+def test_serialize_schema_context_keeps_full_schema_when_question_has_no_metadata_match() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(name="customer"),
+            DatabaseTableMetadata(name="payment"),
+        ]
+    )
+
+    payload = json.loads(
+        query_pipeline_service.serialize_schema_context(
+            schema,
+            question="müşterileri listele",
+        )
+    )
+
+    assert payload["selection"] == {
+        "mode": "full",
+        "table_count": 2,
+        "total_table_count": 2,
+    }
+    assert [table["name"] for table in payload["tables"]] == ["customer", "payment"]
+
+
+def test_serialize_routine_context_filters_question_relevant_routines() -> None:
+    routines = DatabaseRoutinesMetadata(
+        routines=[
+            DatabaseRoutineMetadata(
+                schema_name="public",
+                name="film_in_stock",
+                routine_type="FUNCTION",
+                return_type="integer",
+            ),
+            DatabaseRoutineMetadata(
+                schema_name="public",
+                name="rewards_report",
+                routine_type="FUNCTION",
+                return_type="record",
+            ),
+        ]
+    )
+
+    payload = json.loads(
+        query_pipeline_service.serialize_routine_context(
+            routines,
+            question="film stock durumunu göster",
+        )
+    )
+
+    assert payload["selection"] == {
+        "mode": "filtered",
+        "routine_count": 1,
+        "total_routine_count": 2,
+    }
+    assert [routine["name"] for routine in payload["routines"]] == ["film_in_stock"]
+
+
+def test_resolve_query_row_limit_uses_default_without_explicit_count() -> None:
+    decision = query_pipeline_service.resolve_query_row_limit("Personelleri listele")
+
+    assert decision.row_limit == 20
+    assert decision.source == "default"
+    assert decision.requested_row_limit is None
+
+
+def test_resolve_query_row_limit_uses_bounded_explicit_count() -> None:
+    decision = query_pipeline_service.resolve_query_row_limit("ilk 250 müşteriyi göster")
+
+    assert decision.row_limit == 100
+    assert decision.source == "user_requested_capped"
+    assert decision.requested_row_limit == 250
+
+
+def test_resolve_query_row_limit_ignores_date_window_counts() -> None:
+    decision = query_pipeline_service.resolve_query_row_limit(
+        "Son 30 gün içinde en çok ödeme yapan müşterileri listele"
+    )
+
+    assert decision.row_limit == 20
+    assert decision.source == "default"
+    assert decision.requested_row_limit is None
+
+
+def test_result_coverage_warns_when_broad_scope_returns_partial_entity_rows(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE staff (staff_id INTEGER PRIMARY KEY, name TEXT)"))
+        connection.execute(
+            text("CREATE TABLE rental (rental_id INTEGER PRIMARY KEY, staff_id INTEGER)")
+        )
+        connection.execute(text("INSERT INTO staff (staff_id, name) VALUES (1, 'Ada')"))
+        connection.execute(text("INSERT INTO staff (staff_id, name) VALUES (2, 'Grace')"))
+        connection.execute(text("INSERT INTO staff (staff_id, name) VALUES (3, 'Linus')"))
+        connection.execute(text("INSERT INTO rental (rental_id, staff_id) VALUES (10, 1)"))
+        connection.execute(text("INSERT INTO rental (rental_id, staff_id) VALUES (11, 2)"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="staff",
+                columns=[],
+                primary_key_columns=["staff_id"],
+                foreign_keys=[],
+                indexes=[],
+            ),
+            DatabaseTableMetadata(
+                name="rental",
+                columns=[],
+                primary_key_columns=["rental_id"],
+                foreign_keys=[
+                    DatabaseForeignKeyMetadata(
+                        constrained_columns=["staff_id"],
+                        referred_table="staff",
+                        referred_columns=["staff_id"],
+                    )
+                ],
+                indexes=[],
+            ),
+        ]
+    )
+
+    coverage = query_pipeline_service.evaluate_result_coverage(
+        question="Her personelin kiralama sayısını göster",
+        sql="SELECT staff_id, COUNT(*) AS rental_count FROM rental GROUP BY staff_id",
+        schema=schema,
+        database_connection=database_connection,
+        settings=settings,
+        dialect="sqlite",
+        execution_metadata={
+            "columns": ["staff_id", "rental_count"],
+            "row_count": 2,
+            "row_limit": 20,
+        },
+    )
+
+    assert coverage["status"] == "warning"
+    assert coverage["candidate_tables"] == ["staff"]
+    assert coverage["table_counts"] == {"staff": 3}
+    assert coverage["warnings"] == [
+        "Result may not cover every staff row; staff has 3 rows but the query returned 2 rows."
+    ]
+
+
 def test_execute_readonly_query_returns_bounded_rows(
     tmp_path: Path,
     session: Session,
@@ -1201,6 +1856,23 @@ def test_mysql_readonly_session_enforces_statement_timeout() -> None:
     ]
     assert fake_connection.parameters == [{"timeout_ms": 7000}, None]
     assert _is_statement_timeout_enforced(DatabaseProviderType.MYSQL) is True
+
+
+def test_postgresql_readonly_session_sets_timeout_without_bound_parameter() -> None:
+    fake_connection = RecordingConnection()
+
+    _configure_readonly_session(
+        fake_connection,
+        DatabaseProviderType.POSTGRESQL,
+        timeout_seconds=7,
+    )
+
+    assert fake_connection.statements == [
+        "SET TRANSACTION READ ONLY",
+        "SET LOCAL statement_timeout = 7000",
+    ]
+    assert fake_connection.parameters == [None, None]
+    assert _is_statement_timeout_enforced(DatabaseProviderType.POSTGRESQL) is True
 
 
 def test_execute_readonly_query_rejects_invalid_sql(
