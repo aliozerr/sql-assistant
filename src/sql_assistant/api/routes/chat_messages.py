@@ -497,7 +497,6 @@ def ask_chat_question_endpoint(
         payload.question,
         metadata=request_metadata,
     )
-    session.commit()
     pipeline_result = run_sql_pipeline_skeleton(
         question=payload.question,
         llm_connection=llm_connection,
