@@ -23,7 +23,10 @@ type MetricsDashboardProps = {
   summary: WorkspaceMetricsSummary | null;
 };
 
+type MetricsDashboardViewState = "empty" | "error" | "loading" | "ready";
+
 export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboardProps) {
+  const viewState = getMetricsDashboardViewState({ error, isLoading, summary });
   const totals = summary?.totals;
   const dailyUsage = summary?.daily_usage ?? [];
   const operationSummaries = summary?.operation_summaries ?? [];
@@ -37,128 +40,155 @@ export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboard
           <p className="eyebrow">Metrics</p>
           <h3>Workspace usage and latency</h3>
         </div>
-        <span>{isLoading ? "Loading" : `${totals?.event_count ?? 0} events`}</span>
+        <span>
+          {viewState === "error"
+            ? "Error"
+            : isLoading
+              ? "Loading"
+              : `${totals?.event_count ?? 0} events`}
+        </span>
       </div>
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {viewState === "error" ? <p className="form-error">{error}</p> : null}
 
-      <div className="metrics-card-grid" aria-label="Metrics totals">
-        <MetricCard label="Success rate" value={formatPercent(totals?.success_rate)} />
-        <MetricCard label="Total tokens" value={formatInteger(totals?.total_tokens)} />
-        <MetricCard label="Avg latency" value={formatDuration(totals?.average_duration_ms)} />
-        <MetricCard label="Failed events" value={formatInteger(totals?.failed_count)} />
-      </div>
+      {viewState === "error" ? null : (
+        <>
+          <div className="metrics-card-grid" aria-label="Metrics totals">
+            <MetricCard label="Success rate" value={formatPercent(totals?.success_rate)} />
+            <MetricCard label="Total tokens" value={formatInteger(totals?.total_tokens)} />
+            <MetricCard label="Avg latency" value={formatDuration(totals?.average_duration_ms)} />
+            <MetricCard label="Failed events" value={formatInteger(totals?.failed_count)} />
+          </div>
 
-      {summary === null && !isLoading ? (
-        <p className="empty-state">No metrics summary loaded yet.</p>
-      ) : null}
+          {viewState === "empty" ? (
+            <p className="empty-state">No metrics summary loaded yet.</p>
+          ) : null}
 
-      <div className="metrics-chart-grid">
-        <article className="metrics-panel">
-          <div className="metrics-panel-heading">
-            <strong>Token usage over time</strong>
-            <small>{dailyUsage.length} days</small>
-          </div>
-          <div className="metrics-chart-frame">
-            <ResponsiveContainer height={250} width="100%">
-              <LineChart data={dailyUsage}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="date" tickLine={false} />
-                <YAxis tickLine={false} width={58} />
-                <Tooltip formatter={(value) => formatTooltipValue(value)} />
-                <Line
-                  dataKey="total_tokens"
-                  dot={{ r: 3 }}
-                  stroke={METRIC_COLORS[2]}
-                  strokeWidth={2.5}
-                  type="monotone"
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-
-        <article className="metrics-panel">
-          <div className="metrics-panel-heading">
-            <strong>Operation breakdown</strong>
-            <small>{operationSummaries.length} operations</small>
-          </div>
-          <div className="metrics-chart-frame">
-            <ResponsiveContainer height={250} width="100%">
-              <BarChart data={operationSummaries}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="operation_type" tickLine={false} />
-                <YAxis allowDecimals={false} tickLine={false} width={58} />
-                <Tooltip formatter={(value) => formatTooltipValue(value)} />
-                <Bar dataKey="event_count" fill={METRIC_COLORS[0]} radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-
-        <article className="metrics-panel">
-          <div className="metrics-panel-heading">
-            <strong>Status split</strong>
-            <small>{statusCounts.length} statuses</small>
-          </div>
-          <div className="metrics-chart-frame">
-            <ResponsiveContainer height={250} width="100%">
-              <PieChart>
-                <Tooltip formatter={(value) => formatTooltipValue(value)} />
-                <Pie
-                  cx="50%"
-                  cy="50%"
-                  data={statusCounts}
-                  dataKey="count"
-                  innerRadius={56}
-                  label={({ name, percent }) =>
-                    `${String(name)} ${formatPercent(Number(percent))}`
-                  }
-                  labelLine={{ stroke: "#b8aea3", strokeWidth: 1.3 }}
-                  nameKey="name"
-                  outerRadius={92}
-                  paddingAngle={2}
-                >
-                  {statusCounts.map((count, index) => (
-                    <Cell
-                      fill={METRIC_COLORS[index % METRIC_COLORS.length]}
-                      key={`status-${count.name}`}
-                    />
-                  ))}
-                </Pie>
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-
-        <article className="metrics-panel">
-          <div className="metrics-panel-heading">
-            <strong>Provider and model comparison</strong>
-            <small>{modelSummaries.length} models</small>
-          </div>
-          <div className="metrics-model-list">
-            {modelSummaries.length === 0 ? (
-              <p className="empty-state">No model usage yet.</p>
-            ) : null}
-            {modelSummaries.map((modelSummary) => (
-              <div
-                className="metrics-model-row"
-                key={`${modelSummary.provider_type ?? "unknown"}-${modelSummary.model ?? "none"}`}
-              >
-                <div>
-                  <strong>{modelSummary.model ?? "unknown model"}</strong>
-                  <small>{modelSummary.provider_type ?? "unknown provider"}</small>
-                </div>
-                <span>{modelSummary.event_count}</span>
-                <span>{formatInteger(modelSummary.total_tokens)}</span>
-                <span>{formatDuration(modelSummary.average_duration_ms)}</span>
+          <div className="metrics-chart-grid">
+            <article className="metrics-panel">
+              <div className="metrics-panel-heading">
+                <strong>Token usage over time</strong>
+                <small>{dailyUsage.length} days</small>
               </div>
-            ))}
+              <div className="metrics-chart-frame">
+                <ResponsiveContainer height={250} width="100%">
+                  <LineChart data={dailyUsage}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="date" tickLine={false} />
+                    <YAxis tickLine={false} width={58} />
+                    <Tooltip formatter={(value) => formatTooltipValue(value)} />
+                    <Line
+                      dataKey="total_tokens"
+                      dot={{ r: 3 }}
+                      stroke={METRIC_COLORS[2]}
+                      strokeWidth={2.5}
+                      type="monotone"
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </article>
+
+            <article className="metrics-panel">
+              <div className="metrics-panel-heading">
+                <strong>Operation breakdown</strong>
+                <small>{operationSummaries.length} operations</small>
+              </div>
+              <div className="metrics-chart-frame">
+                <ResponsiveContainer height={250} width="100%">
+                  <BarChart data={operationSummaries}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="operation_type" tickLine={false} />
+                    <YAxis allowDecimals={false} tickLine={false} width={58} />
+                    <Tooltip formatter={(value) => formatTooltipValue(value)} />
+                    <Bar dataKey="event_count" fill={METRIC_COLORS[0]} radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </article>
+
+            <article className="metrics-panel">
+              <div className="metrics-panel-heading">
+                <strong>Status split</strong>
+                <small>{statusCounts.length} statuses</small>
+              </div>
+              <div className="metrics-chart-frame">
+                <ResponsiveContainer height={250} width="100%">
+                  <PieChart>
+                    <Tooltip formatter={(value) => formatTooltipValue(value)} />
+                    <Pie
+                      cx="50%"
+                      cy="50%"
+                      data={statusCounts}
+                      dataKey="count"
+                      innerRadius={56}
+                      label={({ name, percent }) =>
+                        `${String(name)} ${formatPercent(Number(percent))}`
+                      }
+                      labelLine={{ stroke: "#b8aea3", strokeWidth: 1.3 }}
+                      nameKey="name"
+                      outerRadius={92}
+                      paddingAngle={2}
+                    >
+                      {statusCounts.map((count, index) => (
+                        <Cell
+                          fill={METRIC_COLORS[index % METRIC_COLORS.length]}
+                          key={`status-${count.name}`}
+                        />
+                      ))}
+                    </Pie>
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+            </article>
+
+            <article className="metrics-panel">
+              <div className="metrics-panel-heading">
+                <strong>Provider and model comparison</strong>
+                <small>{modelSummaries.length} models</small>
+              </div>
+              <div className="metrics-model-list">
+                {modelSummaries.length === 0 ? (
+                  <p className="empty-state">No model usage yet.</p>
+                ) : null}
+                {modelSummaries.map((modelSummary) => (
+                  <div
+                    className="metrics-model-row"
+                    key={`${modelSummary.provider_type ?? "unknown"}-${modelSummary.model ?? "none"}`}
+                  >
+                    <div>
+                      <strong>{modelSummary.model ?? "unknown model"}</strong>
+                      <small>{modelSummary.provider_type ?? "unknown provider"}</small>
+                    </div>
+                    <span>{modelSummary.event_count}</span>
+                    <span>{formatInteger(modelSummary.total_tokens)}</span>
+                    <span>{formatDuration(modelSummary.average_duration_ms)}</span>
+                  </div>
+                ))}
+              </div>
+            </article>
           </div>
-        </article>
-      </div>
+        </>
+      )}
     </section>
   );
+}
+
+export function getMetricsDashboardViewState({
+  error,
+  isLoading,
+  summary,
+}: MetricsDashboardProps): MetricsDashboardViewState {
+  if (error !== null) {
+    return "error";
+  }
+  if (summary !== null) {
+    return "ready";
+  }
+  if (isLoading) {
+    return "loading";
+  }
+  return "empty";
 }
 
 function MetricCard({ label, value }: { label: string; value: string }) {

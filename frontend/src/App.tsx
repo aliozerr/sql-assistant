@@ -1332,6 +1332,7 @@ function Dashboard({
         if (!isMounted) {
           return;
         }
+        setMetricsSummary(null);
         setMetricsError(error instanceof ApiError ? error.message : "Could not load metrics.");
       } finally {
         if (isMounted) {
