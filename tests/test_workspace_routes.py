@@ -77,6 +77,27 @@ def auth_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def add_workspace_member(
+    session: Session,
+    *,
+    workspace_id: UUID,
+    email: str,
+    role: WorkspaceRole,
+) -> WorkspaceMember:
+    """Add a registered user to a workspace for route tests."""
+
+    user = session.query(User).filter_by(email=email).one()
+    membership = WorkspaceMember(
+        workspace_id=workspace_id,
+        user=user,
+        role=role,
+    )
+    session.add(membership)
+    session.commit()
+    session.refresh(membership)
+    return membership
+
+
 def test_create_workspace_requires_authentication(client: TestClient) -> None:
     response = client.post("/workspaces", json={"name": "Ada Analytics"})
 
@@ -164,6 +185,254 @@ def test_list_workspaces_returns_current_user_workspaces_only(client: TestClient
         "ada-reporting",
     ]
     assert [workspace["role"] for workspace in response.json()] == ["owner", "owner"]
+
+
+def test_workspace_admin_can_list_members(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    admin_token = register_and_get_token(client, email="admin@example.com")
+    member_token = register_and_get_token(client, email="member@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Member Admin Workspace"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = UUID(workspace_response.json()["id"])
+    add_workspace_member(
+        session,
+        workspace_id=workspace_id,
+        email="admin@example.com",
+        role=WorkspaceRole.ADMIN,
+    )
+    add_workspace_member(
+        session,
+        workspace_id=workspace_id,
+        email="member@example.com",
+        role=WorkspaceRole.MEMBER,
+    )
+
+    response = client.get(
+        f"/workspaces/{workspace_id}/members",
+        headers=auth_headers(admin_token),
+    )
+    member_response = client.get(
+        f"/workspaces/{workspace_id}/members",
+        headers=auth_headers(member_token),
+    )
+
+    assert response.status_code == 200
+    members = {member["email"]: member for member in response.json()}
+    assert members["owner@example.com"]["role"] == "owner"
+    assert members["admin@example.com"]["role"] == "admin"
+    assert members["member@example.com"]["role"] == "member"
+    assert member_response.status_code == 403
+
+
+def test_workspace_owner_can_change_member_role(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    register_and_get_token(client, email="member@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Role Workspace"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = UUID(workspace_response.json()["id"])
+    membership = add_workspace_member(
+        session,
+        workspace_id=workspace_id,
+        email="member@example.com",
+        role=WorkspaceRole.MEMBER,
+    )
+
+    response = client.patch(
+        f"/workspaces/{workspace_id}/members/{membership.id}",
+        json={"role": "admin"},
+        headers=auth_headers(owner_token),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["email"] == "member@example.com"
+    assert response.json()["role"] == "admin"
+    session.refresh(membership)
+    assert membership.role == WorkspaceRole.ADMIN
+    audit_log = session.query(AuditLog).filter_by(
+        event_type="workspace_member.role_changed",
+    ).one()
+    assert audit_log.metadata_json == {
+        "membership_id": str(membership.id),
+        "user_id": str(membership.user_id),
+        "email": "member@example.com",
+        "role": "admin",
+    }
+
+
+def test_workspace_member_role_update_rejects_non_owner_actors(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    admin_token = register_and_get_token(client, email="admin@example.com")
+    member_token = register_and_get_token(client, email="member@example.com")
+    outsider_token = register_and_get_token(client, email="outsider@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Role Boundary Workspace"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = UUID(workspace_response.json()["id"])
+    admin_membership = add_workspace_member(
+        session,
+        workspace_id=workspace_id,
+        email="admin@example.com",
+        role=WorkspaceRole.ADMIN,
+    )
+    member_membership = add_workspace_member(
+        session,
+        workspace_id=workspace_id,
+        email="member@example.com",
+        role=WorkspaceRole.MEMBER,
+    )
+
+    admin_response = client.patch(
+        f"/workspaces/{workspace_id}/members/{member_membership.id}",
+        json={"role": "admin"},
+        headers=auth_headers(admin_token),
+    )
+    member_response = client.patch(
+        f"/workspaces/{workspace_id}/members/{admin_membership.id}",
+        json={"role": "member"},
+        headers=auth_headers(member_token),
+    )
+    outsider_response = client.patch(
+        f"/workspaces/{workspace_id}/members/{member_membership.id}",
+        json={"role": "admin"},
+        headers=auth_headers(outsider_token),
+    )
+
+    assert admin_response.status_code == 403
+    assert member_response.status_code == 403
+    assert outsider_response.status_code == 403
+
+
+def test_workspace_owner_cannot_assign_or_mutate_owner_role(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Owner Boundary Workspace"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = UUID(workspace_response.json()["id"])
+    owner_membership = (
+        session.query(WorkspaceMember)
+        .filter_by(workspace_id=workspace_id, role=WorkspaceRole.OWNER)
+        .one()
+    )
+
+    assign_owner_response = client.patch(
+        f"/workspaces/{workspace_id}/members/{owner_membership.id}",
+        json={"role": "owner"},
+        headers=auth_headers(owner_token),
+    )
+    demote_owner_response = client.patch(
+        f"/workspaces/{workspace_id}/members/{owner_membership.id}",
+        json={"role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    remove_owner_response = client.delete(
+        f"/workspaces/{workspace_id}/members/{owner_membership.id}",
+        headers=auth_headers(owner_token),
+    )
+
+    assert assign_owner_response.status_code == 422
+    assert demote_owner_response.status_code == 409
+    assert remove_owner_response.status_code == 409
+    session.refresh(owner_membership)
+    assert owner_membership.role == WorkspaceRole.OWNER
+
+
+def test_workspace_owner_can_remove_non_owner_member(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    register_and_get_token(client, email="member@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Removal Workspace"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = UUID(workspace_response.json()["id"])
+    membership = add_workspace_member(
+        session,
+        workspace_id=workspace_id,
+        email="member@example.com",
+        role=WorkspaceRole.MEMBER,
+    )
+    membership_id = membership.id
+
+    response = client.delete(
+        f"/workspaces/{workspace_id}/members/{membership_id}",
+        headers=auth_headers(owner_token),
+    )
+
+    assert response.status_code == 204
+    assert session.get(WorkspaceMember, membership_id) is None
+    audit_log = session.query(AuditLog).filter_by(event_type="workspace_member.removed").one()
+    assert audit_log.metadata_json == {
+        "membership_id": str(membership_id),
+        "user_id": str(membership.user_id),
+        "email": "member@example.com",
+        "role": "member",
+    }
+
+
+def test_workspace_member_removal_rejects_non_owner_actors(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    admin_token = register_and_get_token(client, email="admin@example.com")
+    outsider_token = register_and_get_token(client, email="outsider@example.com")
+    register_and_get_token(client, email="member@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Removal Boundary Workspace"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = UUID(workspace_response.json()["id"])
+    add_workspace_member(
+        session,
+        workspace_id=workspace_id,
+        email="admin@example.com",
+        role=WorkspaceRole.ADMIN,
+    )
+    member_membership = add_workspace_member(
+        session,
+        workspace_id=workspace_id,
+        email="member@example.com",
+        role=WorkspaceRole.MEMBER,
+    )
+
+    admin_response = client.delete(
+        f"/workspaces/{workspace_id}/members/{member_membership.id}",
+        headers=auth_headers(admin_token),
+    )
+    outsider_response = client.delete(
+        f"/workspaces/{workspace_id}/members/{member_membership.id}",
+        headers=auth_headers(outsider_token),
+    )
+
+    assert admin_response.status_code == 403
+    assert outsider_response.status_code == 403
+    assert session.get(WorkspaceMember, member_membership.id) is not None
 
 
 def test_delete_workspace_removes_owner_workspace(client: TestClient, session: Session) -> None:

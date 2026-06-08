@@ -33,6 +33,34 @@ class WorkspaceResponse(BaseModel):
     role: WorkspaceRole
 
 
+class WorkspaceMemberResponse(BaseModel):
+    """Workspace member fields returned to workspace administrators."""
+
+    id: UUID
+    workspace_id: UUID
+    user_id: UUID
+    email: str
+    full_name: str | None
+    role: WorkspaceRole
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkspaceMemberRoleUpdateRequest(BaseModel):
+    """Payload for updating a workspace member role."""
+
+    role: WorkspaceRole
+
+    @field_validator("role")
+    @classmethod
+    def reject_owner_role(cls, value: WorkspaceRole) -> WorkspaceRole:
+        """Keep ownership transfer out of ordinary role updates."""
+
+        if value == WorkspaceRole.OWNER:
+            raise ValueError("Workspace ownership cannot be assigned by this endpoint.")
+        return value
+
+
 class WorkspaceInvitationCreateRequest(BaseModel):
     """Payload for inviting a user to a workspace."""
 

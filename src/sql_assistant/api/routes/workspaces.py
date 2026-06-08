@@ -9,18 +9,32 @@ from sqlalchemy.orm import Session
 from sql_assistant.api.routes.workspace_common import (
     get_user_workspace_role,
     get_workspace_or_404,
+    raise_workspace_forbidden_error,
     to_workspace_response,
 )
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.models import User, WorkspaceRole
-from sql_assistant.platform.schemas import WorkspaceCreateRequest, WorkspaceResponse
+from sql_assistant.platform.models import User, WorkspaceMember, WorkspaceRole
+from sql_assistant.platform.schemas import (
+    WorkspaceCreateRequest,
+    WorkspaceMemberResponse,
+    WorkspaceMemberRoleUpdateRequest,
+    WorkspaceResponse,
+)
 from sql_assistant.platform.service import (
     DuplicateWorkspaceSlugError,
     create_workspace,
     delete_workspace,
     list_user_workspaces,
+)
+from sql_assistant.platform.session_service import WorkspaceAccessError, WorkspaceRoleError
+from sql_assistant.platform.workspace_member_service import (
+    WorkspaceMemberNotFoundError,
+    WorkspaceOwnerMutationError,
+    list_workspace_members,
+    remove_workspace_member,
+    update_workspace_member_role,
 )
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
@@ -70,6 +84,123 @@ def list_workspaces_endpoint(
     return [to_workspace_response(workspace, current_user) for workspace in workspaces]
 
 
+@router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberResponse])
+def list_workspace_members_endpoint(
+    workspace_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> list[WorkspaceMemberResponse]:
+    """List workspace members for workspace admins."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        members = list_workspace_members(session, actor=current_user, workspace=workspace)
+    except (WorkspaceAccessError, WorkspaceRoleError) as error:
+        raise_workspace_forbidden_error(error)
+
+    return [to_workspace_member_response(member) for member in members]
+
+
+@router.patch(
+    "/{workspace_id}/members/{membership_id}",
+    response_model=WorkspaceMemberResponse,
+)
+def update_workspace_member_role_endpoint(
+    workspace_id: UUID,
+    membership_id: UUID,
+    payload: WorkspaceMemberRoleUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> WorkspaceMemberResponse:
+    """Update a non-owner workspace member role as a workspace owner."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        member = update_workspace_member_role(
+            session,
+            actor=current_user,
+            workspace=workspace,
+            membership_id=membership_id,
+            role=payload.role,
+        )
+    except (WorkspaceAccessError, WorkspaceRoleError) as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceMemberNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workspace member was not found.",
+        ) from error
+    except WorkspaceOwnerMutationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+    create_audit_log(
+        session,
+        event_type="workspace_member.role_changed",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "membership_id": str(member.id),
+            "user_id": str(member.user_id),
+            "email": member.user.email,
+            "role": member.role.value,
+        },
+    )
+    session.commit()
+    session.refresh(member)
+    return to_workspace_member_response(member)
+
+
+@router.delete(
+    "/{workspace_id}/members/{membership_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remove_workspace_member_endpoint(
+    workspace_id: UUID,
+    membership_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> None:
+    """Remove a non-owner workspace member as a workspace owner."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        member = remove_workspace_member(
+            session,
+            actor=current_user,
+            workspace=workspace,
+            membership_id=membership_id,
+        )
+    except (WorkspaceAccessError, WorkspaceRoleError) as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceMemberNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workspace member was not found.",
+        ) from error
+    except WorkspaceOwnerMutationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+    create_audit_log(
+        session,
+        event_type="workspace_member.removed",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "membership_id": str(member.id),
+            "user_id": str(member.user_id),
+            "email": member.user.email,
+            "role": member.role.value,
+        },
+    )
+    session.commit()
+
+
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_workspace_endpoint(
     workspace_id: UUID,
@@ -101,3 +232,18 @@ def delete_workspace_endpoint(
     )
     delete_workspace(session, workspace)
     session.commit()
+
+
+def to_workspace_member_response(member: WorkspaceMember) -> WorkspaceMemberResponse:
+    """Convert workspace membership ORM data to an admin-safe response."""
+
+    return WorkspaceMemberResponse(
+        id=member.id,
+        workspace_id=member.workspace_id,
+        user_id=member.user_id,
+        email=member.user.email,
+        full_name=member.user.full_name,
+        role=member.role,
+        created_at=member.created_at,
+        updated_at=member.updated_at,
+    )
