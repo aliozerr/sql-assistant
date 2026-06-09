@@ -1065,6 +1065,19 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
         "message_count": 2,
         "max_messages": 6,
     }
+    memory_prompt_context = json.loads(
+        seen_prompts[0].split("Relevant memory examples:\n", 1)[1].split(
+            "\n\nRecent conversation context:",
+            1,
+        )[0]
+    )
+    assert memory_prompt_context["strategy"] == {
+        "action": "adapt_top_sql",
+        "top_memory_id": str(candidate.id),
+        "top_similarity_score": 1.0,
+        "strong_similarity_threshold": 0.9,
+        "require_schema_compatibility": True,
+    }
     assert "approved_sql" in seen_prompts[0]
     assert "SELECT country FROM orders" in seen_prompts[0]
     assert "Recent conversation context" in seen_prompts[0]

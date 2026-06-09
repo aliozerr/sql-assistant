@@ -775,8 +775,18 @@ def serialize_memory_context(memory_retrieval: QueryMemoryRetrievalResult) -> st
     ]
     if not prompt_matches:
         return "none"
+    strongest_match = prompt_matches[0]
+    is_strong_schema_match = strongest_match.score >= memory_retrieval.strong_similarity
+    strategy = {
+        "action": "adapt_top_sql" if is_strong_schema_match else "example_guided_generation",
+        "top_memory_id": str(strongest_match.candidate.id),
+        "top_similarity_score": strongest_match.score,
+        "strong_similarity_threshold": memory_retrieval.strong_similarity,
+        "require_schema_compatibility": True,
+    }
     return json.dumps(
         {
+            "strategy": strategy,
             "examples": [
                 {
                     "memory_id": str(match.candidate.id),
@@ -794,7 +804,13 @@ def serialize_memory_context(memory_retrieval: QueryMemoryRetrievalResult) -> st
                 }
                 for match in prompt_matches
             ],
-            "instruction": "Use these as examples only. Generate fresh SQL and validate it.",
+            "instruction": (
+                "If strategy.action is adapt_top_sql, start from the top "
+                "approved_sql and make only the changes needed for the current "
+                "question and metadata. If strategy.action is "
+                "example_guided_generation, use the examples as patterns and "
+                "generate SQL from the provided metadata."
+            ),
         },
         sort_keys=True,
     )

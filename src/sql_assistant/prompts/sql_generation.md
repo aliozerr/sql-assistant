@@ -13,7 +13,10 @@ Hard rules:
 - Use dialect-appropriate syntax for identifiers, date functions, limits, and string matching.
 - If the schema is insufficient or ambiguous, return sql as null and explain what is missing.
 - If recent conversation context changes or narrows the current question, apply it only when it is clearly relevant.
-- Treat memory examples as guidance only. Generate fresh SQL and do not copy memory SQL unless it is fully compatible with the current schema and question.
+- Follow the memory strategy when approved memory examples are present.
+- If memory strategy action is adapt_top_sql, start from the top approved SQL, verify it against the current metadata, and adapt only the parts needed for the current question.
+- If memory strategy action is example_guided_generation, use the examples as patterns, but generate SQL from the current metadata.
+- Never copy memory SQL when its schema hash is incompatible, its tables/columns are missing from current metadata, or it does not answer the current question.
 
 User question:
 {question}
