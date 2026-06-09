@@ -29,6 +29,14 @@ def test_load_prompt_reads_visualization_planner_template() -> None:
     assert "JavaScript" in prompt
 
 
+def test_load_prompt_reads_schema_context_selector_template() -> None:
+    prompt = load_prompt(PromptName.SCHEMA_CONTEXT_SELECTOR)
+
+    assert "You select database metadata" in prompt
+    assert "Do not write SQL" in prompt
+    assert "{schema_catalog}" in prompt
+
+
 def test_render_prompt_fills_template_context() -> None:
     prompt = render_prompt(
         PromptName.SQL_GENERATION,

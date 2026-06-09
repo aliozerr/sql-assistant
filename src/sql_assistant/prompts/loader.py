@@ -11,6 +11,7 @@ class PromptName(StrEnum):
     SQL_GENERATION = "sql_generation"
     ANSWER_SYNTHESIS = "answer_synthesis"
     METADATA_SUMMARIZATION = "metadata_summarization"
+    SCHEMA_CONTEXT_SELECTOR = "schema_context_selector"
     LLM_JUDGE = "llm_judge"
     VISUALIZATION_PLANNER = "visualization_planner"
 

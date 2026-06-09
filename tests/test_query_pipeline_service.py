@@ -1948,6 +1948,76 @@ def test_build_schema_prompt_context_supports_expanded_retry() -> None:
     assert payload["selection"]["omitted_table_count"] == 4
 
 
+def test_parse_schema_context_selector_response_rejects_unknown_tables() -> None:
+    schema = DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")])
+
+    with pytest.raises(ValueError, match="unknown table names"):
+        query_pipeline_service.parse_schema_context_selector_response(
+            '{"table_names":["missing_orders"],"routine_names":[],"confidence":0.5,"reason":"x"}',
+            schema=schema,
+            routines=None,
+        )
+
+
+def test_schema_context_selector_can_drive_llm_selected_prompt_context(
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        schema_context_selector_llm_enabled=True,
+    )
+    user = create_user(session, email="selector@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Selector Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=":memory:",
+    )
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(name="orders"),
+            DatabaseTableMetadata(name="payments"),
+            *[DatabaseTableMetadata(name=f"extra_{index}") for index in range(20)],
+        ]
+    )
+
+    selector_result = query_pipeline_service.run_schema_context_selector(
+        question="show order payments",
+        database_connection=database_connection,
+        schema=schema,
+        routines=None,
+        llm_connection=llm_connection,
+        settings=settings,
+        send_llm_chat=lambda *_args: LLMChatResult(
+            content=(
+                '{"table_names":["orders","payments"],"routine_names":[],'
+                '"confidence":0.91,"reason":"Orders and payments are needed."}'
+            )
+        ),
+    )
+    context = query_pipeline_service.build_schema_prompt_context(
+        schema,
+        question="show order payments",
+        selected_table_names=selector_result.table_names,
+    )
+
+    assert selector_result.status == "used"
+    assert context.metadata["mode"] == "llm_selected"
+    assert context.metadata["selected_tables"] == ["orders", "payments"]
+
+
 def test_serialize_schema_context_truncates_prompt_metadata_values() -> None:
     schema = DatabaseSchemaMetadata(
         tables=[

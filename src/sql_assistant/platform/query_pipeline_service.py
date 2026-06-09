@@ -126,6 +126,18 @@ class SchemaPromptContext:
     selected_tables: list[DatabaseTableMetadata]
 
 
+@dataclass(frozen=True)
+class SchemaContextSelectorResult:
+    """LLM table-selection result for schema prompt context."""
+
+    table_names: list[str]
+    routine_names: list[str]
+    confidence: float | None
+    reason: str
+    status: str
+    fallback_reason: str | None = None
+
+
 LLMChatSender = LLMJudgeChatSender
 DEFAULT_QUERY_ROW_LIMIT = 20
 MAX_QUERY_ROW_LIMIT = 100
@@ -220,7 +232,25 @@ def run_sql_pipeline_skeleton(
             },
         )
 
-    schema_prompt_context = build_schema_prompt_context(schema, question=question)
+    selector_result = run_schema_context_selector(
+        question=question,
+        database_connection=database_connection,
+        schema=schema,
+        routines=routines,
+        llm_connection=llm_connection,
+        settings=settings,
+        send_llm_chat=send_llm_chat,
+    )
+    base_metadata["schema_context_selector"] = serialize_schema_context_selector_metadata(
+        selector_result
+    )
+    schema_prompt_context = build_schema_prompt_context(
+        schema,
+        question=question,
+        selected_table_names=selector_result.table_names
+        if selector_result.status == "used"
+        else None,
+    )
     schema_context = schema_prompt_context.context
     base_metadata["schema_context"] = schema_prompt_context.metadata
     if schema_hash is None:
@@ -251,6 +281,9 @@ def run_sql_pipeline_skeleton(
         routines=routines,
         memory_context=memory_context,
         conversation_context=conversation_context_text,
+        selected_schema_table_names=selector_result.table_names
+        if selector_result.status == "used"
+        else None,
     )
 
     sql_generation_started_at = perf_counter()
@@ -912,6 +945,7 @@ def render_sql_generation_prompt(
     memory_context: str = "none",
     conversation_context: str = "none",
     expanded_schema_context: bool = False,
+    selected_schema_table_names: Sequence[str] | None = None,
 ) -> str:
     """Render the SQL generation prompt with compact metadata context."""
 
@@ -924,6 +958,7 @@ def render_sql_generation_prompt(
                 schema,
                 question=question,
                 expanded=expanded_schema_context,
+                selected_table_names=selected_schema_table_names,
             ).context,
             "routine_context": serialize_routine_context(routines, question=question),
             "memory_context": memory_context,
@@ -1198,19 +1233,217 @@ def serialize_schema_hash_context(schema: DatabaseSchemaMetadata) -> str:
     )
 
 
+def run_schema_context_selector(
+    *,
+    question: str,
+    database_connection: DatabaseConnection,
+    schema: DatabaseSchemaMetadata,
+    routines: DatabaseRoutinesMetadata | None,
+    llm_connection: LLMProviderConnection,
+    settings: Settings,
+    send_llm_chat: LLMChatSender = send_chat_request,
+) -> SchemaContextSelectorResult:
+    """Select schema tables with an optional bounded LLM preflight."""
+
+    if not settings.schema_context_selector_llm_enabled:
+        return SchemaContextSelectorResult(
+            table_names=[],
+            routine_names=[],
+            confidence=None,
+            reason="Schema context selector is disabled.",
+            status="disabled",
+        )
+    if _schema_fits_full_prompt(schema):
+        return SchemaContextSelectorResult(
+            table_names=[],
+            routine_names=[],
+            confidence=None,
+            reason="Schema fits full prompt context.",
+            status="skipped",
+            fallback_reason="small_schema",
+        )
+    prompt = render_prompt(
+        PromptName.SCHEMA_CONTEXT_SELECTOR,
+        {
+            "question": question,
+            "dialect": database_connection.provider_type.value,
+            "schema_catalog": serialize_schema_catalog(schema, routines),
+        },
+    )
+    try:
+        result = send_llm_chat(
+            llm_connection,
+            settings,
+            LLMChatRequest(
+                model="",
+                messages=[
+                    LLMMessage(
+                        role="system",
+                        content=(
+                            "Return only JSON selecting schema context names; "
+                            "do not generate SQL."
+                        ),
+                    ),
+                    LLMMessage(role="user", content=prompt),
+                ],
+                temperature=0,
+                max_tokens=settings.schema_context_selector_max_tokens,
+                response_format="json",
+            ),
+        )
+    except LLMClientError as error:
+        return SchemaContextSelectorResult(
+            table_names=[],
+            routine_names=[],
+            confidence=None,
+            reason="Schema context selector provider request failed.",
+            status="fallback",
+            fallback_reason=_safe_llm_error_detail(error),
+        )
+    try:
+        selector_result = parse_schema_context_selector_response(
+            result.content,
+            schema=schema,
+            routines=routines,
+        )
+    except ValueError as error:
+        return SchemaContextSelectorResult(
+            table_names=[],
+            routine_names=[],
+            confidence=None,
+            reason="Schema context selector returned an invalid response.",
+            status="fallback",
+            fallback_reason=str(error),
+        )
+    if not selector_result.table_names:
+        return SchemaContextSelectorResult(
+            table_names=[],
+            routine_names=selector_result.routine_names,
+            confidence=selector_result.confidence,
+            reason=selector_result.reason,
+            status="fallback",
+            fallback_reason="no_tables_selected",
+        )
+    return selector_result
+
+
+def parse_schema_context_selector_response(
+    content: str,
+    *,
+    schema: DatabaseSchemaMetadata,
+    routines: DatabaseRoutinesMetadata | None,
+) -> SchemaContextSelectorResult:
+    """Parse and validate the schema-context selector JSON response."""
+
+    try:
+        payload = json.loads(_strip_json_fence(content))
+    except json.JSONDecodeError as error:
+        raise ValueError("Selector response was not valid JSON.") from error
+    if not isinstance(payload, dict):
+        raise ValueError("Selector response JSON must be an object.")
+
+    table_names = _selector_name_list(payload.get("table_names"), "table_names")
+    routine_names = _selector_name_list(payload.get("routine_names"), "routine_names")
+    known_table_names = {table.name for table in schema.tables}
+    unknown_table_names = sorted(set(table_names) - known_table_names)
+    if unknown_table_names:
+        raise ValueError(
+            f"Selector returned unknown table names: {', '.join(unknown_table_names)}"
+        )
+    known_routine_names = {
+        routine.name for routine in routines.routines
+    } if routines is not None else set()
+    unknown_routine_names = sorted(set(routine_names) - known_routine_names)
+    if unknown_routine_names:
+        raise ValueError(
+            f"Selector returned unknown routine names: {', '.join(unknown_routine_names)}"
+        )
+    reason = payload.get("reason")
+    return SchemaContextSelectorResult(
+        table_names=table_names,
+        routine_names=routine_names,
+        confidence=_optional_float(payload.get("confidence")),
+        reason=reason if isinstance(reason, str) and reason.strip() else "",
+        status="used",
+    )
+
+
+def serialize_schema_context_selector_metadata(
+    result: SchemaContextSelectorResult,
+) -> dict[str, object]:
+    """Serialize selector result for assistant message metadata."""
+
+    return {
+        "status": result.status,
+        "selected_tables": result.table_names,
+        "selected_routines": result.routine_names,
+        "confidence": result.confidence,
+        "reason": result.reason,
+        "fallback_reason": result.fallback_reason,
+    }
+
+
+def serialize_schema_catalog(
+    schema: DatabaseSchemaMetadata,
+    routines: DatabaseRoutinesMetadata | None,
+) -> str:
+    """Serialize compact schema catalog for table selection preflight."""
+
+    return json.dumps(
+        {
+            "tables": [
+                {
+                    "name": _sanitize_prompt_text(table.name),
+                    "column_count": len(table.columns),
+                    "columns": [
+                        _sanitize_prompt_text(column.name)
+                        for column in table.columns[:12]
+                    ],
+                    "primary_key_columns": _sanitize_prompt_text_list(
+                        table.primary_key_columns
+                    ),
+                    "foreign_key_tables": sorted(
+                        {
+                            _sanitize_prompt_text(foreign_key.referred_table)
+                            for foreign_key in table.foreign_keys
+                            if foreign_key.referred_table
+                        }
+                    ),
+                }
+                for table in schema.tables
+            ],
+            "routines": [
+                {
+                    "name": _sanitize_prompt_text(routine.name),
+                    "type": _sanitize_prompt_text(routine.routine_type),
+                }
+                for routine in (routines.routines if routines is not None else [])
+            ][:MAX_SQL_GENERATION_ROUTINES],
+        },
+        sort_keys=True,
+    )
+
+
 def build_schema_prompt_context(
     schema: DatabaseSchemaMetadata,
     *,
     question: str | None = None,
     expanded: bool = False,
+    selected_table_names: Sequence[str] | None = None,
 ) -> SchemaPromptContext:
     """Build prompt schema context with trace-safe selection metadata."""
 
-    selected_tables, mode, confidence = _select_schema_tables_for_prompt(
-        schema,
-        question,
-        expanded=expanded,
-    )
+    if selected_table_names is not None and not expanded:
+        selected_tables, mode, confidence = _select_schema_tables_by_names(
+            schema,
+            selected_table_names,
+        )
+    else:
+        selected_tables, mode, confidence = _select_schema_tables_for_prompt(
+            schema,
+            question,
+            expanded=expanded,
+        )
     tables = [
         {
             "name": _sanitize_prompt_text(table.name),
@@ -1353,6 +1586,35 @@ def _select_schema_tables_for_prompt(
         table_limit=table_limit,
         mode="expanded_retry" if expanded else "deterministic_filtered",
     )
+
+
+def _select_schema_tables_by_names(
+    schema: DatabaseSchemaMetadata,
+    selected_table_names: Sequence[str],
+) -> tuple[list[DatabaseTableMetadata], str, float]:
+    requested_table_names = set(selected_table_names)
+    selected_table_names_with_neighbors = set(requested_table_names)
+    for table in schema.tables:
+        if table.name in requested_table_names:
+            for foreign_key in table.foreign_keys:
+                if foreign_key.referred_table:
+                    selected_table_names_with_neighbors.add(foreign_key.referred_table)
+        if any(
+            foreign_key.referred_table in requested_table_names
+            for foreign_key in table.foreign_keys
+        ):
+            selected_table_names_with_neighbors.add(table.name)
+    selected_tables = [
+        table for table in schema.tables if table.name in selected_table_names_with_neighbors
+    ][:MAX_SQL_GENERATION_SCHEMA_TABLES]
+    if not selected_tables:
+        return _select_schema_tables_for_prompt_with_limit(
+            schema,
+            None,
+            table_limit=MAX_SQL_GENERATION_SCHEMA_TABLES,
+            mode="deterministic_filtered",
+        )
+    return selected_tables, "llm_selected", 1.0
 
 
 def _select_schema_tables_for_prompt_with_limit(
@@ -1499,6 +1761,17 @@ def _prompt_selection_terms(value: str) -> set[str]:
         for term in re.split(r"[^a-z0-9]+", normalized_value)
         if len(term) >= 3
     }
+
+
+def _selector_name_list(value: object, field_name: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"Selector field '{field_name}' must be an array.")
+    names: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"Selector field '{field_name}' must contain strings.")
+        names.append(item.strip())
+    return names
 
 
 def serialize_result_context(execution_metadata: dict[str, object]) -> str:
