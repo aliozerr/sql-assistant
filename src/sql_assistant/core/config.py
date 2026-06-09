@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     query_memory_top_k: int = Field(default=5, gt=0)
     query_memory_min_similarity: float = Field(default=0.70, ge=0.0, le=1.0)
     query_memory_strong_similarity: float = Field(default=0.90, ge=0.0, le=1.0)
+    chat_question_max_chars: int = Field(default=4000, gt=0, le=12000)
     llm_judge_enabled: bool = False
     llm_judge_max_result_rows: int = Field(default=10, ge=0)
     llm_judge_max_tokens: int = Field(default=700, gt=0)

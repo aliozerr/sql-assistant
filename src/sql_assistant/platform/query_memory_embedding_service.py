@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings
+from sql_assistant.platform.abuse_guard_service import normalize_bounded_limit
 from sql_assistant.platform.embedding_service import (
     EmbeddingProviderError,
     create_embedding,
@@ -198,7 +199,10 @@ def backfill_query_memory_embeddings(
 
 
 def _normalize_backfill_limit(limit: int) -> int:
-    return max(1, min(limit, MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT))
+    return normalize_bounded_limit(
+        limit,
+        max_limit=MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
+    )
 
 
 def store_query_memory_embedding_vector(

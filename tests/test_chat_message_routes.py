@@ -340,11 +340,7 @@ def test_clear_chat_messages_deletes_session_messages_and_logs_audit(
 
     assert response.status_code == 204
     assert list_response.json() == []
-    audit_log = (
-        session.query(AuditLog)
-        .filter_by(event_type="chat_session.messages_cleared")
-        .one()
-    )
+    audit_log = session.query(AuditLog).filter_by(event_type="chat_session.messages_cleared").one()
     assert audit_log.metadata_json == {
         "chat_session_id": chat_session["id"],
         "deleted_message_count": 2,
@@ -578,6 +574,42 @@ def test_ask_chat_question_does_not_commit_orphan_user_message_on_pipeline_error
 
     session.rollback()
 
+    assert session.query(ChatMessage).count() == 0
+    assert session.query(AuditLog).filter_by(event_type="chat_query.completed").count() == 0
+
+
+def test_ask_chat_question_rejects_expensive_question_before_pipeline(
+    client: TestClient,
+    session: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_if_pipeline_runs(**_kwargs: object) -> QueryPipelineSkeletonResult:
+        raise AssertionError("pipeline should not run for oversized questions")
+
+    monkeypatch.setattr(
+        "sql_assistant.api.routes.chat_messages.run_sql_pipeline_skeleton",
+        fail_if_pipeline_runs,
+    )
+    settings.chat_question_max_chars = 10
+    token = register_and_get_token(client, "guard@example.com")
+    workspace = create_workspace(client, token, "Guard Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(client, token, workspace["id"], "OpenAI")
+    database_connection = create_database_connection(client, token, workspace["id"], "SQLite")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "x" * 11,
+            "llm_provider_connection_id": llm_connection["id"],
+            "database_connection_id": database_connection["id"],
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == "question exceeds the configured character limit."
     assert session.query(ChatMessage).count() == 0
     assert session.query(AuditLog).filter_by(event_type="chat_query.completed").count() == 0
 

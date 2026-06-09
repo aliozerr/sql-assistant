@@ -13,6 +13,10 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
+from sql_assistant.platform.abuse_guard_service import (
+    AbuseGuardError,
+    require_text_within_limit,
+)
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.chat_message_feedback_service import (
     get_chat_message_feedback,
@@ -456,6 +460,18 @@ def ask_chat_question_endpoint(
         workspace_id,
         chat_session_id,
     )
+    try:
+        require_text_within_limit(
+            payload.question,
+            field_name="question",
+            max_chars=settings.chat_question_max_chars,
+        )
+    except AbuseGuardError as error:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(error),
+        ) from error
+
     llm_connection = get_llm_provider_connection(
         session,
         workspace,
