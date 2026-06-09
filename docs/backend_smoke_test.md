@@ -126,6 +126,34 @@ members can list existing LLM provider and database connections for chat use,
 while create, update, test, delete, metadata discovery, audit review, and memory
 review remain owner/admin operations.
 
+List workspace members:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/members \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: owner/admin users receive member id, user id, email, full name, role,
+and timestamps without provider or database secrets.
+
+Workspace owners can change non-owner member roles and remove non-owner members:
+
+```bash
+curl -s -X PATCH http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/members/$MEMBERSHIP_ID \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"role":"admin"}'
+```
+
+```bash
+curl -s -X DELETE http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/members/$MEMBERSHIP_ID \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: owner membership cannot be mutated or removed, admins/members cannot
+mutate memberships, and successful mutations create workspace member audit
+events.
+
 ## 5. Check Provider Capabilities
 
 ```bash

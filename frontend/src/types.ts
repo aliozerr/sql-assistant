@@ -72,6 +72,17 @@ export type WorkspaceInvitationAcceptResponse = {
   invitation: WorkspaceInvitation;
 };
 
+export type WorkspaceMember = {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  email: string;
+  full_name: string | null;
+  role: WorkspaceRole;
+  created_at: string;
+  updated_at: string;
+};
+
 export type AuditLog = {
   id: string;
   user_id: string | null;
