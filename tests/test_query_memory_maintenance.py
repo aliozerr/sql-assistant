@@ -14,6 +14,7 @@ from sql_assistant.maintenance.query_memory import (
     run_query_memory_embedding_backfill,
     run_query_memory_review_recalculation,
 )
+from sql_assistant.platform.abuse_guard_service import AbuseGuardError
 from sql_assistant.platform.chat_message_feedback_service import upsert_chat_message_feedback
 from sql_assistant.platform.chat_message_service import create_chat_message
 from sql_assistant.platform.database_connection_service import create_database_connection
@@ -169,6 +170,24 @@ def test_query_memory_embedding_backfill_records_failed_run_after_work_error(
     assert maintenance_run.error_message == "embedding provider unavailable"
 
 
+def test_query_memory_embedding_backfill_rejects_invalid_limit_before_run(
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", embedding_provider_type="fake")
+    user = create_user(session, email="owner@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Memory Ops")
+
+    with pytest.raises(AbuseGuardError, match="limit must be positive"):
+        run_query_memory_embedding_backfill(
+            session,
+            settings=settings,
+            workspace=workspace,
+            limit=0,
+        )
+
+    assert list(session.scalars(select(MaintenanceRun))) == []
+
+
 def test_query_memory_review_recalculation_updates_bounded_metadata(
     session: Session,
 ) -> None:
@@ -267,6 +286,22 @@ def test_query_memory_review_recalculation_updates_bounded_metadata(
         "maintenance_run_id": str(result.maintenance_run_id),
         "updated": 1,
     }
+
+
+def test_query_memory_review_recalculation_rejects_invalid_limit_before_run(
+    session: Session,
+) -> None:
+    user = create_user(session, email="owner@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Memory Ops")
+
+    with pytest.raises(AbuseGuardError, match="limit must be positive"):
+        run_query_memory_review_recalculation(
+            session,
+            workspace=workspace,
+            limit=0,
+        )
+
+    assert list(session.scalars(select(MaintenanceRun))) == []
 
 
 def _create_approved_candidate(

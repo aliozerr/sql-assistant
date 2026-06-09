@@ -24,4 +24,8 @@ def normalize_bounded_limit(
 ) -> int:
     """Return a positive limit capped to the configured maximum."""
 
+    if max_limit < 1:
+        raise AbuseGuardError("maximum limit must be positive.")
+    if limit < 1:
+        raise AbuseGuardError("limit must be positive.")
     return max(1, min(limit, max_limit))
