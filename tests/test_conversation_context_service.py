@@ -86,5 +86,38 @@ def test_build_recent_conversation_context_summarizes_sql_without_rows(
     assert "rows" not in serialize_conversation_context(context)
 
 
+def test_build_recent_conversation_context_truncates_large_text_fields(
+    session: Session,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    chat_session = create_chat_session(session, user, workspace, "Revenue")
+    message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "x" * 700,
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            "sql_generation": {
+                "sql_hash": "sql-hash-123",
+                "explanation": "y" * 400,
+            },
+            "sql_execution": {
+                "columns": ["country", "revenue"],
+                "row_count": 1,
+            },
+        },
+    )
+
+    context = build_recent_conversation_context([message])
+
+    assert context[0]["content"] == f"{'x' * 497}..."
+    sql_summary = context[0]["sql_summary"]
+    assert isinstance(sql_summary, dict)
+    assert sql_summary["explanation"] == f"{'y' * 237}..."
+
+
 def test_serialize_conversation_context_returns_none_for_empty_context() -> None:
     assert serialize_conversation_context([]) == "none"

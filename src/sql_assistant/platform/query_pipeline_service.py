@@ -45,6 +45,7 @@ from sql_assistant.platform.models import (
     UsageOperationType,
     User,
 )
+from sql_assistant.platform.prompt_context import sanitize_prompt_rows
 from sql_assistant.platform.quality_judge_service import (
     evaluate_deterministic_quality,
     serialize_quality_judge_metadata,
@@ -1103,12 +1104,13 @@ def serialize_result_context(execution_metadata: dict[str, object]) -> str:
 
     rows = execution_metadata.get("rows", [])
     bounded_rows = rows[:ANSWER_SYNTHESIS_RESULT_ROW_LIMIT] if isinstance(rows, list) else []
+    safe_rows = [row for row in bounded_rows if isinstance(row, dict)]
     return json.dumps(
         {
             "columns": execution_metadata.get("columns", []),
-            "sample_rows": bounded_rows,
+            "sample_rows": sanitize_prompt_rows(cast(list[dict[str, object]], safe_rows)),
             "row_count": execution_metadata.get("row_count", 0),
-            "sample_row_count": len(bounded_rows),
+            "sample_row_count": len(safe_rows),
         },
         sort_keys=True,
     )

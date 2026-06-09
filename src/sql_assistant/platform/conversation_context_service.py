@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 
 from sql_assistant.platform.models import ChatMessage
+from sql_assistant.platform.prompt_context import truncate_prompt_text
 
 DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT = 6
+CONVERSATION_CONTEXT_CONTENT_LIMIT = 500
+CONVERSATION_CONTEXT_SQL_EXPLANATION_LIMIT = 240
 
 
 def build_recent_conversation_context(
@@ -31,7 +34,10 @@ def serialize_conversation_context(context: list[dict[str, object]]) -> str:
 def _serialize_message_context(message: ChatMessage) -> dict[str, object]:
     payload: dict[str, object] = {
         "role": message.role.value,
-        "content": message.content,
+        "content": truncate_prompt_text(
+            message.content,
+            max_chars=CONVERSATION_CONTEXT_CONTENT_LIMIT,
+        ),
     }
     sql_summary = _sql_summary(message.metadata_json)
     if sql_summary:
@@ -46,8 +52,17 @@ def _sql_summary(metadata: dict[str, object]) -> dict[str, object]:
     sql_execution_metadata = sql_execution if isinstance(sql_execution, dict) else {}
     summary = {
         "sql_hash": sql_generation_metadata.get("sql_hash"),
-        "explanation": sql_generation_metadata.get("explanation"),
+        "explanation": _bounded_optional_text(
+            sql_generation_metadata.get("explanation"),
+            max_chars=CONVERSATION_CONTEXT_SQL_EXPLANATION_LIMIT,
+        ),
         "columns": sql_execution_metadata.get("columns", []),
         "row_count": sql_execution_metadata.get("row_count", 0),
     }
     return {key: value for key, value in summary.items() if value not in (None, [])}
+
+
+def _bounded_optional_text(value: object, *, max_chars: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return truncate_prompt_text(value, max_chars=max_chars)

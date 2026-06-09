@@ -1575,6 +1575,20 @@ def test_serialize_result_context_limits_rows_for_answer_synthesis() -> None:
     assert payload["sample_rows"] == [{"id": value} for value in range(20)]
 
 
+def test_serialize_result_context_truncates_large_text_cells() -> None:
+    payload = json.loads(
+        query_pipeline_service.serialize_result_context(
+            {
+                "columns": ["description"],
+                "rows": [{"description": "x" * 400}],
+                "row_count": 1,
+            }
+        )
+    )
+
+    assert payload["sample_rows"] == [{"description": f"{'x' * 237}..."}]
+
+
 def test_serialize_schema_context_filters_question_relevant_tables() -> None:
     schema = DatabaseSchemaMetadata(
         tables=[

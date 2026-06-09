@@ -14,6 +14,7 @@ from sql_assistant.llm.providers import (
     LLMUsageMetadata,
 )
 from sql_assistant.platform.models import LLMProviderConnection
+from sql_assistant.platform.prompt_context import sanitize_prompt_rows
 from sql_assistant.prompts import PromptName, render_prompt
 
 ALLOWED_LLM_JUDGE_STATUSES = {"not_run", "passed", "warning", "failed", "error"}
@@ -135,7 +136,9 @@ def render_llm_judge_prompt(
             "result_context": _json_dump(
                 {
                     "columns": _list_metadata(context.execution_metadata, "columns"),
-                    "rows": context.result_rows[: max(result_row_limit, 0)],
+                    "rows": sanitize_prompt_rows(
+                        context.result_rows[: max(result_row_limit, 0)]
+                    ),
                     "row_count": context.execution_metadata.get("row_count", 0),
                     "row_limit": context.execution_metadata.get("row_limit"),
                     "sample_row_limit": max(result_row_limit, 0),
