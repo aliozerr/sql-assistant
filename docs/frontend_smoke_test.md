@@ -149,17 +149,20 @@ Expected:
    and failed event count.
 3. Confirm token usage, operation breakdown, status split, and provider/model
    comparison charts render from backend summary data.
-4. Ask a chat question, then revisit Metrics and confirm event counts or token
+4. Confirm Workspace maintenance status renders recent maintenance runs or a
+   stable empty state.
+5. Ask a chat question, then revisit Metrics and confirm event counts or token
    totals update after refresh.
-5. Sign in as a non-admin member and revisit Metrics.
+6. Sign in as a non-admin member and revisit Metrics.
 
 Expected:
 
 - Metrics are visible only to owner/admin users.
 - The Metrics section does not expose provider keys, database credentials, raw
-  prompt text, raw result rows, or cost estimates.
+  prompt text, raw result rows, maintenance metadata, or cost estimates.
 - Empty workspaces show stable empty or `n/a` states instead of chart crashes.
 - Charts remain within the workspace viewport on desktop and mobile widths.
+- Maintenance status shows bounded, secretless run summaries.
 
 ## Chat
 
