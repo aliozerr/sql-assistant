@@ -4,7 +4,15 @@ from dataclasses import dataclass, field
 
 from sqlglot import parse_one
 from sqlglot.errors import ParseError
-from sqlglot.expressions import Alias, Column, Expression, Order, Select, Table
+from sqlglot.expressions import (
+    CTE,
+    Alias,
+    Column,
+    Expression,
+    Order,
+    Select,
+    Table,
+)
 
 from sql_assistant.platform.database_metadata_service import DatabaseSchemaMetadata
 
@@ -89,6 +97,7 @@ def _schema_reference_warnings(
     schema: DatabaseSchemaMetadata,
 ) -> list[str]:
     schema_tables = {table.name.lower(): table for table in schema.tables}
+    cte_columns = _cte_output_columns(expression)
     table_aliases: dict[str, str] = {}
     output_aliases = _select_output_aliases(expression)
     referenced_table_names: set[str] = set()
@@ -97,6 +106,9 @@ def _schema_reference_warnings(
     for table_expression in expression.find_all(Table):
         table_name = table_expression.name
         table_key = table_name.lower()
+        if table_key in cte_columns:
+            table_aliases[table_key] = table_key
+            continue
         referenced_table_names.add(table_key)
         alias = table_expression.alias
         if alias:
@@ -122,6 +134,12 @@ def _schema_reference_warnings(
                     f"Unknown table or alias referenced for column: {table_reference}.{column_name}"
                 )
                 continue
+            if resolved_table_name in cte_columns:
+                if column_name.lower() not in cte_columns[resolved_table_name]:
+                    warnings.append(
+                        f"Unknown column referenced: {table_reference}.{column_name}"
+                    )
+                continue
             table_metadata = schema_tables.get(resolved_table_name)
             if table_metadata is None:
                 continue
@@ -139,9 +157,37 @@ def _schema_reference_warnings(
         ):
             if _is_order_by_output_alias(column_expression, output_aliases):
                 continue
+            if any(column_name.lower() in columns for columns in cte_columns.values()):
+                continue
             warnings.append(f"Unknown unqualified column referenced: {column_name}")
 
     return sorted(set(warnings))
+
+
+def _cte_output_columns(expression: Expression) -> dict[str, set[str]]:
+    """Return CTE names and their declared or projected output columns."""
+
+    cte_columns: dict[str, set[str]] = {}
+    for cte_expression in expression.find_all(CTE):
+        cte_name = cte_expression.alias
+        if not cte_name:
+            continue
+        columns: set[str] = set()
+        alias_columns = getattr(cte_expression.args.get("alias"), "columns", None)
+        if alias_columns:
+            columns.update(
+                column.name.lower()
+                for column in alias_columns
+                if getattr(column, "name", None)
+            )
+        cte_query = cte_expression.this
+        if isinstance(cte_query, Select):
+            for projection in cte_query.expressions:
+                alias_or_name = projection.alias_or_name
+                if alias_or_name:
+                    columns.add(alias_or_name.lower())
+        cte_columns[cte_name.lower()] = columns
+    return cte_columns
 
 
 def _select_output_aliases(expression: Expression) -> set[str]:

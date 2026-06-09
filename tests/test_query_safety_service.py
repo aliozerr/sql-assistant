@@ -77,6 +77,25 @@ def test_evaluate_generated_sql_safety_warns_for_where_output_alias_reference() 
     ]
 
 
+def test_evaluate_generated_sql_safety_allows_cte_output_references() -> None:
+    result = evaluate_generated_sql_safety(
+        sql=(
+            "WITH country_revenue AS ("
+            "SELECT o.country, SUM(o.revenue) AS total_revenue "
+            "FROM orders o GROUP BY o.country"
+            ") "
+            "SELECT country, total_revenue FROM country_revenue "
+            "ORDER BY total_revenue DESC"
+        ),
+        dialect="sqlite",
+        schema=_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "passed"
+    assert result.warnings == []
+
+
 def test_evaluate_generated_sql_safety_skips_when_validation_failed() -> None:
     result = evaluate_generated_sql_safety(
         sql="DELETE FROM orders",

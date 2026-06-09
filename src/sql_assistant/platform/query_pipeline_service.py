@@ -396,6 +396,237 @@ def run_sql_pipeline_skeleton(
         schema=schema,
         validation_passed=True,
     )
+    schema_retry_metadata = {
+        "attempted": False,
+        "reason": None,
+        "previous_warnings": [],
+    }
+    schema_retry_warnings = _schema_reference_retry_warnings(query_safety.warnings)
+    if schema_retry_warnings:
+        schema_retry_metadata = {
+            "attempted": True,
+            "reason": "unknown_schema_reference",
+            "previous_warnings": schema_retry_warnings,
+        }
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.SQL_GENERATION,
+            status=UsageEventStatus.FAILED,
+            started_at=sql_generation_started_at,
+            usage=llm_result.usage,
+            error_code="schema_context_retry",
+        )
+        expanded_schema_prompt_context = build_schema_prompt_context(
+            schema,
+            question=question,
+            expanded=True,
+        )
+        base_metadata["schema_context"] = expanded_schema_prompt_context.metadata
+        schema_context = expanded_schema_prompt_context.context
+        retry_prompt = render_sql_generation_prompt(
+            question=question,
+            database_connection=database_connection,
+            schema=schema,
+            routines=routines,
+            memory_context=memory_context,
+            conversation_context=conversation_context_text,
+            expanded_schema_context=True,
+        )
+        sql_generation_started_at = perf_counter()
+        try:
+            llm_result = send_llm_chat(
+                llm_connection,
+                settings,
+                LLMChatRequest(
+                    model="",
+                    messages=[
+                        LLMMessage(role="system", content=SQL_GENERATION_SYSTEM_PROMPT),
+                        LLMMessage(role="user", content=retry_prompt),
+                    ],
+                    temperature=0,
+                    response_format="json",
+                ),
+            )
+        except LLMClientError as error:
+            _record_llm_usage_event(
+                platform_session=platform_session,
+                user=user,
+                chat_session=chat_session,
+                llm_connection=llm_connection,
+                database_connection=database_connection,
+                operation_type=UsageOperationType.SQL_GENERATION,
+                status=UsageEventStatus.FAILED,
+                started_at=sql_generation_started_at,
+                error_code=error.__class__.__name__,
+            )
+            return QueryPipelineSkeletonResult(
+                assistant_content="I could not generate SQL for this question yet.",
+                metadata={
+                    **base_metadata,
+                    "query_pipeline_status": "llm_failed",
+                    "llm_error": error.__class__.__name__,
+                    "llm_error_detail": _safe_llm_error_detail(error),
+                    "schema_retry": schema_retry_metadata,
+                },
+            )
+        try:
+            draft = parse_sql_generation_response(llm_result.content)
+        except ValueError as error:
+            _record_llm_usage_event(
+                platform_session=platform_session,
+                user=user,
+                chat_session=chat_session,
+                llm_connection=llm_connection,
+                database_connection=database_connection,
+                operation_type=UsageOperationType.SQL_GENERATION,
+                status=UsageEventStatus.FAILED,
+                started_at=sql_generation_started_at,
+                usage=llm_result.usage,
+                error_code="parse_failed",
+            )
+            return QueryPipelineSkeletonResult(
+                assistant_content="I could not parse the SQL generation response.",
+                metadata={
+                    **base_metadata,
+                    "query_pipeline_status": "parse_failed",
+                    "parse_error": str(error),
+                    "schema_retry": schema_retry_metadata,
+                },
+            )
+        if draft.sql is None:
+            _record_llm_usage_event(
+                platform_session=platform_session,
+                user=user,
+                chat_session=chat_session,
+                llm_connection=llm_connection,
+                database_connection=database_connection,
+                operation_type=UsageOperationType.SQL_GENERATION,
+                status=UsageEventStatus.FAILED,
+                started_at=sql_generation_started_at,
+                usage=llm_result.usage,
+                error_code="no_sql",
+            )
+            return QueryPipelineSkeletonResult(
+                assistant_content=draft.explanation,
+                metadata={
+                    **base_metadata,
+                    "query_pipeline_status": "no_sql",
+                    "sql_generation": {
+                        "sql": None,
+                        "confidence": draft.confidence,
+                        "explanation": draft.explanation,
+                    },
+                    "schema_retry": schema_retry_metadata,
+                },
+            )
+        validation = validate_readonly_sql(draft.sql, dialect=dialect)
+        sql_hash = hash_sql(draft.sql)
+        if not validation.is_valid:
+            _record_llm_usage_event(
+                platform_session=platform_session,
+                user=user,
+                chat_session=chat_session,
+                llm_connection=llm_connection,
+                database_connection=database_connection,
+                operation_type=UsageOperationType.SQL_GENERATION,
+                status=UsageEventStatus.FAILED,
+                started_at=sql_generation_started_at,
+                usage=llm_result.usage,
+                error_code="validation_failed",
+            )
+            query_safety = evaluate_generated_sql_safety(
+                sql=draft.sql,
+                dialect=dialect,
+                schema=schema,
+                validation_passed=False,
+            )
+            quality_judge = evaluate_deterministic_quality(
+                question=question,
+                sql=draft.sql,
+                validation_passed=False,
+                query_safety=query_safety,
+                execution_status="not_started",
+                memory_retrieval=memory_retrieval,
+            )
+            return QueryPipelineSkeletonResult(
+                assistant_content=draft.explanation,
+                metadata={
+                    **base_metadata,
+                    "query_pipeline_status": "validation_failed",
+                    "sql_generation": {
+                        "sql": draft.sql,
+                        "sql_hash": sql_hash,
+                        "confidence": draft.confidence,
+                        "explanation": draft.explanation,
+                    },
+                    "sql_validation": {
+                        "is_valid": False,
+                        "errors": validation.errors,
+                    },
+                    "query_safety": serialize_query_safety_metadata(query_safety),
+                    "quality_judge": serialize_quality_judge_metadata(quality_judge),
+                    "sql_execution_status": "not_started",
+                    "schema_retry": schema_retry_metadata,
+                },
+            )
+        query_safety = evaluate_generated_sql_safety(
+            sql=draft.sql,
+            dialect=dialect,
+            schema=schema,
+            validation_passed=True,
+        )
+        remaining_schema_retry_warnings = _schema_reference_retry_warnings(
+            query_safety.warnings
+        )
+        if remaining_schema_retry_warnings:
+            _record_llm_usage_event(
+                platform_session=platform_session,
+                user=user,
+                chat_session=chat_session,
+                llm_connection=llm_connection,
+                database_connection=database_connection,
+                operation_type=UsageOperationType.SQL_GENERATION,
+                status=UsageEventStatus.FAILED,
+                started_at=sql_generation_started_at,
+                usage=llm_result.usage,
+                error_code="schema_context_failed",
+            )
+            quality_judge = evaluate_deterministic_quality(
+                question=question,
+                sql=draft.sql,
+                validation_passed=True,
+                query_safety=query_safety,
+                execution_status="not_started",
+                memory_retrieval=memory_retrieval,
+            )
+            return QueryPipelineSkeletonResult(
+                assistant_content=draft.explanation,
+                metadata={
+                    **base_metadata,
+                    "query_pipeline_status": "schema_context_failed",
+                    "sql_generation": {
+                        "sql": draft.sql,
+                        "sql_hash": sql_hash,
+                        "confidence": draft.confidence,
+                        "explanation": draft.explanation,
+                    },
+                    "sql_validation": {
+                        "is_valid": True,
+                        "errors": [],
+                    },
+                    "query_safety": serialize_query_safety_metadata(query_safety),
+                    "quality_judge": serialize_quality_judge_metadata(quality_judge),
+                    "sql_execution_status": "not_started",
+                    "schema_retry": {
+                        **schema_retry_metadata,
+                        "remaining_warnings": remaining_schema_retry_warnings,
+                    },
+                },
+            )
     row_limit_decision = resolve_query_row_limit(question)
     try:
         execution = execute_readonly_query(
@@ -444,6 +675,7 @@ def run_sql_pipeline_skeleton(
                 },
                 "query_safety": serialize_query_safety_metadata(query_safety),
                 "quality_judge": serialize_quality_judge_metadata(quality_judge),
+                "schema_retry": schema_retry_metadata,
                 "sql_execution_status": "failed",
                 "sql_execution_error": error.__class__.__name__,
             },
@@ -542,6 +774,7 @@ def run_sql_pipeline_skeleton(
                 },
                 "query_safety": serialize_query_safety_metadata(query_safety),
                 "quality_judge": serialize_quality_judge_metadata(quality_judge),
+                "schema_retry": schema_retry_metadata,
                 "visualization": visualization_plan.to_dict(),
                 "result_coverage": result_coverage,
                 "sql_execution_status": "succeeded",
@@ -660,6 +893,7 @@ def run_sql_pipeline_skeleton(
             "query_safety": serialized_query_safety,
             "quality_judge": serialized_quality_judge,
             "llm_judge": serialize_llm_judge_metadata(llm_judge),
+            "schema_retry": schema_retry_metadata,
             "visualization": visualization_plan.to_dict(),
             "result_coverage": result_coverage,
             "sql_execution_status": "succeeded",
@@ -677,6 +911,7 @@ def render_sql_generation_prompt(
     routines: DatabaseRoutinesMetadata | None,
     memory_context: str = "none",
     conversation_context: str = "none",
+    expanded_schema_context: bool = False,
 ) -> str:
     """Render the SQL generation prompt with compact metadata context."""
 
@@ -688,6 +923,7 @@ def render_sql_generation_prompt(
             "schema_context": build_schema_prompt_context(
                 schema,
                 question=question,
+                expanded=expanded_schema_context,
             ).context,
             "routine_context": serialize_routine_context(routines, question=question),
             "memory_context": memory_context,
@@ -1484,6 +1720,17 @@ def _string_list_execution_metadata(metadata: dict[str, object], key: str) -> li
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, str)]
+
+
+def _schema_reference_retry_warnings(warnings: list[str]) -> list[str]:
+    return [
+        warning
+        for warning in warnings
+        if warning.startswith("Unknown table referenced:")
+        or warning.startswith("Unknown column referenced:")
+        or warning.startswith("Unknown table or alias referenced for column:")
+        or warning.startswith("Unknown unqualified column referenced:")
+    ]
 
 
 def _base_metadata(

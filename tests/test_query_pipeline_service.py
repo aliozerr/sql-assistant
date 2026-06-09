@@ -1537,6 +1537,177 @@ def test_run_sql_pipeline_skeleton_reports_validation_failure(
     }
 
 
+def test_run_sql_pipeline_retries_once_for_unknown_schema_reference(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY)"))
+        connection.execute(text("INSERT INTO orders (id) VALUES (1)"))
+
+    user = create_user(session, email="retry@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Retry Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    create_database_schema_snapshot(
+        session,
+        workspace,
+        database_connection,
+        DatabaseSchemaMetadata(
+            tables=[
+                DatabaseTableMetadata(
+                    name="orders",
+                    columns=[
+                        DatabaseColumnMetadata(
+                            name="id",
+                            data_type="INTEGER",
+                            is_nullable=False,
+                        )
+                    ],
+                    primary_key_columns=["id"],
+                ),
+                *[
+                    DatabaseTableMetadata(
+                        name=f"extra_{index}",
+                        columns=[
+                            DatabaseColumnMetadata(
+                                name="id",
+                                data_type="INTEGER",
+                                is_nullable=False,
+                            )
+                        ],
+                    )
+                    for index in range(20)
+                ],
+            ]
+        ),
+    )
+    chat_session = create_chat_session(session, workspace=workspace, user=user)
+    calls: list[LLMChatRequest] = []
+
+    def fake_send_llm_chat(*_args: object) -> LLMChatResult:
+        request = _args[2]
+        assert isinstance(request, LLMChatRequest)
+        calls.append(request)
+        if len(calls) == 1:
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT id FROM missing_orders",'
+                    '"confidence":0.8,"explanation":"Uses a guessed table."}'
+                )
+            )
+        if len(calls) == 2:
+            assert "expanded_retry" in request.messages[1].content
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT id FROM orders",'
+                    '"confidence":0.95,"explanation":"Uses the orders table."}'
+                )
+            )
+        return LLMChatResult(content="Order 1 was returned.")
+
+    result = run_sql_pipeline_skeleton(
+        question="show order ids",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_llm_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["schema_retry"] == {
+        "attempted": True,
+        "reason": "unknown_schema_reference",
+        "previous_warnings": ["Unknown table referenced: missing_orders"],
+    }
+    assert result.metadata["schema_context"]["mode"] == "expanded_retry"
+    assert result.metadata["sql_generation"]["sql"] == "SELECT id FROM orders"
+    assert len(calls) == 3
+
+
+def test_run_sql_pipeline_does_not_retry_readonly_validation_failure(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY)"))
+
+    user = create_user(session, email="validation@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Validation Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    create_database_schema_snapshot(
+        session,
+        workspace,
+        database_connection,
+        DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+    )
+    calls = 0
+
+    def fake_send_llm_chat(*_args: object) -> LLMChatResult:
+        nonlocal calls
+        calls += 1
+        return LLMChatResult(
+            content=(
+                '{"sql":"DELETE FROM orders",'
+                '"confidence":0.1,"explanation":"Unsafe mutation."}'
+            )
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="delete orders",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        send_llm_chat=fake_send_llm_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "validation_failed"
+    assert result.metadata["sql_execution_status"] == "not_started"
+    assert calls == 1
+
+
 def test_parse_sql_generation_response_accepts_json_fence() -> None:
     draft = parse_sql_generation_response(
         """
