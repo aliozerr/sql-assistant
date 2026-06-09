@@ -181,6 +181,10 @@ Useful memory metrics:
 The benchmark should verify that the model receives enough context without
 overloading the prompt.
 
+Schema selection, routine handling, workspace maintenance status, and latency
+metric decisions are tracked in
+`docs/schema_context_and_metrics_decisions.md`.
+
 Schema context expectations:
 
 - Include selected tables, columns, data types, nullability, primary keys, and
