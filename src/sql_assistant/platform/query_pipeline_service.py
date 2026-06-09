@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from time import perf_counter
@@ -45,7 +46,7 @@ from sql_assistant.platform.models import (
     UsageOperationType,
     User,
 )
-from sql_assistant.platform.prompt_context import sanitize_prompt_rows
+from sql_assistant.platform.prompt_context import sanitize_prompt_rows, sanitize_prompt_value
 from sql_assistant.platform.quality_judge_service import (
     evaluate_deterministic_quality,
     serialize_quality_judge_metadata,
@@ -895,21 +896,25 @@ def serialize_schema_context(
     selected_tables = _select_schema_tables_for_prompt(schema, question)
     tables = [
         {
-            "name": table.name,
+            "name": _sanitize_prompt_text(table.name),
             "columns": [
                 {
-                    "name": column.name,
-                    "type": column.data_type,
+                    "name": _sanitize_prompt_text(column.name),
+                    "type": _sanitize_prompt_text(column.data_type),
                     "nullable": column.is_nullable,
                 }
                 for column in table.columns
             ],
-            "primary_key_columns": table.primary_key_columns,
+            "primary_key_columns": _sanitize_prompt_text_list(table.primary_key_columns),
             "foreign_keys": [
                 {
-                    "columns": foreign_key.constrained_columns,
-                    "referred_table": foreign_key.referred_table,
-                    "referred_columns": foreign_key.referred_columns,
+                    "columns": _sanitize_prompt_text_list(foreign_key.constrained_columns),
+                    "referred_table": _sanitize_prompt_text_or_none(
+                        foreign_key.referred_table
+                    ),
+                    "referred_columns": _sanitize_prompt_text_list(
+                        foreign_key.referred_columns
+                    ),
                 }
                 for foreign_key in table.foreign_keys
             ],
@@ -943,15 +948,15 @@ def serialize_routine_context(
         return "none"
     routine_payload = [
         {
-            "schema": routine.schema_name,
-            "name": routine.name,
-            "type": routine.routine_type,
-            "return_type": routine.return_type,
+            "schema": _sanitize_prompt_text_or_none(routine.schema_name),
+            "name": _sanitize_prompt_text(routine.name),
+            "type": _sanitize_prompt_text(routine.routine_type),
+            "return_type": _sanitize_prompt_text_or_none(routine.return_type),
             "parameters": [
                 {
-                    "name": parameter.name,
-                    "type": parameter.data_type,
-                    "mode": parameter.mode,
+                    "name": _sanitize_prompt_text_or_none(parameter.name),
+                    "type": _sanitize_prompt_text_or_none(parameter.data_type),
+                    "mode": _sanitize_prompt_text_or_none(parameter.mode),
                 }
                 for parameter in routine.parameters
             ],
@@ -971,6 +976,26 @@ def serialize_routine_context(
         },
         sort_keys=True,
     )
+
+
+def _sanitize_prompt_text(value: str) -> str:
+    """Return a bounded string for prompt metadata payloads."""
+
+    return cast(str, sanitize_prompt_value(value))
+
+
+def _sanitize_prompt_text_or_none(value: str | None) -> str | None:
+    """Return a bounded optional string for prompt metadata payloads."""
+
+    if value is None:
+        return None
+    return _sanitize_prompt_text(value)
+
+
+def _sanitize_prompt_text_list(values: Sequence[str]) -> list[str]:
+    """Return bounded strings for prompt metadata list payloads."""
+
+    return [_sanitize_prompt_text(value) for value in values]
 
 
 def _select_schema_tables_for_prompt(

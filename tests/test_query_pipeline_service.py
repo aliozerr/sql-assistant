@@ -1682,6 +1682,39 @@ def test_serialize_schema_context_keeps_full_schema_when_question_has_no_metadat
     assert [table["name"] for table in payload["tables"]] == ["customer", "payment"]
 
 
+def test_serialize_schema_context_truncates_prompt_metadata_values() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="x" * 400,
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="description",
+                        data_type="x" * 400,
+                        is_nullable=True,
+                    )
+                ],
+                primary_key_columns=["x" * 400],
+                foreign_keys=[
+                    DatabaseForeignKeyMetadata(
+                        constrained_columns=["x" * 400],
+                        referred_table="x" * 400,
+                        referred_columns=["x" * 400],
+                    )
+                ],
+            )
+        ]
+    )
+
+    payload = json.loads(query_pipeline_service.serialize_schema_context(schema))
+    table = payload["tables"][0]
+
+    assert table["name"] == f"{'x' * 237}..."
+    assert table["columns"][0]["type"] == f"{'x' * 237}..."
+    assert table["primary_key_columns"] == [f"{'x' * 237}..."]
+    assert table["foreign_keys"][0]["referred_table"] == f"{'x' * 237}..."
+
+
 def test_serialize_routine_context_filters_question_relevant_routines() -> None:
     routines = DatabaseRoutinesMetadata(
         routines=[
@@ -1713,6 +1746,35 @@ def test_serialize_routine_context_filters_question_relevant_routines() -> None:
         "total_routine_count": 2,
     }
     assert [routine["name"] for routine in payload["routines"]] == ["film_in_stock"]
+
+
+def test_serialize_routine_context_truncates_prompt_metadata_values() -> None:
+    routines = DatabaseRoutinesMetadata(
+        routines=[
+            DatabaseRoutineMetadata(
+                schema_name="public",
+                name="x" * 400,
+                routine_type="FUNCTION",
+                return_type="x" * 400,
+                parameters=[
+                    DatabaseRoutineParameterMetadata(
+                        name="x" * 400,
+                        data_type="x" * 400,
+                        mode="IN",
+                        ordinal_position=1,
+                    )
+                ],
+            )
+        ]
+    )
+
+    payload = json.loads(query_pipeline_service.serialize_routine_context(routines))
+    routine = payload["routines"][0]
+
+    assert routine["name"] == f"{'x' * 237}..."
+    assert routine["return_type"] == f"{'x' * 237}..."
+    assert routine["parameters"][0]["name"] == f"{'x' * 237}..."
+    assert routine["parameters"][0]["type"] == f"{'x' * 237}..."
 
 
 def test_resolve_query_row_limit_uses_default_without_explicit_count() -> None:
