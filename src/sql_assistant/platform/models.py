@@ -660,6 +660,7 @@ class EvaluationRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     dataset_name: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
     provider_type: Mapped[str | None] = mapped_column(String(80), index=True, nullable=True)
     model: Mapped[str | None] = mapped_column(String(200), index=True, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
     status: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
     summary_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
     report_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)

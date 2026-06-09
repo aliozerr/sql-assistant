@@ -120,6 +120,7 @@ def store_local_benchmark_report(
             dataset_name=str(report["dataset_name"]),
             provider_type=_optional_string(report.get("provider_type")),
             model=_optional_string(report.get("model")),
+            idempotency_key=_local_benchmark_idempotency_key(name, report),
             status=str(report["status"]),
             summary=_dict_value(report["summary"]),
             report=_dict_value(report),
@@ -214,6 +215,20 @@ def _benchmark_settings(
             "embedding_dimensions": embedding_dimensions,
         }
     )
+
+
+def _local_benchmark_idempotency_key(name: str, report: dict[str, object]) -> str:
+    """Return a stable key for retrying the same local benchmark storage."""
+
+    parts = [
+        "local_benchmark",
+        name,
+        str(report.get("benchmark_type")),
+        str(report.get("dataset_name")),
+        str(report.get("provider_type")),
+        str(report.get("model")),
+    ]
+    return ":".join(parts)
 
 
 def _benchmark_status(*reports: dict[str, Any]) -> str:

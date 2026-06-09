@@ -93,6 +93,35 @@ def test_store_local_benchmark_report_persists_workspace_run(session: Session) -
     }
 
 
+def test_store_local_benchmark_report_is_idempotent_for_same_logical_run(
+    session: Session,
+) -> None:
+    user = create_user(session, email="benchmark@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Benchmark Analytics")
+    report = run_local_benchmark(
+        Settings(embedding_provider_type="fake", embedding_dimensions=4),
+        min_similarity=0.0,
+    )
+
+    first_stored_report = store_local_benchmark_report(
+        session,
+        workspace_id=workspace.id,
+        name="Local benchmark",
+        report=report,
+    )
+    second_stored_report = store_local_benchmark_report(
+        session,
+        workspace_id=workspace.id,
+        name="Local benchmark",
+        report=report,
+    )
+
+    runs = list_evaluation_runs_for_workspace(session, workspace)
+    assert [run.id for run in runs] == [first_stored_report.evaluation_run_id]
+    assert second_stored_report.evaluation_run_id == first_stored_report.evaluation_run_id
+    assert session.query(MaintenanceRun).count() == 2
+
+
 def test_benchmark_cli_prints_json_report(capsys: pytest.CaptureFixture[str]) -> None:
     main(["--embedding-provider", "fake", "--embedding-dimensions", "4", "--min-similarity", "0"])
 
