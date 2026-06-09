@@ -16,6 +16,7 @@ from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
+    UnsupportedLLMProviderBaseURLError,
     create_llm_provider_connection,
     delete_llm_provider_connection,
     get_llm_provider_connection,
@@ -106,6 +107,11 @@ def create_llm_provider_connection_endpoint(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An LLM provider connection with this name already exists.",
+        ) from error
+    except UnsupportedLLMProviderBaseURLError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
         ) from error
 
     create_audit_log(
@@ -201,6 +207,11 @@ def update_llm_provider_connection_endpoint(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An LLM provider connection with this name already exists.",
+        ) from error
+    except UnsupportedLLMProviderBaseURLError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
         ) from error
 
     create_audit_log(

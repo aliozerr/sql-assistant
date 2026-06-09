@@ -380,12 +380,21 @@ class LLMProviderConnectionCreateRequest(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     default_model: str = Field(min_length=1, max_length=200)
 
-    @model_validator(mode="after")
-    def require_openai_compatible_base_url(self) -> Self:
-        """Require a base URL for OpenAI-compatible provider connections."""
+    @field_validator("base_url")
+    @classmethod
+    def normalize_base_url(cls, value: str | None) -> str | None:
+        """Normalize optional provider base URLs before provider-specific checks."""
 
-        if self.provider_type == LLMProviderType.OPENAI_COMPATIBLE and not self.base_url:
-            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+        if value is None:
+            return None
+        normalized_value = value.strip()
+        return normalized_value or None
+
+    @model_validator(mode="after")
+    def validate_provider_base_url(self) -> Self:
+        """Restrict custom base URLs to OpenAI-compatible provider connections."""
+
+        validate_llm_provider_base_url(self.provider_type, self.base_url)
         return self
 
 
@@ -398,13 +407,36 @@ class LLMProviderConnectionUpdateRequest(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     default_model: str = Field(min_length=1, max_length=200)
 
-    @model_validator(mode="after")
-    def require_openai_compatible_base_url(self) -> Self:
-        """Require a base URL for OpenAI-compatible provider connections."""
+    @field_validator("base_url")
+    @classmethod
+    def normalize_base_url(cls, value: str | None) -> str | None:
+        """Normalize optional provider base URLs before provider-specific checks."""
 
-        if self.provider_type == LLMProviderType.OPENAI_COMPATIBLE and not self.base_url:
-            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+        if value is None:
+            return None
+        normalized_value = value.strip()
+        return normalized_value or None
+
+    @model_validator(mode="after")
+    def validate_provider_base_url(self) -> Self:
+        """Restrict custom base URLs to OpenAI-compatible provider connections."""
+
+        validate_llm_provider_base_url(self.provider_type, self.base_url)
         return self
+
+
+def validate_llm_provider_base_url(
+    provider_type: LLMProviderType,
+    base_url: str | None,
+) -> None:
+    """Validate whether a provider type may use a custom base URL."""
+
+    if provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+        if not base_url:
+            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+        return
+    if base_url:
+        raise ValueError("Base URL is only supported for OpenAI-compatible providers.")
 
 
 class LLMProviderConnectionResponse(BaseModel):

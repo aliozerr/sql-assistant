@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Protocol, cast
+from urllib.parse import quote, urlencode
 
 from sql_assistant.platform.models import LLMProviderType
 
@@ -199,8 +200,11 @@ class GoogleChatAdapter:
                 "parts": [{"text": "\n\n".join(system_messages)}],
             }
 
+        encoded_model = quote(request.model, safe="")
+        encoded_query = urlencode({"key": api_key})
+
         return LLMHTTPPayload(
-            path=f"/models/{request.model}:generateContent?key={api_key}",
+            path=f"/models/{encoded_model}:generateContent?{encoded_query}",
             headers={},
             json_body=body,
         )

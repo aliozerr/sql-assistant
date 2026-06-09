@@ -14,10 +14,34 @@ class DuplicateLLMProviderConnectionNameError(ValueError):
     """Raised when a provider connection name already exists in a workspace."""
 
 
+class UnsupportedLLMProviderBaseURLError(ValueError):
+    """Raised when a provider type is paired with an unsupported base URL."""
+
+
 def normalize_connection_name(name: str) -> str:
     """Normalize a user-facing connection name for storage."""
 
     return " ".join(name.strip().split())
+
+
+def normalize_provider_base_url(
+    provider_type: LLMProviderType,
+    base_url: str | None,
+) -> str | None:
+    """Normalize and validate a custom provider base URL for storage."""
+
+    normalized_base_url = base_url.strip() if base_url else None
+    if provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+        if not normalized_base_url:
+            raise UnsupportedLLMProviderBaseURLError(
+                "Base URL is required for OpenAI-compatible providers."
+            )
+        return normalized_base_url
+    if normalized_base_url is not None:
+        raise UnsupportedLLMProviderBaseURLError(
+            "Base URL is only supported for OpenAI-compatible providers."
+        )
+    return None
 
 
 def get_llm_provider_connection_by_name(
@@ -66,13 +90,14 @@ def create_llm_provider_connection(
         raise DuplicateLLMProviderConnectionNameError(
             "An LLM provider connection with this name already exists."
         )
+    normalized_base_url = normalize_provider_base_url(provider_type, base_url)
 
     connection = LLMProviderConnection(
         workspace=workspace,
         name=normalized_name,
         provider_type=provider_type,
         encrypted_api_key=encrypt_secret(api_key, settings),
-        base_url=base_url,
+        base_url=normalized_base_url,
         default_model=default_model,
     )
     session.add(connection)
@@ -99,10 +124,11 @@ def update_llm_provider_connection(
         raise DuplicateLLMProviderConnectionNameError(
             "An LLM provider connection with this name already exists."
         )
+    normalized_base_url = normalize_provider_base_url(provider_type, base_url)
 
     connection.name = normalized_name
     connection.provider_type = provider_type
-    connection.base_url = base_url
+    connection.base_url = normalized_base_url
     connection.default_model = default_model
     if api_key is not None:
         connection.encrypted_api_key = encrypt_secret(api_key, settings)

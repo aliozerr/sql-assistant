@@ -11,6 +11,7 @@ from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
+    UnsupportedLLMProviderBaseURLError,
     create_llm_provider_connection,
     decrypt_llm_provider_api_key,
     get_llm_provider_connection_by_name,
@@ -61,6 +62,47 @@ def test_create_llm_provider_connection_encrypts_api_key(
     assert connection.default_model == "gpt-4.1"
     assert connection.encrypted_api_key != "sk-test-secret"
     assert decrypt_llm_provider_api_key(connection, settings) == "sk-test-secret"
+
+
+def test_create_llm_provider_connection_rejects_base_url_for_managed_provider(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+
+    with pytest.raises(UnsupportedLLMProviderBaseURLError):
+        create_llm_provider_connection(
+            session,
+            workspace=workspace,
+            settings=settings,
+            name="OpenAI Production",
+            provider_type=LLMProviderType.OPENAI,
+            api_key="sk-test-secret",
+            base_url="https://proxy.example.test",
+            default_model="gpt-4.1",
+        )
+
+
+def test_create_llm_provider_connection_normalizes_openai_compatible_base_url(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Compatible Gateway",
+        provider_type=LLMProviderType.OPENAI_COMPATIBLE,
+        api_key="sk-test-secret",
+        base_url=" https://proxy.example.test/v1 ",
+        default_model="custom-model",
+    )
+
+    assert connection.base_url == "https://proxy.example.test/v1"
 
 
 def test_create_llm_provider_connection_rejects_duplicate_name(
