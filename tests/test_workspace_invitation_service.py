@@ -21,6 +21,7 @@ from sql_assistant.platform.workspace_invitation_service import (
     accept_workspace_invitation,
     cleanup_expired_workspace_invitations,
     create_workspace_invitation,
+    list_workspace_invitations,
     revoke_workspace_invitation,
 )
 
@@ -164,3 +165,62 @@ def test_cleanup_workspace_invitations_command_commits_and_audits(
         "workspace_count": 1,
     }
     assert maintenance_run.metadata_json == {"audit": True}
+
+
+def test_list_workspace_invitations_returns_only_active_pending(
+    session: Session,
+) -> None:
+    owner = create_user(session, email="owner@example.com", password="Correct-password1!")
+    accepted_user = create_user(
+        session,
+        email="accepted@example.com",
+        password="Correct-password1!",
+    )
+    workspace = create_workspace(session, owner=owner, name="Invitation List")
+    now = datetime(2026, 6, 8, tzinfo=UTC)
+    active_invitation = create_workspace_invitation(
+        session,
+        workspace=workspace,
+        invited_by=owner,
+        email="active@example.com",
+        role=WorkspaceRole.MEMBER,
+        now=now,
+    ).invitation
+    expired_invitation = create_workspace_invitation(
+        session,
+        workspace=workspace,
+        invited_by=owner,
+        email="expired@example.com",
+        role=WorkspaceRole.MEMBER,
+        now=now - timedelta(days=8),
+    ).invitation
+    accepted_invitation = create_workspace_invitation(
+        session,
+        workspace=workspace,
+        invited_by=owner,
+        email="accepted@example.com",
+        role=WorkspaceRole.MEMBER,
+        now=now - timedelta(days=1),
+    ).invitation
+    revoked_invitation = create_workspace_invitation(
+        session,
+        workspace=workspace,
+        invited_by=owner,
+        email="revoked@example.com",
+        role=WorkspaceRole.MEMBER,
+        now=now - timedelta(days=1),
+    ).invitation
+    accept_workspace_invitation(
+        session,
+        invitation=accepted_invitation,
+        user=accepted_user,
+        now=now,
+    )
+    revoke_workspace_invitation(session, revoked_invitation, now=now)
+
+    invitations = list_workspace_invitations(session, workspace, now=now)
+
+    assert invitations == [active_invitation]
+    assert expired_invitation not in invitations
+    assert accepted_invitation not in invitations
+    assert revoked_invitation not in invitations

@@ -952,3 +952,32 @@ def test_workspace_invitation_can_be_revoked(client: TestClient) -> None:
     assert revoke_response.status_code == 200
     assert revoke_response.json()["status"] == "revoked"
     assert accept_response.status_code == 410
+
+
+def test_workspace_invitation_list_hides_revoked_invitation(client: TestClient) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    workspace_response = client.post(
+        "/workspaces",
+        json={"name": "Ada Analytics"},
+        headers=auth_headers(owner_token),
+    )
+    workspace_id = workspace_response.json()["id"]
+    create_response = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": "member@example.com", "role": "member"},
+        headers=auth_headers(owner_token),
+    )
+    invitation_id = create_response.json()["id"]
+
+    revoke_response = client.delete(
+        f"/workspaces/{workspace_id}/invitations/{invitation_id}",
+        headers=auth_headers(owner_token),
+    )
+    list_response = client.get(
+        f"/workspaces/{workspace_id}/invitations",
+        headers=auth_headers(owner_token),
+    )
+
+    assert revoke_response.status_code == 200
+    assert list_response.status_code == 200
+    assert list_response.json() == []

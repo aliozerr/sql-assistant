@@ -1728,10 +1728,11 @@ function Dashboard({
         return;
       }
       setWorkspaceInvitations((currentInvitations) =>
-        currentInvitations.map((currentInvitation) =>
-          currentInvitation.id === revokedInvitation.id ? revokedInvitation : currentInvitation,
+        currentInvitations.filter(
+          (currentInvitation) => currentInvitation.id !== revokedInvitation.id,
         ),
       );
+      setLatestWorkspaceInvitationToken(null);
       await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
       if (!isCurrentWorkspace(workspaceAtSubmit.id)) {

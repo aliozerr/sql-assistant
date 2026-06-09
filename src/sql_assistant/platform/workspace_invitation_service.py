@@ -115,12 +115,20 @@ def create_workspace_invitation(
 def list_workspace_invitations(
     session: Session,
     workspace: Workspace,
+    *,
+    now: datetime | None = None,
 ) -> list[WorkspaceInvitation]:
-    """Return workspace invitations newest first."""
+    """Return active workspace invitations newest first."""
 
+    resolved_now = now or datetime.now(UTC)
     statement = (
         select(WorkspaceInvitation)
-        .where(WorkspaceInvitation.workspace_id == workspace.id)
+        .where(
+            WorkspaceInvitation.workspace_id == workspace.id,
+            WorkspaceInvitation.accepted_at.is_(None),
+            WorkspaceInvitation.revoked_at.is_(None),
+            WorkspaceInvitation.expires_at > resolved_now,
+        )
         .order_by(WorkspaceInvitation.created_at.desc(), WorkspaceInvitation.id.desc())
     )
     return list(session.scalars(statement).all())
