@@ -1654,6 +1654,19 @@ def test_serialize_schema_context_filters_question_relevant_tables() -> None:
                     )
                 ],
             ),
+            *[
+                DatabaseTableMetadata(
+                    name=f"unrelated_{index}",
+                    columns=[
+                        DatabaseColumnMetadata(
+                            name="id",
+                            data_type="integer",
+                            is_nullable=False,
+                        )
+                    ],
+                )
+                for index in range(10)
+            ],
         ]
     )
 
@@ -1665,14 +1678,18 @@ def test_serialize_schema_context_filters_question_relevant_tables() -> None:
     )
 
     assert payload["selection"] == {
-        "mode": "filtered",
+        "mode": "deterministic_filtered",
         "table_count": 2,
-        "total_table_count": 3,
+        "total_table_count": 13,
+        "selected_tables": ["film", "inventory"],
+        "omitted_table_count": 11,
+        "selection_confidence": 1.0,
     }
+    assert len(payload["available_tables"]) == 13
     assert [table["name"] for table in payload["tables"]] == ["film", "inventory"]
 
 
-def test_serialize_schema_context_keeps_full_schema_when_question_has_no_metadata_match() -> None:
+def test_serialize_schema_context_keeps_small_schema_full() -> None:
     schema = DatabaseSchemaMetadata(
         tables=[
             DatabaseTableMetadata(name="customer"),
@@ -1691,8 +1708,73 @@ def test_serialize_schema_context_keeps_full_schema_when_question_has_no_metadat
         "mode": "full",
         "table_count": 2,
         "total_table_count": 2,
+        "selected_tables": ["customer", "payment"],
+        "omitted_table_count": 0,
+        "selection_confidence": 1.0,
     }
     assert [table["name"] for table in payload["tables"]] == ["customer", "payment"]
+
+
+def test_serialize_schema_context_bounds_large_schema_without_metadata_match() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name=f"table_{index}",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="id",
+                        data_type="integer",
+                        is_nullable=False,
+                    )
+                ],
+            )
+            for index in range(14)
+        ]
+    )
+
+    payload = json.loads(
+        query_pipeline_service.serialize_schema_context(
+            schema,
+            question="müşterileri listele",
+        )
+    )
+
+    assert payload["selection"]["mode"] == "deterministic_filtered"
+    assert payload["selection"]["table_count"] == 8
+    assert payload["selection"]["total_table_count"] == 14
+    assert payload["selection"]["omitted_table_count"] == 6
+    assert payload["selection"]["selection_confidence"] == 0.0
+    assert len(payload["available_tables"]) == 14
+
+
+def test_build_schema_prompt_context_supports_expanded_retry() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name=f"table_{index}",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="id",
+                        data_type="integer",
+                        is_nullable=False,
+                    )
+                ],
+            )
+            for index in range(20)
+        ]
+    )
+
+    context = query_pipeline_service.build_schema_prompt_context(
+        schema,
+        question="no matching metadata",
+        expanded=True,
+    )
+    payload = json.loads(context.context)
+
+    assert context.metadata["mode"] == "expanded_retry"
+    assert payload["selection"]["mode"] == "expanded_retry"
+    assert payload["selection"]["table_count"] == 16
+    assert payload["selection"]["omitted_table_count"] == 4
 
 
 def test_serialize_schema_context_truncates_prompt_metadata_values() -> None:

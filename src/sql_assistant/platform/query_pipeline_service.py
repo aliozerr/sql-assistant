@@ -117,12 +117,24 @@ class QueryRowLimitDecision:
     requested_row_limit: int | None = None
 
 
+@dataclass(frozen=True)
+class SchemaPromptContext:
+    """Prompt-ready schema payload plus trace-safe selection metadata."""
+
+    context: str
+    metadata: dict[str, object]
+    selected_tables: list[DatabaseTableMetadata]
+
+
 LLMChatSender = LLMJudgeChatSender
 DEFAULT_QUERY_ROW_LIMIT = 20
 MAX_QUERY_ROW_LIMIT = 100
 DEFAULT_QUERY_TIMEOUT_SECONDS = 10
 ANSWER_SYNTHESIS_RESULT_ROW_LIMIT = 20
+FULL_SCHEMA_MAX_TABLES = 12
+FULL_SCHEMA_MAX_COLUMNS = 160
 MAX_SQL_GENERATION_SCHEMA_TABLES = 8
+EXPANDED_SQL_GENERATION_SCHEMA_TABLES = 16
 MAX_SQL_GENERATION_ROUTINES = 4
 
 
@@ -208,9 +220,11 @@ def run_sql_pipeline_skeleton(
             },
         )
 
-    schema_context = serialize_schema_context(schema)
+    schema_prompt_context = build_schema_prompt_context(schema, question=question)
+    schema_context = schema_prompt_context.context
+    base_metadata["schema_context"] = schema_prompt_context.metadata
     if schema_hash is None:
-        base_metadata["schema_hash"] = hash_text(schema_context)
+        base_metadata["schema_hash"] = hash_text(serialize_schema_hash_context(schema))
         schema_hash = str(base_metadata["schema_hash"])
     if routine_hash is None and routines is not None:
         base_metadata["routine_hash"] = hash_text(serialize_routine_context(routines))
@@ -671,7 +685,10 @@ def render_sql_generation_prompt(
         {
             "question": question,
             "dialect": database_connection.provider_type.value,
-            "schema_context": serialize_schema_context(schema, question=question),
+            "schema_context": build_schema_prompt_context(
+                schema,
+                question=question,
+            ).context,
             "routine_context": serialize_routine_context(routines, question=question),
             "memory_context": memory_context,
             "conversation_context": conversation_context,
@@ -909,7 +926,55 @@ def serialize_schema_context(
 ) -> str:
     """Serialize discovered table metadata for prompt context."""
 
-    selected_tables = _select_schema_tables_for_prompt(schema, question)
+    return build_schema_prompt_context(schema, question=question).context
+
+
+def serialize_schema_hash_context(schema: DatabaseSchemaMetadata) -> str:
+    """Serialize full schema metadata for stable schema hash fallback."""
+
+    return json.dumps(
+        {
+            "tables": [
+                {
+                    "name": table.name,
+                    "columns": [
+                        {
+                            "name": column.name,
+                            "type": column.data_type,
+                            "nullable": column.is_nullable,
+                        }
+                        for column in table.columns
+                    ],
+                    "primary_key_columns": list(table.primary_key_columns),
+                    "foreign_keys": [
+                        {
+                            "columns": list(foreign_key.constrained_columns),
+                            "referred_table": foreign_key.referred_table,
+                            "referred_columns": list(foreign_key.referred_columns),
+                        }
+                        for foreign_key in table.foreign_keys
+                    ],
+                }
+                for table in schema.tables
+            ],
+        },
+        sort_keys=True,
+    )
+
+
+def build_schema_prompt_context(
+    schema: DatabaseSchemaMetadata,
+    *,
+    question: str | None = None,
+    expanded: bool = False,
+) -> SchemaPromptContext:
+    """Build prompt schema context with trace-safe selection metadata."""
+
+    selected_tables, mode, confidence = _select_schema_tables_for_prompt(
+        schema,
+        question,
+        expanded=expanded,
+    )
     tables = [
         {
             "name": _sanitize_prompt_text(table.name),
@@ -937,16 +1002,34 @@ def serialize_schema_context(
         }
         for table in selected_tables
     ]
-    return json.dumps(
-        {
-            "selection": {
-                "mode": "filtered" if len(selected_tables) < len(schema.tables) else "full",
-                "table_count": len(selected_tables),
-                "total_table_count": len(schema.tables),
-            },
-            "tables": tables,
-        },
-        sort_keys=True,
+    selected_table_names = [table.name for table in selected_tables]
+    omitted_table_count = max(len(schema.tables) - len(selected_tables), 0)
+    selection = {
+        "mode": mode,
+        "table_count": len(selected_tables),
+        "total_table_count": len(schema.tables),
+        "selected_tables": selected_table_names,
+        "omitted_table_count": omitted_table_count,
+        "selection_confidence": confidence,
+    }
+    payload = {
+        "selection": selection,
+        "available_tables": [
+            {
+                "name": _sanitize_prompt_text(table.name),
+                "column_count": len(table.columns),
+                "primary_key_columns": _sanitize_prompt_text_list(
+                    table.primary_key_columns
+                ),
+            }
+            for table in schema.tables
+        ],
+        "tables": tables,
+    }
+    return SchemaPromptContext(
+        context=json.dumps(payload, sort_keys=True),
+        metadata=selection,
+        selected_tables=selected_tables,
     )
 
 
@@ -1017,13 +1100,38 @@ def _sanitize_prompt_text_list(values: Sequence[str]) -> list[str]:
 def _select_schema_tables_for_prompt(
     schema: DatabaseSchemaMetadata,
     question: str | None,
-) -> list[DatabaseTableMetadata]:
+    *,
+    expanded: bool = False,
+) -> tuple[list[DatabaseTableMetadata], str, float]:
+    if _schema_fits_full_prompt(schema):
+        return schema.tables, "full", 1.0
+
+    table_limit = (
+        EXPANDED_SQL_GENERATION_SCHEMA_TABLES
+        if expanded
+        else MAX_SQL_GENERATION_SCHEMA_TABLES
+    )
+    return _select_schema_tables_for_prompt_with_limit(
+        schema,
+        question,
+        table_limit=table_limit,
+        mode="expanded_retry" if expanded else "deterministic_filtered",
+    )
+
+
+def _select_schema_tables_for_prompt_with_limit(
+    schema: DatabaseSchemaMetadata,
+    question: str | None,
+    *,
+    table_limit: int,
+    mode: str,
+) -> tuple[list[DatabaseTableMetadata], str, float]:
     if not question:
-        return schema.tables
+        return schema.tables[:table_limit], mode, 0.0
 
     question_terms = _prompt_selection_terms(question)
     if not question_terms:
-        return schema.tables
+        return schema.tables[:table_limit], mode, 0.0
 
     table_scores = {
         table.name: _table_prompt_score(table, question_terms)
@@ -1033,7 +1141,7 @@ def _select_schema_tables_for_prompt(
         table_name for table_name, score in table_scores.items() if score > 0
     }
     if not matched_table_names:
-        return schema.tables
+        return schema.tables[:table_limit], mode, 0.0
 
     selected_table_names = set(matched_table_names)
     for table in schema.tables:
@@ -1057,8 +1165,25 @@ def _select_schema_tables_for_prompt(
     )
     selected_tables = [
         table for table in ranked_tables if table.name in selected_table_names
-    ][:MAX_SQL_GENERATION_SCHEMA_TABLES]
-    return selected_tables or schema.tables
+    ][:table_limit]
+    if not selected_tables:
+        return schema.tables[:table_limit], mode, 0.0
+    confidence = min(
+        1.0,
+        max(table_scores.get(table.name, 0) for table in selected_tables) / 3,
+    )
+    return selected_tables, mode, round(confidence, 4)
+
+
+def _schema_fits_full_prompt(schema: DatabaseSchemaMetadata) -> bool:
+    return (
+        len(schema.tables) <= FULL_SCHEMA_MAX_TABLES
+        and _schema_column_count(schema) <= FULL_SCHEMA_MAX_COLUMNS
+    )
+
+
+def _schema_column_count(schema: DatabaseSchemaMetadata) -> int:
+    return sum(len(table.columns) for table in schema.tables)
 
 
 def _select_routines_for_prompt(
