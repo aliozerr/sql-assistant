@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.api.routes.workspace_common import (
-    get_workspace_or_404,
+    get_workspace_for_member_or_404,
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
@@ -101,7 +101,7 @@ def create_workspace_invitation_endpoint(
 ) -> WorkspaceInvitationResponse:
     """Create a workspace invitation when the user can manage the workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
         created = create_workspace_invitation(
@@ -197,7 +197,7 @@ def list_workspace_invitations_endpoint(
 ) -> list[WorkspaceInvitationResponse]:
     """List invitations for a workspace admin."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:
@@ -221,7 +221,7 @@ def revoke_workspace_invitation_endpoint(
 ) -> WorkspaceInvitationResponse:
     """Revoke a pending workspace invitation."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:

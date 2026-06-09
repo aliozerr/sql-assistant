@@ -150,4 +150,4 @@ def test_get_workspace_metrics_summary_rejects_workspace_non_member(
         headers=auth_headers(second_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404

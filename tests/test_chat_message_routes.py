@@ -316,7 +316,7 @@ def test_list_chat_messages_rejects_workspace_non_member(client: TestClient) -> 
         headers=auth_headers(second_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_clear_chat_messages_deletes_session_messages_and_logs_audit(
@@ -358,7 +358,7 @@ def test_clear_chat_messages_rejects_workspace_non_member(client: TestClient) ->
         headers=auth_headers(second_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(

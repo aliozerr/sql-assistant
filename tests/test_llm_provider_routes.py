@@ -496,7 +496,7 @@ def test_create_llm_provider_connection_rejects_workspace_non_member(
         headers=auth_headers(second_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_test_llm_provider_connection_returns_result_and_audit_log(

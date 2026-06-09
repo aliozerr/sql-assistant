@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.api.routes.workspace_common import (
-    get_workspace_or_404,
+    get_workspace_for_member_or_404,
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
@@ -109,7 +109,7 @@ def get_user_chat_session_or_404(
 ) -> tuple[Workspace, ChatSession]:
     """Return a workspace and user-owned chat session or raise an HTTP error."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, user)
     try:
         chat_session = get_chat_session(session, user, workspace, chat_session_id)
     except WorkspaceAccessError as error:

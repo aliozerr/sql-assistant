@@ -496,4 +496,4 @@ def test_query_memory_candidates_require_workspace_access(
         headers=auth_headers(outsider_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404

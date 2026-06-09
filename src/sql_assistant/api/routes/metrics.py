@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from sql_assistant.api.routes.workspace_common import (
-    get_workspace_or_404,
+    get_workspace_for_member_or_404,
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
@@ -73,7 +73,7 @@ def get_workspace_metrics_summary_endpoint(
 ) -> WorkspaceMetricsSummaryResponse:
     """Return aggregate metrics for a workspace that the current user can administer."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:

@@ -125,7 +125,7 @@ def test_get_workspace_operational_status_rejects_workspace_non_member(
         headers=auth_headers(outsider_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def register_and_get_token(client: TestClient, email: str) -> str:

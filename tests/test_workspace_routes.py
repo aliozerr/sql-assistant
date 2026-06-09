@@ -316,7 +316,7 @@ def test_workspace_member_role_update_rejects_non_owner_actors(
 
     assert admin_response.status_code == 403
     assert member_response.status_code == 403
-    assert outsider_response.status_code == 403
+    assert outsider_response.status_code == 404
 
 
 def test_workspace_owner_cannot_assign_or_mutate_owner_role(
@@ -431,7 +431,7 @@ def test_workspace_member_removal_rejects_non_owner_actors(
     )
 
     assert admin_response.status_code == 403
-    assert outsider_response.status_code == 403
+    assert outsider_response.status_code == 404
     assert session.get(WorkspaceMember, member_membership.id) is not None
 
 
@@ -855,7 +855,7 @@ def test_workspace_invitation_rejects_non_member_creator(client: TestClient) -> 
         headers=auth_headers(outsider_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_workspace_invitation_rejects_non_member_list(client: TestClient) -> None:
@@ -873,7 +873,7 @@ def test_workspace_invitation_rejects_non_member_list(client: TestClient) -> Non
         headers=auth_headers(outsider_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_workspace_invitation_rejects_non_member_revoke(client: TestClient) -> None:
@@ -897,7 +897,7 @@ def test_workspace_invitation_rejects_non_member_revoke(client: TestClient) -> N
         headers=auth_headers(outsider_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_workspace_invitation_rejects_email_mismatch(client: TestClient) -> None:

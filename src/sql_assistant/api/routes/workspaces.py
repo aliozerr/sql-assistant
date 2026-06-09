@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from sql_assistant.api.routes.workspace_common import (
     get_user_workspace_role,
-    get_workspace_or_404,
+    get_workspace_for_member_or_404,
     raise_workspace_forbidden_error,
     to_workspace_response,
 )
@@ -92,7 +92,7 @@ def list_workspace_members_endpoint(
 ) -> list[WorkspaceMemberResponse]:
     """List workspace members for workspace admins."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         members = list_workspace_members(session, actor=current_user, workspace=workspace)
     except (WorkspaceAccessError, WorkspaceRoleError) as error:
@@ -114,7 +114,7 @@ def update_workspace_member_role_endpoint(
 ) -> WorkspaceMemberResponse:
     """Update a non-owner workspace member role as a workspace owner."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         member = update_workspace_member_role(
             session,
@@ -165,7 +165,7 @@ def remove_workspace_member_endpoint(
 ) -> None:
     """Remove a non-owner workspace member as a workspace owner."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         member = remove_workspace_member(
             session,
@@ -209,7 +209,7 @@ def delete_workspace_endpoint(
 ) -> None:
     """Delete a workspace when the current user is its owner."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         workspace_role = get_user_workspace_role(workspace, current_user)
     except ValueError as error:
