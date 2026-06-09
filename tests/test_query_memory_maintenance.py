@@ -10,11 +10,16 @@ from sqlalchemy.orm import Session, sessionmaker
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
-from sql_assistant.maintenance.query_memory import run_query_memory_embedding_backfill
+from sql_assistant.maintenance.query_memory import (
+    run_query_memory_embedding_backfill,
+    run_query_memory_review_recalculation,
+)
+from sql_assistant.platform.chat_message_feedback_service import upsert_chat_message_feedback
 from sql_assistant.platform.chat_message_service import create_chat_message
 from sql_assistant.platform.database_connection_service import create_database_connection
 from sql_assistant.platform.models import (
     AuditLog,
+    ChatMessageFeedbackRating,
     ChatMessageRole,
     DatabaseConnection,
     DatabaseProviderType,
@@ -123,6 +128,106 @@ def test_query_memory_embedding_backfill_command_is_bounded_and_recorded(
         "limit": 1,
         "maintenance_run_id": str(result.maintenance_run_id),
         "skipped": 0,
+    }
+
+
+def test_query_memory_review_recalculation_updates_bounded_metadata(
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", embedding_provider_type="fake")
+    user = create_user(session, email="owner@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Memory Ops")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Northwind",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name="northwind.sqlite",
+    )
+    first_candidate = _create_approved_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        question="Show revenue by country",
+        sql_hash="sql-hash-1",
+    )
+    second_candidate = _create_approved_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        question="Show revenue by category",
+        sql_hash="sql-hash-2",
+    )
+    assert first_candidate.assistant_message is not None
+    upsert_chat_message_feedback(
+        session,
+        user=user,
+        workspace=workspace,
+        chat_session=first_candidate.assistant_message.chat_session,
+        chat_message=first_candidate.assistant_message,
+        rating=ChatMessageFeedbackRating.NEGATIVE,
+        reason="wrong_data",
+    )
+    first_candidate.review_metadata_json = {
+        "recommendation": {"recommendation": "approve_candidate"},
+    }
+    second_candidate.review_metadata_json = {
+        "recommendation": {"recommendation": "approve_candidate"},
+    }
+    second_candidate.status = QueryMemoryCandidateStatus.CANDIDATE
+    now = datetime(2026, 6, 8, 12, 30, tzinfo=UTC)
+
+    result = run_query_memory_review_recalculation(
+        session,
+        workspace=workspace,
+        candidate_status=QueryMemoryCandidateStatus.APPROVED,
+        limit=1,
+        now=now,
+    )
+
+    assert result.inspected == 1
+    assert result.updated == 1
+    assert result.workspace_id == workspace.id
+    assert result.database_connection_id is None
+    assert result.candidate_status == QueryMemoryCandidateStatus.APPROVED
+    assert result.limit == 1
+    assert result.ran_at == now
+    session.refresh(first_candidate)
+    session.refresh(second_candidate)
+    first_health = first_candidate.review_metadata_json["health"]
+    first_recommendation = first_candidate.review_metadata_json["recommendation"]
+    assert isinstance(first_health, dict)
+    assert isinstance(first_recommendation, dict)
+    assert first_health["status"] == "negative_feedback"
+    assert first_recommendation["recommendation"] == "needs_review"
+    assert second_candidate.review_metadata_json == {
+        "recommendation": {"recommendation": "approve_candidate"},
+    }
+    maintenance_run = session.get(MaintenanceRun, result.maintenance_run_id)
+    assert maintenance_run is not None
+    assert maintenance_run.workspace_id == workspace.id
+    assert maintenance_run.task_name == "query_memory_review_recalculation"
+    assert maintenance_run.status == MaintenanceRunStatus.SUCCEEDED
+    assert maintenance_run.summary_json == {"inspected": 1, "updated": 1}
+    assert maintenance_run.metadata_json == {
+        "candidate_status": "approved",
+        "database_connection_id": None,
+        "limit": 1,
+    }
+    audit_log = session.scalar(
+        select(AuditLog).where(AuditLog.event_type == "query_memory_review.recalculated")
+    )
+    assert audit_log is not None
+    assert audit_log.metadata_json == {
+        "candidate_status": "approved",
+        "database_connection_id": None,
+        "inspected": 1,
+        "limit": 1,
+        "maintenance_run_id": str(result.maintenance_run_id),
+        "updated": 1,
     }
 
 

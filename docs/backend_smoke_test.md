@@ -316,6 +316,18 @@ Expected: the response includes `attempted`, `embedded`, `failed`, and `skipped`
 counts. Backfill is idempotent: already embedded records are skipped, and
 provider/configuration failures remain non-blocking.
 
+Recalculate bounded query memory review health and recommendations:
+
+```bash
+uv run sql-assistant-recalculate-query-memory --workspace-id $WORKSPACE_ID --status approved --limit 100
+```
+
+Expected: the command prints secretless JSON with `inspected`, `updated`,
+workspace id, optional database connection id, selected status, limit, and
+maintenance run id. It records a `query_memory_review_recalculation`
+maintenance run and a `query_memory_review.recalculated` audit event without
+raw prompts, provider keys, database credentials, or result rows.
+
 ## 10. Phase 4 Metadata Checks
 
 After asking at least one question, fetch messages:
