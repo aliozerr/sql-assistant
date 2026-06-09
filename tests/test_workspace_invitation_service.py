@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
-from sql_assistant.maintenance.invitations import cleanup_workspace_invitations
+from sql_assistant.maintenance.invitations import (
+    cleanup_workspace_invitations,
+)
+from sql_assistant.maintenance.invitations import (
+    main as invitations_main,
+)
 from sql_assistant.platform.models import (
     AuditLog,
     MaintenanceRun,
@@ -120,6 +125,38 @@ def test_cleanup_expired_workspace_invitations_revokes_only_pending_expired(
     assert second_result.workspace_counts == {}
 
 
+def test_cleanup_expired_workspace_invitations_uses_lifecycle_lock(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = create_user(session, email="owner@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=owner, name="Cleanup Lock")
+    now = datetime(2026, 6, 8, tzinfo=UTC)
+    create_workspace_invitation(
+        session,
+        workspace=workspace,
+        invited_by=owner,
+        email="expired@example.com",
+        role=WorkspaceRole.MEMBER,
+        now=now - timedelta(days=8),
+    )
+    lock_calls: list[tuple[UUID, str]] = []
+
+    def record_lock(lock_session: Session, workspace_id: UUID, email: str) -> None:
+        assert lock_session is session
+        lock_calls.append((workspace_id, email))
+
+    monkeypatch.setattr(
+        "sql_assistant.platform.workspace_invitation_service."
+        "_acquire_invitation_lifecycle_lock",
+        record_lock,
+    )
+
+    cleanup_expired_workspace_invitations(session, now=now)
+
+    assert lock_calls == [(workspace.id, "expired@example.com")]
+
+
 def test_cleanup_workspace_invitations_command_commits_and_audits(
     session: Session,
 ) -> None:
@@ -165,6 +202,11 @@ def test_cleanup_workspace_invitations_command_commits_and_audits(
         "workspace_count": 1,
     }
     assert maintenance_run.metadata_json == {"audit": True}
+
+
+def test_cleanup_workspace_invitations_cli_rejects_no_audit() -> None:
+    with pytest.raises(SystemExit):
+        invitations_main(["--no-audit"])
 
 
 def test_list_workspace_invitations_returns_only_active_pending(

@@ -197,14 +197,26 @@ def cleanup_expired_workspace_invitations(
     """Revoke expired pending invitations and return a bounded cleanup summary."""
 
     resolved_now = now or datetime.now(UTC)
-    statement = select(WorkspaceInvitation).where(
-        WorkspaceInvitation.accepted_at.is_(None),
-        WorkspaceInvitation.revoked_at.is_(None),
-        WorkspaceInvitation.expires_at <= resolved_now,
+    statement = (
+        select(WorkspaceInvitation)
+        .where(
+            WorkspaceInvitation.accepted_at.is_(None),
+            WorkspaceInvitation.revoked_at.is_(None),
+            WorkspaceInvitation.expires_at <= resolved_now,
+        )
+        .order_by(WorkspaceInvitation.workspace_id, WorkspaceInvitation.email)
     )
     expired_invitations = list(session.scalars(statement).all())
     workspace_counts: dict[UUID, int] = {}
     for invitation in expired_invitations:
+        _acquire_invitation_lifecycle_lock(session, invitation.workspace_id, invitation.email)
+        session.refresh(invitation)
+        if (
+            invitation.accepted_at is not None
+            or invitation.revoked_at is not None
+            or _as_utc_aware(invitation.expires_at) > _as_utc_aware(resolved_now)
+        ):
+            continue
         invitation.revoked_at = resolved_now
         workspace_counts[invitation.workspace_id] = (
             workspace_counts.get(invitation.workspace_id, 0) + 1

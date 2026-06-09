@@ -28,7 +28,6 @@ def cleanup_workspace_invitations(
     session: Session,
     *,
     now: datetime | None = None,
-    audit: bool = True,
     record_run: bool = True,
 ) -> WorkspaceInvitationCleanupResult:
     """Clean up expired invitations, write secretless audit summaries, and commit."""
@@ -38,13 +37,12 @@ def cleanup_workspace_invitations(
         maintenance_run = create_committed_maintenance_run(
             session,
             task_name=TASK_NAME,
-            metadata={"audit": audit},
+            metadata={"audit": True},
             now=now,
         )
     try:
         result = cleanup_expired_workspace_invitations(session, now=now)
-        if audit:
-            _audit_invitation_cleanup(session, result)
+        _audit_invitation_cleanup(session, result)
         if maintenance_run is not None:
             complete_maintenance_run(
                 session,
@@ -68,7 +66,7 @@ def cleanup_workspace_invitations(
             fail_committed_maintenance_run_after_rollback(
                 session,
                 maintenance_run.id,
-                summary={"audit": audit},
+                summary={"audit": True},
                 error_code="workspace_invitation_cleanup_failed",
                 error_message=str(error),
                 now=now,
@@ -85,15 +83,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Revoke expired pending SQL Assistant workspace invitations.",
     )
-    parser.add_argument(
-        "--no-audit",
-        action="store_true",
-        help="Skip workspace-scoped audit summary records.",
-    )
-    args = parser.parse_args(argv)
+    parser.parse_args(argv)
 
     with SessionLocal() as session:
-        result = cleanup_workspace_invitations(session, audit=not args.no_audit)
+        result = cleanup_workspace_invitations(session)
 
     print(
         json.dumps(
