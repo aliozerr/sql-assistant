@@ -11,6 +11,7 @@ and the latest product decisions.
 - `docs/phase_7_plan.md`
 - `docs/phase_8_plan.md`
 - `docs/vanna_style_platform_plan.tex`
+- `docs/cross_database_quality_plan.md`
 - Current project discussion around workspace administration, audit retention,
   product docs, evaluation, metrics, visualization, and MCP deferral
 
@@ -28,8 +29,10 @@ The next phases should move in this order:
 2. Add visualization through a bounded LLM visualization planner and safe UI
    rendering.
 3. Add usage metrics, token tracking, latency tracking, and evaluation dashboards.
-4. Harden workspace administration, production operations, and deployment.
-5. Keep MCP optional until exposing the product to external agents becomes an
+4. Measure cross-database correctness, memory benefit, and visualization
+   reliability against golden fixtures.
+5. Harden workspace administration, production operations, and deployment.
+6. Keep MCP optional until exposing the product to external agents becomes an
    explicit product goal.
 
 ## Roadmap Summary
@@ -40,6 +43,7 @@ The next phases should move in this order:
 | Phase 9 | LLM-guided visualization | Query results can produce validated chart specs and deterministic frontend charts. |
 | Phase 10 | Metrics and evaluation observability | Initial token, latency, operation status, provider/model, and benchmark metrics are visible. |
 | Phase 11 | Admin and operational hardening | Workspace management, retention scheduling, background jobs, and operational controls mature. |
+| Quality track | Cross-database benchmark hardening | Multiple sample databases measure SQL correctness, memory benefit, and chart reliability by model/provider. |
 | Phase 12 | Production deployment | The app can run safely on a VPS/cloud setup with backups, monitoring, and deployment docs. |
 | Optional later | MCP adapter | Backend capabilities can be exposed as tenant-aware tools if external agent access is needed. |
 
@@ -359,6 +363,14 @@ Use multiple levels:
 - Token visibility exists before broader production rollout.
 - Cost estimation stays deferred until explicit provider/model pricing
   configuration exists.
+
+### Cross-Database Quality Follow-Up
+
+`docs/cross_database_quality_plan.md` defines the deeper benchmark track for
+Northwind, Pagila/Sakila, Chinook, and optional later databases. That track
+should compare executed results rather than exact SQL text, measure memory
+uplift versus cold-start behavior, and report visualization success separately
+from SQL correctness.
 
 ## Phase 11: Admin And Operational Hardening
 

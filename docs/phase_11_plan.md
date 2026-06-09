@@ -156,6 +156,14 @@ Use several layers:
    - member views hide restricted actions
    - operational status renders bounded summaries
 
+5. Cross-database quality benchmarks
+   - Use `docs/cross_database_quality_plan.md` as the follow-up benchmark
+     contract.
+   - Compare executed results rather than exact generated SQL strings.
+   - Track correctness by database, model/provider, difficulty, memory
+     strategy, and visualization outcome.
+   - Keep benchmark storage and maintenance runs secretless and bounded.
+
 ## Acceptance Criteria
 
 - Workspace owners can manage members and invitations without manual database
@@ -168,6 +176,8 @@ Use several layers:
   data.
 - Frontend admin controls only appear for authorized roles.
 - Backend and frontend smoke docs include the new admin/operations checks.
+- The cross-database quality benchmark plan is ready to implement once the
+  operational foundations are stable.
 
 ## Suggested Slices
 
@@ -181,3 +191,5 @@ Use several layers:
 7. Add Workspace Settings admin UI improvements.
 8. Add operational status UI for admins.
 9. Update backend/frontend smoke docs and run full verification.
+10. Start cross-database benchmark fixtures from
+    `docs/cross_database_quality_plan.md`.
