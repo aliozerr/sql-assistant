@@ -352,6 +352,25 @@ class QueryMemoryEmbeddingBackfillResponse(BaseModel):
     skipped: int
 
 
+class MaintenanceRunStatusResponse(BaseModel):
+    """Secretless maintenance run fields returned to workspace admins."""
+
+    id: UUID
+    task_name: str
+    status: str
+    started_at: datetime
+    completed_at: datetime | None
+    summary: dict[str, object]
+    error_code: str | None
+
+
+class WorkspaceOperationalStatusResponse(BaseModel):
+    """Workspace operational status returned to administrators."""
+
+    workspace_id: UUID
+    maintenance_runs: list[MaintenanceRunStatusResponse]
+
+
 class LLMProviderConnectionCreateRequest(BaseModel):
     """Payload for creating a workspace-scoped LLM provider connection."""
 
