@@ -18,14 +18,17 @@ export function OperationalStatusPanel({
       <div className="section-heading">
         <div>
           <p className="eyebrow">Operations</p>
-          <h3>Workspace maintenance status</h3>
+          <h3>Recent maintenance jobs</h3>
         </div>
         <span>{isLoading ? "Loading" : `${maintenanceRuns.length} runs`}</span>
       </div>
 
       {error ? <p className="form-error">{error}</p> : null}
       {error === null && maintenanceRuns.length === 0 ? (
-        <p className="empty-state">No maintenance runs recorded yet.</p>
+        <p className="empty-state">
+          No workspace-scoped maintenance jobs recorded yet. Chat, LLM, and SQL
+          execution events are tracked in usage metrics instead.
+        </p>
       ) : null}
 
       {error === null && maintenanceRuns.length > 0 ? (

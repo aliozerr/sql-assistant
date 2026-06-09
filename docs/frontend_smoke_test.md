@@ -155,8 +155,8 @@ Expected:
    and failed event count.
 3. Confirm token usage, operation breakdown, status split, and provider/model
    comparison charts render from backend summary data.
-4. Confirm Workspace maintenance status renders recent maintenance runs or a
-   stable empty state.
+4. Confirm Recent maintenance jobs renders workspace-scoped maintenance runs or
+   a stable empty state that does not imply chat/LLM/query logs appear there.
 5. Ask a chat question, then revisit Metrics and confirm event counts or token
    totals update after refresh.
 6. Sign in as a non-admin member and revisit Metrics.
