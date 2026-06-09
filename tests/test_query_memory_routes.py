@@ -128,6 +128,8 @@ def seed_query_memory_candidate(
     email: str,
     workspace_id: str,
     database_connection_id: str,
+    question: str = "Show revenue by country",
+    sql_hash: str = "sql-hash-123",
 ) -> QueryMemoryCandidate:
     """Create a successful candidate memory for route tests."""
 
@@ -144,7 +146,7 @@ def seed_query_memory_candidate(
         user,
         workspace,
         chat_session,
-        "Show revenue by country",
+        question,
     )
     assistant_message = create_chat_message(
         session,
@@ -166,7 +168,7 @@ def seed_query_memory_candidate(
             "schema_hash": "schema-hash-123",
             "sql_generation": {
                 "sql": "SELECT country, SUM(revenue) FROM orders GROUP BY country",
-                "sql_hash": "sql-hash-123",
+                "sql_hash": sql_hash,
                 "confidence": 0.82,
                 "explanation": "Aggregates revenue by country.",
             },
@@ -190,6 +192,41 @@ def seed_query_memory_candidate(
     assert candidate is not None
     session.commit()
     return candidate
+
+
+def test_query_memory_candidates_endpoint_applies_limit(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    database_connection = create_database_connection(client, token, workspace["id"])
+    first_candidate = seed_query_memory_candidate(
+        session,
+        email="ada@example.com",
+        workspace_id=workspace["id"],
+        database_connection_id=database_connection["id"],
+        question="Show revenue by country",
+        sql_hash="sql-hash-1",
+    )
+    second_candidate = seed_query_memory_candidate(
+        session,
+        email="ada@example.com",
+        workspace_id=workspace["id"],
+        database_connection_id=database_connection["id"],
+        question="Show revenue by category",
+        sql_hash="sql-hash-2",
+    )
+
+    response = client.get(
+        f"/workspaces/{workspace['id']}/query-memory/candidates?limit=1",
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200, response.text
+    candidate_ids = [item["id"] for item in response.json()]
+    assert len(candidate_ids) == 1
+    assert candidate_ids[0] in {str(first_candidate.id), str(second_candidate.id)}
 
 
 def test_query_memory_candidate_review_flow(client: TestClient, session: Session) -> None:

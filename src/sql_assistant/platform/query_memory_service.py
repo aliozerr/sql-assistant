@@ -189,6 +189,7 @@ def list_query_memory_candidates(
     workspace: Workspace,
     database_connection: DatabaseConnection | None = None,
     candidate_status: QueryMemoryCandidateStatus | None = None,
+    limit: int | None = None,
 ) -> list[QueryMemoryCandidate]:
     """Return query memory candidates for a workspace, newest first."""
 
@@ -205,6 +206,8 @@ def list_query_memory_candidates(
         QueryMemoryCandidate.created_at.desc(),
         QueryMemoryCandidate.id.desc(),
     )
+    if limit is not None:
+        statement = statement.limit(limit)
     return list(session.scalars(statement).all())
 
 

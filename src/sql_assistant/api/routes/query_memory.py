@@ -48,6 +48,9 @@ from sql_assistant.platform.session_service import (
 
 router = APIRouter(prefix="/workspaces", tags=["query memory"])
 
+DEFAULT_QUERY_MEMORY_REVIEW_LIMIT = 100
+MAX_QUERY_MEMORY_REVIEW_LIMIT = 500
+
 
 def to_query_memory_candidate_response(
     candidate: QueryMemoryCandidate,
@@ -213,6 +216,10 @@ def list_query_memory_candidates_endpoint(
     database_connection_id: Annotated[UUID | None, Query()] = None,
     candidate_status: Annotated[QueryMemoryCandidateStatus | None, Query(alias="status")] = None,
     review_filter: Annotated[QueryMemoryReviewFilter | None, Query()] = None,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=MAX_QUERY_MEMORY_REVIEW_LIMIT),
+    ] = DEFAULT_QUERY_MEMORY_REVIEW_LIMIT,
 ) -> list[QueryMemoryCandidateResponse]:
     """List query memory candidates for a workspace review queue."""
 
@@ -238,6 +245,7 @@ def list_query_memory_candidates_endpoint(
         workspace,
         database_connection=database_connection,
         candidate_status=candidate_status,
+        limit=limit,
     )
     responses = [to_query_memory_candidate_response(candidate) for candidate in candidates]
     return filter_query_memory_review_queue(responses, review_filter)
