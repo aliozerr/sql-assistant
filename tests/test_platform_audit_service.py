@@ -55,6 +55,24 @@ def test_create_audit_log_defaults_to_empty_metadata(session: Session) -> None:
     assert audit_log.workspace is None
 
 
+def test_create_audit_log_redacts_secret_metadata(session: Session) -> None:
+    audit_log = create_audit_log(
+        session,
+        event_type="llm_provider.created",
+        metadata={
+            "api_key": "sk-secret",
+            "total_tokens": 42,
+            "nested": {"password": "database-secret"},
+            "long_text": "x" * 1200,
+        },
+    )
+
+    assert audit_log.metadata_json["api_key"] == "[redacted]"
+    assert audit_log.metadata_json["total_tokens"] == 42
+    assert audit_log.metadata_json["nested"] == {"password": "[redacted]"}
+    assert audit_log.metadata_json["long_text"] == f"{'x' * 997}..."
+
+
 def test_list_audit_logs_for_user_returns_user_events(session: Session) -> None:
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     other_user = create_user(session, email="grace@example.com", password="Correct-password1!")

@@ -112,6 +112,29 @@ def test_create_usage_event_keeps_unknown_usage_values_null(session: Session) ->
     assert usage_event.metadata_json == {}
 
 
+def test_create_usage_event_redacts_secret_metadata(session: Session) -> None:
+    user = create_user(session, email="grace@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Grace Analytics")
+
+    usage_event = create_usage_event(
+        session,
+        workspace=workspace,
+        operation_type=UsageOperationType.SQL_GENERATION,
+        status=UsageEventStatus.FAILED,
+        metadata={
+            "provider_type": "groq",
+            "access_token": "secret-token",
+            "result": [{"password": "database-secret", "total_tokens": 12}],
+        },
+    )
+
+    assert usage_event.metadata_json == {
+        "provider_type": "groq",
+        "access_token": "[redacted]",
+        "result": [{"password": "[redacted]", "total_tokens": 12}],
+    }
+
+
 def test_list_usage_events_for_workspace_returns_newest_events_only(session: Session) -> None:
     user = create_user(session, email="marie@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Marie Analytics")
