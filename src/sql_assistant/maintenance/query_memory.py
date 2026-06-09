@@ -17,7 +17,8 @@ from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.database_connection_service import get_database_connection
 from sql_assistant.platform.maintenance_run_service import (
     complete_maintenance_run,
-    create_maintenance_run,
+    create_committed_maintenance_run,
+    fail_committed_maintenance_run_after_rollback,
 )
 from sql_assistant.platform.models import (
     ChatMessageFeedback,
@@ -92,7 +93,7 @@ def run_query_memory_embedding_backfill(
         if database_connection is None:
             raise ValueError("Database connection was not found in the workspace.")
 
-    maintenance_run = create_maintenance_run(
+    maintenance_run = create_committed_maintenance_run(
         session,
         task_name=EMBEDDING_BACKFILL_TASK_NAME,
         workspace=workspace,
@@ -104,35 +105,48 @@ def run_query_memory_embedding_backfill(
         },
         now=resolved_now,
     )
-    result = backfill_query_memory_embeddings(
-        session,
-        workspace,
-        settings,
-        database_connection_id=database_connection_id,
-        limit=normalized_limit,
-    )
-    summary = _backfill_summary(result)
-    complete_maintenance_run(
-        session,
-        maintenance_run,
-        status=MaintenanceRunStatus.SUCCEEDED,
-        summary=summary,
-        now=resolved_now,
-    )
-    create_audit_log(
-        session,
-        event_type="query_memory_embeddings.backfilled",
-        workspace=workspace,
-        metadata={
-            **summary,
-            "database_connection_id": (
-                str(database_connection_id) if database_connection_id is not None else None
-            ),
-            "limit": normalized_limit,
-            "maintenance_run_id": str(maintenance_run.id),
-        },
-    )
-    session.commit()
+    try:
+        result = backfill_query_memory_embeddings(
+            session,
+            workspace,
+            settings,
+            database_connection_id=database_connection_id,
+            limit=normalized_limit,
+        )
+        summary = _backfill_summary(result)
+        complete_maintenance_run(
+            session,
+            maintenance_run,
+            status=MaintenanceRunStatus.SUCCEEDED,
+            summary=summary,
+            now=resolved_now,
+        )
+        create_audit_log(
+            session,
+            event_type="query_memory_embeddings.backfilled",
+            workspace=workspace,
+            metadata={
+                **summary,
+                "database_connection_id": (
+                    str(database_connection_id)
+                    if database_connection_id is not None
+                    else None
+                ),
+                "limit": normalized_limit,
+                "maintenance_run_id": str(maintenance_run.id),
+            },
+        )
+        session.commit()
+    except Exception as error:
+        fail_committed_maintenance_run_after_rollback(
+            session,
+            maintenance_run.id,
+            summary={"limit": normalized_limit},
+            error_code="query_memory_embedding_backfill_failed",
+            error_message=str(error),
+            now=resolved_now,
+        )
+        raise
     return QueryMemoryEmbeddingBackfillCommandResult(
         backfill=result,
         workspace_id=workspace.id,
@@ -168,7 +182,7 @@ def run_query_memory_review_recalculation(
         if database_connection is None:
             raise ValueError("Database connection was not found in the workspace.")
 
-    maintenance_run = create_maintenance_run(
+    maintenance_run = create_committed_maintenance_run(
         session,
         task_name=REVIEW_RECALCULATION_TASK_NAME,
         workspace=workspace,
@@ -181,48 +195,63 @@ def run_query_memory_review_recalculation(
         },
         now=resolved_now,
     )
-    candidates = _list_query_memory_candidates_for_recalculation(
-        session,
-        workspace,
-        database_connection_id=database_connection_id,
-        candidate_status=candidate_status,
-        limit=normalized_limit,
-    )
-    updated_count = 0
-    for candidate in candidates:
-        feedback_summary = _build_feedback_summary(candidate)
-        recalculated_metadata = build_query_memory_review_metadata(
-            candidate,
-            feedback_summary=feedback_summary,
+    try:
+        candidates = _list_query_memory_candidates_for_recalculation(
+            session,
+            workspace,
+            database_connection_id=database_connection_id,
+            candidate_status=candidate_status,
+            limit=normalized_limit,
         )
-        if candidate.review_metadata_json != recalculated_metadata:
-            candidate.review_metadata_json = recalculated_metadata
-            session.add(candidate)
-            updated_count += 1
+        updated_count = 0
+        for candidate in candidates:
+            feedback_summary = _build_feedback_summary(candidate)
+            recalculated_metadata = build_query_memory_review_metadata(
+                candidate,
+                feedback_summary=feedback_summary,
+            )
+            if candidate.review_metadata_json != recalculated_metadata:
+                candidate.review_metadata_json = recalculated_metadata
+                session.add(candidate)
+                updated_count += 1
 
-    summary: dict[str, object] = {"inspected": len(candidates), "updated": updated_count}
-    complete_maintenance_run(
-        session,
-        maintenance_run,
-        status=MaintenanceRunStatus.SUCCEEDED,
-        summary=summary,
-        now=resolved_now,
-    )
-    create_audit_log(
-        session,
-        event_type="query_memory_review.recalculated",
-        workspace=workspace,
-        metadata={
-            **summary,
-            "candidate_status": candidate_status.value if candidate_status is not None else None,
-            "database_connection_id": (
-                str(database_connection_id) if database_connection_id is not None else None
-            ),
-            "limit": normalized_limit,
-            "maintenance_run_id": str(maintenance_run.id),
-        },
-    )
-    session.commit()
+        summary: dict[str, object] = {"inspected": len(candidates), "updated": updated_count}
+        complete_maintenance_run(
+            session,
+            maintenance_run,
+            status=MaintenanceRunStatus.SUCCEEDED,
+            summary=summary,
+            now=resolved_now,
+        )
+        create_audit_log(
+            session,
+            event_type="query_memory_review.recalculated",
+            workspace=workspace,
+            metadata={
+                **summary,
+                "candidate_status": (
+                    candidate_status.value if candidate_status is not None else None
+                ),
+                "database_connection_id": (
+                    str(database_connection_id)
+                    if database_connection_id is not None
+                    else None
+                ),
+                "limit": normalized_limit,
+                "maintenance_run_id": str(maintenance_run.id),
+            },
+        )
+        session.commit()
+    except Exception as error:
+        fail_committed_maintenance_run_after_rollback(
+            session,
+            maintenance_run.id,
+            summary={"limit": normalized_limit},
+            error_code="query_memory_review_recalculation_failed",
+            error_message=str(error),
+            now=resolved_now,
+        )
+        raise
     return QueryMemoryReviewRecalculationCommandResult(
         inspected=len(candidates),
         updated=updated_count,

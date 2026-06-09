@@ -39,6 +39,29 @@ def create_maintenance_run(
     return maintenance_run
 
 
+def create_committed_maintenance_run(
+    session: Session,
+    *,
+    task_name: str,
+    workspace: Workspace | None = None,
+    user: User | None = None,
+    metadata: dict[str, object] | None = None,
+    now: datetime | None = None,
+) -> MaintenanceRun:
+    """Create and commit a running maintenance status before doing work."""
+
+    maintenance_run = create_maintenance_run(
+        session,
+        task_name=task_name,
+        workspace=workspace,
+        user=user,
+        metadata=metadata,
+        now=now,
+    )
+    session.commit()
+    return maintenance_run
+
+
 def complete_maintenance_run(
     session: Session,
     maintenance_run: MaintenanceRun,
@@ -60,6 +83,34 @@ def complete_maintenance_run(
     maintenance_run.error_message = _truncate_error_message(error_message)
     session.add(maintenance_run)
     session.flush()
+    return maintenance_run
+
+
+def fail_committed_maintenance_run_after_rollback(
+    session: Session,
+    maintenance_run_id: object,
+    *,
+    summary: dict[str, object] | None = None,
+    error_code: str,
+    error_message: str | None = None,
+    now: datetime | None = None,
+) -> MaintenanceRun | None:
+    """Rollback failed work and commit a failed maintenance status if it exists."""
+
+    session.rollback()
+    maintenance_run = session.get(MaintenanceRun, maintenance_run_id)
+    if maintenance_run is None:
+        return None
+    complete_maintenance_run(
+        session,
+        maintenance_run,
+        status=MaintenanceRunStatus.FAILED,
+        summary=summary,
+        error_code=error_code,
+        error_message=error_message,
+        now=now,
+    )
+    session.commit()
     return maintenance_run
 
 

@@ -131,6 +131,44 @@ def test_query_memory_embedding_backfill_command_is_bounded_and_recorded(
     }
 
 
+def test_query_memory_embedding_backfill_records_failed_run_after_work_error(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", embedding_provider_type="fake")
+    user = create_user(session, email="owner@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Memory Ops")
+    now = datetime(2026, 6, 8, 12, 5, tzinfo=UTC)
+
+    def fail_backfill(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("embedding provider unavailable")
+
+    monkeypatch.setattr(
+        "sql_assistant.maintenance.query_memory.backfill_query_memory_embeddings",
+        fail_backfill,
+    )
+
+    with pytest.raises(RuntimeError, match="embedding provider unavailable"):
+        run_query_memory_embedding_backfill(
+            session,
+            settings=settings,
+            workspace=workspace,
+            limit=1,
+            now=now,
+        )
+
+    maintenance_runs = list(session.scalars(select(MaintenanceRun)))
+    assert len(maintenance_runs) == 1
+    maintenance_run = maintenance_runs[0]
+    assert maintenance_run.workspace_id == workspace.id
+    assert maintenance_run.task_name == "query_memory_embedding_backfill"
+    assert maintenance_run.status == MaintenanceRunStatus.FAILED
+    assert maintenance_run.completed_at == now.replace(tzinfo=None)
+    assert maintenance_run.summary_json == {"limit": 1}
+    assert maintenance_run.error_code == "query_memory_embedding_backfill_failed"
+    assert maintenance_run.error_message == "embedding provider unavailable"
+
+
 def test_query_memory_review_recalculation_updates_bounded_metadata(
     session: Session,
 ) -> None:

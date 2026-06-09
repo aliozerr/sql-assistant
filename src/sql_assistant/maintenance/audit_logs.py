@@ -14,7 +14,8 @@ from sql_assistant.db.session import SessionLocal
 from sql_assistant.platform.audit_service import prune_old_audit_logs
 from sql_assistant.platform.maintenance_run_service import (
     complete_maintenance_run,
-    create_maintenance_run,
+    create_committed_maintenance_run,
+    fail_committed_maintenance_run_after_rollback,
 )
 from sql_assistant.platform.models import MaintenanceRunStatus
 
@@ -40,25 +41,36 @@ def prune_audit_logs(
     """Prune expired audit logs and commit the transaction."""
 
     resolved_now = now or datetime.now(UTC)
-    maintenance_run = create_maintenance_run(
+    maintenance_run = create_committed_maintenance_run(
         session,
         task_name=TASK_NAME,
         metadata={"retention_days": retention_days},
         now=resolved_now,
     )
-    deleted_count = prune_old_audit_logs(
-        session,
-        retention_days=retention_days,
-        now=resolved_now,
-    )
-    complete_maintenance_run(
-        session,
-        maintenance_run,
-        status=MaintenanceRunStatus.SUCCEEDED,
-        summary={"deleted_count": deleted_count},
-        now=resolved_now,
-    )
-    session.commit()
+    try:
+        deleted_count = prune_old_audit_logs(
+            session,
+            retention_days=retention_days,
+            now=resolved_now,
+        )
+        complete_maintenance_run(
+            session,
+            maintenance_run,
+            status=MaintenanceRunStatus.SUCCEEDED,
+            summary={"deleted_count": deleted_count},
+            now=resolved_now,
+        )
+        session.commit()
+    except Exception as error:
+        fail_committed_maintenance_run_after_rollback(
+            session,
+            maintenance_run.id,
+            summary={"retention_days": retention_days},
+            error_code="audit_log_prune_failed",
+            error_message=str(error),
+            now=resolved_now,
+        )
+        raise
     return AuditLogPruneResult(
         deleted_count=deleted_count,
         retention_days=retention_days,

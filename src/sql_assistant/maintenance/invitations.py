@@ -11,7 +11,8 @@ from sql_assistant.db.session import SessionLocal
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.maintenance_run_service import (
     complete_maintenance_run,
-    create_maintenance_run,
+    create_committed_maintenance_run,
+    fail_committed_maintenance_run_after_rollback,
 )
 from sql_assistant.platform.models import MaintenanceRunStatus
 from sql_assistant.platform.service import get_workspace_by_id
@@ -34,33 +35,47 @@ def cleanup_workspace_invitations(
 
     maintenance_run = None
     if record_run:
-        maintenance_run = create_maintenance_run(
+        maintenance_run = create_committed_maintenance_run(
             session,
             task_name=TASK_NAME,
             metadata={"audit": audit},
             now=now,
         )
-    result = cleanup_expired_workspace_invitations(session, now=now)
-    if audit:
-        _audit_invitation_cleanup(session, result)
-    if maintenance_run is not None:
-        complete_maintenance_run(
-            session,
-            maintenance_run,
-            status=MaintenanceRunStatus.SUCCEEDED,
-            summary={
-                "revoked_count": result.revoked_count,
-                "workspace_count": len(result.workspace_counts),
-            },
-            now=result.cleaned_at,
-        )
-        result = WorkspaceInvitationCleanupResult(
-            revoked_count=result.revoked_count,
-            workspace_counts=result.workspace_counts,
-            cleaned_at=result.cleaned_at,
-            maintenance_run_id=maintenance_run.id,
-        )
-    session.commit()
+    try:
+        result = cleanup_expired_workspace_invitations(session, now=now)
+        if audit:
+            _audit_invitation_cleanup(session, result)
+        if maintenance_run is not None:
+            complete_maintenance_run(
+                session,
+                maintenance_run,
+                status=MaintenanceRunStatus.SUCCEEDED,
+                summary={
+                    "revoked_count": result.revoked_count,
+                    "workspace_count": len(result.workspace_counts),
+                },
+                now=result.cleaned_at,
+            )
+            result = WorkspaceInvitationCleanupResult(
+                revoked_count=result.revoked_count,
+                workspace_counts=result.workspace_counts,
+                cleaned_at=result.cleaned_at,
+                maintenance_run_id=maintenance_run.id,
+            )
+        session.commit()
+    except Exception as error:
+        if maintenance_run is not None:
+            fail_committed_maintenance_run_after_rollback(
+                session,
+                maintenance_run.id,
+                summary={"audit": audit},
+                error_code="workspace_invitation_cleanup_failed",
+                error_message=str(error),
+                now=now,
+            )
+        else:
+            session.rollback()
+        raise
     return result
 
 

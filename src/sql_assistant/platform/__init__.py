@@ -57,7 +57,9 @@ from sql_assistant.platform.llm_provider_test_service import (
 )
 from sql_assistant.platform.maintenance_run_service import (
     complete_maintenance_run,
+    create_committed_maintenance_run,
     create_maintenance_run,
+    fail_committed_maintenance_run_after_rollback,
     list_maintenance_runs_for_workspace,
 )
 from sql_assistant.platform.metrics_service import get_workspace_metrics_summary
@@ -163,6 +165,7 @@ __all__ = [
     "check_database_connection",
     "check_llm_provider_connection",
     "complete_maintenance_run",
+    "create_committed_maintenance_run",
     "create_audit_log",
     "create_database_connection",
     "create_evaluation_run",
@@ -176,6 +179,7 @@ __all__ = [
     "decrypt_llm_provider_api_key",
     "discover_database_routines",
     "discover_database_schema",
+    "fail_committed_maintenance_run_after_rollback",
     "get_database_connection",
     "get_database_connection_by_name",
     "get_llm_provider_connection",

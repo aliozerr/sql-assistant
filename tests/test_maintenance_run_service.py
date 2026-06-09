@@ -4,17 +4,19 @@ from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
 from sql_assistant.platform.maintenance_run_service import (
     complete_maintenance_run,
+    create_committed_maintenance_run,
     create_maintenance_run,
+    fail_committed_maintenance_run_after_rollback,
     list_maintenance_runs_for_workspace,
 )
-from sql_assistant.platform.models import MaintenanceRunStatus
+from sql_assistant.platform.models import MaintenanceRun, MaintenanceRunStatus
 from sql_assistant.platform.service import create_workspace
 
 
@@ -91,6 +93,40 @@ def test_complete_maintenance_run_rejects_running_final_status(session: Session)
             maintenance_run,
             status=MaintenanceRunStatus.RUNNING,
         )
+
+
+def test_fail_committed_maintenance_run_after_rollback_persists_failed_status(
+    session: Session,
+) -> None:
+    started_at = datetime(2026, 6, 8, 10, 0, tzinfo=UTC)
+    completed_at = started_at + timedelta(minutes=1)
+    maintenance_run = create_committed_maintenance_run(
+        session,
+        task_name="query_memory_embedding_backfill",
+        metadata={"limit": 25},
+        now=started_at,
+    )
+    maintenance_run_id = maintenance_run.id
+
+    create_maintenance_run(session, task_name="uncommitted-child")
+
+    failed_run = fail_committed_maintenance_run_after_rollback(
+        session,
+        maintenance_run_id,
+        summary={"limit": 25},
+        error_code="provider_unavailable",
+        error_message="provider exploded",
+        now=completed_at,
+    )
+
+    assert failed_run is not None
+    assert failed_run.status == MaintenanceRunStatus.FAILED
+    assert failed_run.completed_at == completed_at.replace(tzinfo=None)
+    assert failed_run.summary_json == {"limit": 25}
+    assert failed_run.error_code == "provider_unavailable"
+    assert failed_run.error_message == "provider exploded"
+    assert session.get(MaintenanceRun, maintenance_run_id) is not None
+    assert len(session.scalars(select(MaintenanceRun)).all()) == 1
 
 
 def test_list_maintenance_runs_for_workspace_returns_newest_first(

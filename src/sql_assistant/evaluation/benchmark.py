@@ -25,7 +25,8 @@ from sql_assistant.evaluation.query_memory import (
 from sql_assistant.platform.evaluation_run_service import create_evaluation_run
 from sql_assistant.platform.maintenance_run_service import (
     complete_maintenance_run,
-    create_maintenance_run,
+    create_committed_maintenance_run,
+    fail_committed_maintenance_run_after_rollback,
 )
 from sql_assistant.platform.models import MaintenanceRunStatus
 from sql_assistant.platform.service import get_workspace_by_id
@@ -99,7 +100,7 @@ def store_local_benchmark_report(
     if workspace is None:
         raise ValueError("Workspace was not found.")
     resolved_now = datetime.now(UTC)
-    maintenance_run = create_maintenance_run(
+    maintenance_run = create_committed_maintenance_run(
         session,
         task_name=TASK_NAME,
         workspace=workspace,
@@ -110,32 +111,47 @@ def store_local_benchmark_report(
         },
         now=resolved_now,
     )
-    evaluation_run = create_evaluation_run(
-        session,
-        workspace=workspace,
-        name=name,
-        benchmark_type=str(report["benchmark_type"]),
-        dataset_name=str(report["dataset_name"]),
-        provider_type=_optional_string(report.get("provider_type")),
-        model=_optional_string(report.get("model")),
-        status=str(report["status"]),
-        summary=_dict_value(report["summary"]),
-        report=_dict_value(report),
-    )
-    session.flush()
-    complete_maintenance_run(
-        session,
-        maintenance_run,
-        status=_maintenance_status(str(report["status"])),
-        summary={
-            "benchmark_type": str(report["benchmark_type"]),
-            "dataset_name": str(report["dataset_name"]),
-            "evaluation_run_id": str(evaluation_run.id),
-            "status": str(report["status"]),
-        },
-        now=resolved_now,
-    )
-    session.commit()
+    try:
+        evaluation_run = create_evaluation_run(
+            session,
+            workspace=workspace,
+            name=name,
+            benchmark_type=str(report["benchmark_type"]),
+            dataset_name=str(report["dataset_name"]),
+            provider_type=_optional_string(report.get("provider_type")),
+            model=_optional_string(report.get("model")),
+            status=str(report["status"]),
+            summary=_dict_value(report["summary"]),
+            report=_dict_value(report),
+        )
+        session.flush()
+        complete_maintenance_run(
+            session,
+            maintenance_run,
+            status=_maintenance_status(str(report["status"])),
+            summary={
+                "benchmark_type": str(report["benchmark_type"]),
+                "dataset_name": str(report["dataset_name"]),
+                "evaluation_run_id": str(evaluation_run.id),
+                "status": str(report["status"]),
+            },
+            now=resolved_now,
+        )
+        session.commit()
+    except Exception as error:
+        fail_committed_maintenance_run_after_rollback(
+            session,
+            maintenance_run.id,
+            summary={
+                "benchmark_type": str(report.get("benchmark_type")),
+                "dataset_name": str(report.get("dataset_name")),
+                "name": name,
+            },
+            error_code="local_benchmark_store_failed",
+            error_message=str(error),
+            now=resolved_now,
+        )
+        raise
     return StoredLocalBenchmarkReport(
         evaluation_run_id=evaluation_run.id,
         maintenance_run_id=maintenance_run.id,
