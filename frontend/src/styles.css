@@ -3064,6 +3064,89 @@ h3 {
   text-align: right;
 }
 
+.operations-section {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.operations-run-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.operations-run-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.operations-run-card div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.operations-run-card strong,
+.operations-run-card small,
+.operations-run-card p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operations-run-card strong {
+  color: var(--text);
+  font-size: 0.94rem;
+  font-weight: 850;
+}
+
+.operations-run-card small,
+.operations-run-card p {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.operations-run-card p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.operations-status-badge {
+  align-self: start;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.operations-status-badge.succeeded {
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.operations-status-badge.failed {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.operations-status-badge.skipped {
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
 .chat-result-panel {
   display: grid;
   gap: 10px;

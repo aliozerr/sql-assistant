@@ -133,6 +133,21 @@ export type WorkspaceMetricsSummary = {
   daily_usage: MetricsDailyUsage[];
 };
 
+export type MaintenanceRunStatus = {
+  id: string;
+  task_name: string;
+  status: "succeeded" | "failed" | "skipped" | "running";
+  started_at: string;
+  completed_at: string | null;
+  summary: Record<string, unknown>;
+  error_code: string | null;
+};
+
+export type WorkspaceOperationalStatus = {
+  workspace_id: string;
+  maintenance_runs: MaintenanceRunStatus[];
+};
+
 export type ChatSession = {
   id: string;
   workspace_id: string;

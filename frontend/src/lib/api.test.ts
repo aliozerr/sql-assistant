@@ -21,6 +21,7 @@ import {
   getApiErrorMessage,
   getChatSession,
   getWorkspaceMetricsSummary,
+  getWorkspaceOperationalStatus,
   getWorkspaceInvitation,
   listChatMessages,
   listChatSessions,
@@ -236,6 +237,28 @@ describe("workspace and connection requests", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/workspaces/workspace-1/metrics/summary",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("gets workspace operational status with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ workspace_id: "workspace-1", maintenance_runs: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getWorkspaceOperationalStatus("token-123", "workspace-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/operations/status",
       {
         headers: {
           "Content-Type": "application/json",

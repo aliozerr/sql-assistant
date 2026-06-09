@@ -21,6 +21,7 @@ import type {
   User,
   Workspace,
   WorkspaceMetricsSummary,
+  WorkspaceOperationalStatus,
   WorkspaceInvitation,
   WorkspaceInvitationAcceptResponse,
   WorkspaceInvitationPublic,
@@ -188,6 +189,15 @@ export function getWorkspaceMetricsSummary(
   workspaceId: string,
 ): Promise<WorkspaceMetricsSummary> {
   return request<WorkspaceMetricsSummary>(`/workspaces/${workspaceId}/metrics/summary`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function getWorkspaceOperationalStatus(
+  accessToken: string,
+  workspaceId: string,
+): Promise<WorkspaceOperationalStatus> {
+  return request<WorkspaceOperationalStatus>(`/workspaces/${workspaceId}/operations/status`, {
     headers: authHeaders(accessToken),
   });
 }

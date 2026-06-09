@@ -32,6 +32,7 @@ import { ChatSessionShell } from "./ChatSessionShell";
 import { ConnectionList } from "./ConnectionList";
 import { MemoryReviewPanel } from "./MemoryReviewPanel";
 import { MetricsDashboard } from "./MetricsDashboard";
+import { OperationalStatusPanel } from "./OperationalStatusPanel";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
 import { WorkspaceAccessPanel } from "./WorkspaceAccessPanel";
 import {
@@ -53,6 +54,7 @@ import {
   getWorkspaceInvitation,
   getProviderCapabilities,
   getWorkspaceMetricsSummary,
+  getWorkspaceOperationalStatus,
   listChatMessages,
   listChatSessions,
   listDatabaseConnections,
@@ -91,6 +93,7 @@ import type {
   QueryMemoryCandidateStatus,
   Workspace,
   WorkspaceMetricsSummary,
+  WorkspaceOperationalStatus,
   WorkspaceInvitation,
   WorkspaceInvitationPublic,
   WorkspaceInvitationRole,
@@ -467,6 +470,10 @@ function Dashboard({
   const [metricsSummary, setMetricsSummary] = useState<WorkspaceMetricsSummary | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
+  const [operationalStatus, setOperationalStatus] =
+    useState<WorkspaceOperationalStatus | null>(null);
+  const [operationalStatusError, setOperationalStatusError] = useState<string | null>(null);
+  const [isLoadingOperationalStatus, setIsLoadingOperationalStatus] = useState(false);
   const [queryMemoryCandidates, setQueryMemoryCandidates] = useState<QueryMemoryCandidate[]>([]);
   const [queryMemoryError, setQueryMemoryError] = useState<string | null>(null);
   const [isLoadingQueryMemory, setIsLoadingQueryMemory] = useState(false);
@@ -610,6 +617,9 @@ function Dashboard({
     setMetricsSummary(null);
     setMetricsError(null);
     setIsLoadingMetrics(false);
+    setOperationalStatus(null);
+    setOperationalStatusError(null);
+    setIsLoadingOperationalStatus(false);
     setQueryMemoryCandidates([]);
     setQueryMemoryError(null);
     setIsLoadingQueryMemory(false);
@@ -1356,6 +1366,57 @@ function Dashboard({
     }
 
     void loadMetrics(selectedWorkspace);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeSection, authState.accessToken, canManageSelectedWorkspace, selectedWorkspace]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadOperationalStatus(workspace: Workspace): Promise<void> {
+      setOperationalStatusError(null);
+      setIsLoadingOperationalStatus(true);
+
+      try {
+        const status = await withAuthenticatedSession((accessToken) =>
+          getWorkspaceOperationalStatus(accessToken, workspace.id),
+        );
+        if (!isMounted) {
+          return;
+        }
+        setOperationalStatus(status);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setOperationalStatus(null);
+        setOperationalStatusError(
+          error instanceof ApiError ? error.message : "Could not load operational status.",
+        );
+      } finally {
+        if (isMounted) {
+          setIsLoadingOperationalStatus(false);
+        }
+      }
+    }
+
+    if (
+      activeSection !== "metrics" ||
+      selectedWorkspace === null ||
+      !canManageSelectedWorkspace
+    ) {
+      if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+        setOperationalStatus(null);
+        setOperationalStatusError(null);
+      }
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadOperationalStatus(selectedWorkspace);
 
     return () => {
       isMounted = false;
@@ -2756,11 +2817,18 @@ function Dashboard({
           !canManageSelectedWorkspace ? (
             <AccessNotice message="Workspace admin access is required to review workspace metrics." />
           ) : (
-            <MetricsDashboard
-              error={metricsError}
-              isLoading={isLoadingMetrics}
-              summary={metricsSummary}
-            />
+            <>
+              <MetricsDashboard
+                error={metricsError}
+                isLoading={isLoadingMetrics}
+                summary={metricsSummary}
+              />
+              <OperationalStatusPanel
+                error={operationalStatusError}
+                isLoading={isLoadingOperationalStatus}
+                status={operationalStatus}
+              />
+            </>
           )
         ) : null}
 
