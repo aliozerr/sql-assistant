@@ -533,8 +533,8 @@ def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
         (
             '{"sql":"SELECT country FROM missing_orders","confidence":0.8,'
             '"explanation":"Lists countries."}',
-            "execution_failed",
-            "execution_failed",
+            "schema_context_failed",
+            "schema_context_retry",
         ),
     ],
 )
@@ -590,7 +590,8 @@ def test_run_sql_pipeline_skeleton_records_failed_sql_generation_usage_events(
     event_by_operation = {event.operation_type: event for event in usage_events}
     sql_event = event_by_operation[UsageOperationType.SQL_GENERATION]
     assert result.metadata["query_pipeline_status"] == expected_status
-    assert len(usage_events) == 2
+    expected_usage_event_count = 3 if expected_status == "schema_context_failed" else 2
+    assert len(usage_events) == expected_usage_event_count
     assert sql_event.status == UsageEventStatus.FAILED
     assert sql_event.error_code == expected_error_code
     assert sql_event.input_tokens == 10
@@ -898,7 +899,20 @@ def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(
         session,
         workspace,
         database_connection,
-        schema=DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+        schema=DatabaseSchemaMetadata(
+            tables=[
+                DatabaseTableMetadata(
+                    name="orders",
+                    columns=[
+                        DatabaseColumnMetadata(
+                            name="country",
+                            data_type="TEXT",
+                            is_nullable=True,
+                        )
+                    ],
+                )
+            ]
+        ),
     )
 
     def fake_send_chat(
