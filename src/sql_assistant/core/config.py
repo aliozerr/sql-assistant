@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     visualization_planner_llm_enabled: bool = True
     visualization_planner_max_result_rows: int = Field(default=5, ge=0)
     visualization_planner_max_tokens: int = Field(default=300, gt=0)
-    visualization_planner_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    visualization_planner_timeout_seconds: float = Field(default=20.0, gt=0, le=30)
 
     @model_validator(mode="after")
     def require_non_default_secrets_outside_development(self) -> Self:
