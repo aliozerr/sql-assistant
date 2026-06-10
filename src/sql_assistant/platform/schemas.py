@@ -243,6 +243,8 @@ class MetricsTotalsResponse(BaseModel):
     skipped_count: int
     success_rate: float | None
     average_duration_ms: float | None
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
     input_tokens: int | None
     output_tokens: int | None
     total_tokens: int | None
@@ -264,6 +266,8 @@ class MetricsOperationSummaryResponse(BaseModel):
     failed_count: int
     skipped_count: int
     average_duration_ms: float | None
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
     total_tokens: int | None
 
 
@@ -274,6 +278,8 @@ class MetricsModelSummaryResponse(BaseModel):
     model: str | None
     event_count: int
     average_duration_ms: float | None
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
     total_tokens: int | None
 
 

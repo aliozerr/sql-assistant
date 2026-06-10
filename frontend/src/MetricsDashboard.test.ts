@@ -12,6 +12,8 @@ const summary: WorkspaceMetricsSummary = {
     skipped_count: 0,
     success_rate: 0.66,
     average_duration_ms: 120,
+    p50_duration_ms: 120,
+    p95_duration_ms: 120,
     input_tokens: 100,
     output_tokens: 40,
     total_tokens: 140,

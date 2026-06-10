@@ -56,7 +56,10 @@ export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboard
           <div className="metrics-card-grid" aria-label="Metrics totals">
             <MetricCard label="Success rate" value={formatPercent(totals?.success_rate)} />
             <MetricCard label="Total tokens" value={formatInteger(totals?.total_tokens)} />
-            <MetricCard label="Avg latency" value={formatDuration(totals?.average_duration_ms)} />
+            <MetricCard
+              label="Avg event latency"
+              value={formatDuration(totals?.average_duration_ms)}
+            />
             <MetricCard label="Failed events" value={formatInteger(totals?.failed_count)} />
           </div>
 
@@ -104,6 +107,25 @@ export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboard
                     <Bar dataKey="event_count" fill={METRIC_COLORS[0]} radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
+              </div>
+              <div className="metrics-model-list" aria-label="Operation latency percentiles">
+                {operationSummaries.length === 0 ? (
+                  <p className="empty-state">No operation usage yet.</p>
+                ) : null}
+                {operationSummaries.map((operationSummary) => (
+                  <div
+                    className="metrics-model-row metrics-operation-row"
+                    key={operationSummary.operation_type}
+                  >
+                    <div>
+                      <strong>{operationSummary.operation_type}</strong>
+                      <small>{operationSummary.event_count} events</small>
+                    </div>
+                    <span>avg {formatDuration(operationSummary.average_duration_ms)}</span>
+                    <span>p50 {formatDuration(operationSummary.p50_duration_ms)}</span>
+                    <span>p95 {formatDuration(operationSummary.p95_duration_ms)}</span>
+                  </div>
+                ))}
               </div>
             </article>
 

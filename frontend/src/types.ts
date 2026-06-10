@@ -99,6 +99,8 @@ export type MetricsTotals = {
   skipped_count: number;
   success_rate: number | null;
   average_duration_ms: number | null;
+  p50_duration_ms: number | null;
+  p95_duration_ms: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
   total_tokens: number | null;
@@ -116,6 +118,8 @@ export type MetricsOperationSummary = {
   failed_count: number;
   skipped_count: number;
   average_duration_ms: number | null;
+  p50_duration_ms: number | null;
+  p95_duration_ms: number | null;
   total_tokens: number | null;
 };
 
@@ -124,6 +128,8 @@ export type MetricsModelSummary = {
   model: string | null;
   event_count: number;
   average_duration_ms: number | null;
+  p50_duration_ms: number | null;
+  p95_duration_ms: number | null;
   total_tokens: number | null;
 };
 

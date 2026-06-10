@@ -82,6 +82,8 @@ def test_get_workspace_metrics_summary_aggregates_secretless_usage_events(
     assert summary.totals.skipped_count == 1
     assert summary.totals.success_rate == 0.3333
     assert summary.totals.average_duration_ms == 150.0
+    assert summary.totals.p50_duration_ms == 150.0
+    assert summary.totals.p95_duration_ms == 195.0
     assert summary.totals.input_tokens == 100
     assert summary.totals.output_tokens == 25
     assert summary.totals.total_tokens == 175
@@ -95,6 +97,13 @@ def test_get_workspace_metrics_summary_aggregates_secretless_usage_events(
         ("embedding", 1),
         ("sql_generation", 1),
     ]
+    operation_summary_by_type = {
+        item.operation_type: item for item in summary.operation_summaries
+    }
+    assert operation_summary_by_type["sql_generation"].p50_duration_ms == 100.0
+    assert operation_summary_by_type["sql_generation"].p95_duration_ms == 100.0
+    assert operation_summary_by_type["embedding"].p50_duration_ms is None
+    assert operation_summary_by_type["embedding"].p95_duration_ms is None
     model_summary_keys = [
         (item.provider_type, item.model, item.event_count)
         for item in summary.model_summaries
@@ -103,6 +112,8 @@ def test_get_workspace_metrics_summary_aggregates_secretless_usage_events(
         ("groq", "llama-3.3-70b", 2),
         ("fake", "fake-deterministic", 1),
     ]
+    assert summary.model_summaries[0].p50_duration_ms == 150.0
+    assert summary.model_summaries[0].p95_duration_ms == 195.0
     assert [(item.date.isoformat(), item.event_count) for item in summary.daily_usage] == [
         ("2026-06-06", 1),
         ("2026-06-07", 2),
