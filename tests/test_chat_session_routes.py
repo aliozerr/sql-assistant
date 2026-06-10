@@ -142,7 +142,7 @@ def test_create_chat_session_rejects_workspace_non_member(client: TestClient) ->
         headers=auth_headers(second_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_create_chat_session_returns_404_for_missing_workspace(client: TestClient) -> None:

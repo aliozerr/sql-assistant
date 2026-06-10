@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.api.routes.workspace_common import (
-    get_workspace_or_404,
+    get_workspace_for_member_or_404,
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
@@ -51,7 +51,7 @@ def create_chat_session_endpoint(
 ) -> ChatSessionResponse:
     """Create a chat session inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         chat_session = create_chat_session(
             session,
@@ -82,7 +82,7 @@ def list_chat_sessions_endpoint(
 ) -> list[ChatSessionResponse]:
     """List chat sessions owned by the current user inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         chat_sessions = list_chat_sessions(session, current_user, workspace)
     except WorkspaceAccessError as error:
@@ -100,7 +100,7 @@ def get_chat_session_endpoint(
 ) -> ChatSessionResponse:
     """Return one chat session owned by the current user inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         chat_session = get_chat_session(session, current_user, workspace, chat_session_id)
     except WorkspaceAccessError as error:
@@ -124,7 +124,7 @@ def delete_chat_session_endpoint(
 ) -> None:
     """Delete one chat session owned by the current user inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         chat_session = get_chat_session(session, current_user, workspace, chat_session_id)
     except WorkspaceAccessError as error:

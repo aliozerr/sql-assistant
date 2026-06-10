@@ -79,7 +79,9 @@ The application uses two database categories:
 - Automatic memory approval.
 - Direct SQL reuse or direct execution from approved memory.
 - Blocking judge gates for user answers.
-- Chart/visualization generation.
+- Cross-database golden-result benchmark suites.
+- Advanced quality metrics such as memory uplift, judge warning rate, feedback
+  split, and visualization success rate.
 - MCP server wrappers.
 
 ## Architecture

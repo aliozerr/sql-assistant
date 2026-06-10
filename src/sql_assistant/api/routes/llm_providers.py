@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.api.routes.workspace_common import (
-    get_workspace_or_404,
+    get_workspace_for_member_or_404,
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
@@ -16,6 +16,7 @@ from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
+    UnsupportedLLMProviderBaseURLError,
     create_llm_provider_connection,
     delete_llm_provider_connection,
     get_llm_provider_connection,
@@ -85,7 +86,7 @@ def create_llm_provider_connection_endpoint(
 ) -> LLMProviderConnectionResponse:
     """Create an encrypted LLM provider connection inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
         connection = create_llm_provider_connection(
@@ -106,6 +107,11 @@ def create_llm_provider_connection_endpoint(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An LLM provider connection with this name already exists.",
+        ) from error
+    except UnsupportedLLMProviderBaseURLError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
         ) from error
 
     create_audit_log(
@@ -134,7 +140,7 @@ def list_llm_provider_connections_endpoint(
 ) -> list[LLMProviderConnectionResponse | LLMProviderConnectionSelectorResponse]:
     """List active LLM provider connections inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         membership = require_workspace_role(
             session,
@@ -170,7 +176,7 @@ def update_llm_provider_connection_endpoint(
 ) -> LLMProviderConnectionResponse:
     """Update a stored LLM provider connection inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:
@@ -202,6 +208,11 @@ def update_llm_provider_connection_endpoint(
             status_code=status.HTTP_409_CONFLICT,
             detail="An LLM provider connection with this name already exists.",
         ) from error
+    except UnsupportedLLMProviderBaseURLError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
 
     create_audit_log(
         session,
@@ -231,7 +242,7 @@ def delete_llm_provider_connection_endpoint(
 ) -> None:
     """Delete a stored LLM provider connection inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:
@@ -273,7 +284,7 @@ def test_llm_provider_connection_endpoint(
 ) -> LLMProviderConnectionTestResponse:
     """Test a stored LLM provider connection inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:

@@ -131,6 +131,8 @@ def test_get_workspace_metrics_summary_returns_secretless_aggregates(
             "model": "llama-3.3-70b",
             "event_count": 1,
             "average_duration_ms": 100.0,
+            "p50_duration_ms": 100.0,
+            "p95_duration_ms": 100.0,
             "total_tokens": 125,
         }
     ]
@@ -150,4 +152,4 @@ def test_get_workspace_metrics_summary_rejects_workspace_non_member(
         headers=auth_headers(second_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404

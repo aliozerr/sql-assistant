@@ -533,8 +533,8 @@ def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
         (
             '{"sql":"SELECT country FROM missing_orders","confidence":0.8,'
             '"explanation":"Lists countries."}',
-            "execution_failed",
-            "execution_failed",
+            "schema_context_failed",
+            "schema_context_retry",
         ),
     ],
 )
@@ -590,7 +590,8 @@ def test_run_sql_pipeline_skeleton_records_failed_sql_generation_usage_events(
     event_by_operation = {event.operation_type: event for event in usage_events}
     sql_event = event_by_operation[UsageOperationType.SQL_GENERATION]
     assert result.metadata["query_pipeline_status"] == expected_status
-    assert len(usage_events) == 2
+    expected_usage_event_count = 3 if expected_status == "schema_context_failed" else 2
+    assert len(usage_events) == expected_usage_event_count
     assert sql_event.status == UsageEventStatus.FAILED
     assert sql_event.error_code == expected_error_code
     assert sql_event.input_tokens == 10
@@ -898,7 +899,20 @@ def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(
         session,
         workspace,
         database_connection,
-        schema=DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+        schema=DatabaseSchemaMetadata(
+            tables=[
+                DatabaseTableMetadata(
+                    name="orders",
+                    columns=[
+                        DatabaseColumnMetadata(
+                            name="country",
+                            data_type="TEXT",
+                            is_nullable=True,
+                        )
+                    ],
+                )
+            ]
+        ),
     )
 
     def fake_send_chat(
@@ -1064,6 +1078,19 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
         "status": "used",
         "message_count": 2,
         "max_messages": 6,
+    }
+    memory_prompt_context = json.loads(
+        seen_prompts[0].split("Relevant memory examples:\n", 1)[1].split(
+            "\n\nRecent conversation context:",
+            1,
+        )[0]
+    )
+    assert memory_prompt_context["strategy"] == {
+        "action": "adapt_top_sql",
+        "top_memory_id": str(candidate.id),
+        "top_similarity_score": 1.0,
+        "strong_similarity_threshold": 0.9,
+        "require_schema_compatibility": True,
     }
     assert "approved_sql" in seen_prompts[0]
     assert "SELECT country FROM orders" in seen_prompts[0]
@@ -1524,6 +1551,177 @@ def test_run_sql_pipeline_skeleton_reports_validation_failure(
     }
 
 
+def test_run_sql_pipeline_retries_once_for_unknown_schema_reference(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY)"))
+        connection.execute(text("INSERT INTO orders (id) VALUES (1)"))
+
+    user = create_user(session, email="retry@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Retry Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    create_database_schema_snapshot(
+        session,
+        workspace,
+        database_connection,
+        DatabaseSchemaMetadata(
+            tables=[
+                DatabaseTableMetadata(
+                    name="orders",
+                    columns=[
+                        DatabaseColumnMetadata(
+                            name="id",
+                            data_type="INTEGER",
+                            is_nullable=False,
+                        )
+                    ],
+                    primary_key_columns=["id"],
+                ),
+                *[
+                    DatabaseTableMetadata(
+                        name=f"extra_{index}",
+                        columns=[
+                            DatabaseColumnMetadata(
+                                name="id",
+                                data_type="INTEGER",
+                                is_nullable=False,
+                            )
+                        ],
+                    )
+                    for index in range(20)
+                ],
+            ]
+        ),
+    )
+    chat_session = create_chat_session(session, workspace=workspace, user=user)
+    calls: list[LLMChatRequest] = []
+
+    def fake_send_llm_chat(*_args: object) -> LLMChatResult:
+        request = _args[2]
+        assert isinstance(request, LLMChatRequest)
+        calls.append(request)
+        if len(calls) == 1:
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT id FROM missing_orders",'
+                    '"confidence":0.8,"explanation":"Uses a guessed table."}'
+                )
+            )
+        if len(calls) == 2:
+            assert "expanded_retry" in request.messages[1].content
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT id FROM orders",'
+                    '"confidence":0.95,"explanation":"Uses the orders table."}'
+                )
+            )
+        return LLMChatResult(content="Order 1 was returned.")
+
+    result = run_sql_pipeline_skeleton(
+        question="show order ids",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_llm_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["schema_retry"] == {
+        "attempted": True,
+        "reason": "unknown_schema_reference",
+        "previous_warnings": ["Unknown table referenced: missing_orders"],
+    }
+    assert result.metadata["schema_context"]["mode"] == "expanded_retry"
+    assert result.metadata["sql_generation"]["sql"] == "SELECT id FROM orders"
+    assert len(calls) == 3
+
+
+def test_run_sql_pipeline_does_not_retry_readonly_validation_failure(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE orders (id INTEGER PRIMARY KEY)"))
+
+    user = create_user(session, email="validation@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Validation Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    create_database_schema_snapshot(
+        session,
+        workspace,
+        database_connection,
+        DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+    )
+    calls = 0
+
+    def fake_send_llm_chat(*_args: object) -> LLMChatResult:
+        nonlocal calls
+        calls += 1
+        return LLMChatResult(
+            content=(
+                '{"sql":"DELETE FROM orders",'
+                '"confidence":0.1,"explanation":"Unsafe mutation."}'
+            )
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="delete orders",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        send_llm_chat=fake_send_llm_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "validation_failed"
+    assert result.metadata["sql_execution_status"] == "not_started"
+    assert calls == 1
+
+
 def test_parse_sql_generation_response_accepts_json_fence() -> None:
     draft = parse_sql_generation_response(
         """
@@ -1573,6 +1771,20 @@ def test_serialize_result_context_limits_rows_for_answer_synthesis() -> None:
     assert payload["row_count"] == 25
     assert payload["sample_row_count"] == 20
     assert payload["sample_rows"] == [{"id": value} for value in range(20)]
+
+
+def test_serialize_result_context_truncates_large_text_cells() -> None:
+    payload = json.loads(
+        query_pipeline_service.serialize_result_context(
+            {
+                "columns": ["description"],
+                "rows": [{"description": "x" * 400}],
+                "row_count": 1,
+            }
+        )
+    )
+
+    assert payload["sample_rows"] == [{"description": f"{'x' * 237}..."}]
 
 
 def test_serialize_schema_context_filters_question_relevant_tables() -> None:
@@ -1627,6 +1839,19 @@ def test_serialize_schema_context_filters_question_relevant_tables() -> None:
                     )
                 ],
             ),
+            *[
+                DatabaseTableMetadata(
+                    name=f"unrelated_{index}",
+                    columns=[
+                        DatabaseColumnMetadata(
+                            name="id",
+                            data_type="integer",
+                            is_nullable=False,
+                        )
+                    ],
+                )
+                for index in range(10)
+            ],
         ]
     )
 
@@ -1638,14 +1863,18 @@ def test_serialize_schema_context_filters_question_relevant_tables() -> None:
     )
 
     assert payload["selection"] == {
-        "mode": "filtered",
+        "mode": "deterministic_filtered",
         "table_count": 2,
-        "total_table_count": 3,
+        "total_table_count": 13,
+        "selected_tables": ["film", "inventory"],
+        "omitted_table_count": 11,
+        "selection_confidence": 1.0,
     }
+    assert len(payload["available_tables"]) == 13
     assert [table["name"] for table in payload["tables"]] == ["film", "inventory"]
 
 
-def test_serialize_schema_context_keeps_full_schema_when_question_has_no_metadata_match() -> None:
+def test_serialize_schema_context_keeps_small_schema_full() -> None:
     schema = DatabaseSchemaMetadata(
         tables=[
             DatabaseTableMetadata(name="customer"),
@@ -1664,8 +1893,176 @@ def test_serialize_schema_context_keeps_full_schema_when_question_has_no_metadat
         "mode": "full",
         "table_count": 2,
         "total_table_count": 2,
+        "selected_tables": ["customer", "payment"],
+        "omitted_table_count": 0,
+        "selection_confidence": 1.0,
     }
     assert [table["name"] for table in payload["tables"]] == ["customer", "payment"]
+
+
+def test_serialize_schema_context_bounds_large_schema_without_metadata_match() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name=f"table_{index}",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="id",
+                        data_type="integer",
+                        is_nullable=False,
+                    )
+                ],
+            )
+            for index in range(14)
+        ]
+    )
+
+    payload = json.loads(
+        query_pipeline_service.serialize_schema_context(
+            schema,
+            question="müşterileri listele",
+        )
+    )
+
+    assert payload["selection"]["mode"] == "deterministic_filtered"
+    assert payload["selection"]["table_count"] == 8
+    assert payload["selection"]["total_table_count"] == 14
+    assert payload["selection"]["omitted_table_count"] == 6
+    assert payload["selection"]["selection_confidence"] == 0.0
+    assert len(payload["available_tables"]) == 14
+
+
+def test_build_schema_prompt_context_supports_expanded_retry() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name=f"table_{index}",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="id",
+                        data_type="integer",
+                        is_nullable=False,
+                    )
+                ],
+            )
+            for index in range(20)
+        ]
+    )
+
+    context = query_pipeline_service.build_schema_prompt_context(
+        schema,
+        question="no matching metadata",
+        expanded=True,
+    )
+    payload = json.loads(context.context)
+
+    assert context.metadata["mode"] == "expanded_retry"
+    assert payload["selection"]["mode"] == "expanded_retry"
+    assert payload["selection"]["table_count"] == 16
+    assert payload["selection"]["omitted_table_count"] == 4
+
+
+def test_parse_schema_context_selector_response_rejects_unknown_tables() -> None:
+    schema = DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")])
+
+    with pytest.raises(ValueError, match="unknown table names"):
+        query_pipeline_service.parse_schema_context_selector_response(
+            '{"table_names":["missing_orders"],"routine_names":[],"confidence":0.5,"reason":"x"}',
+            schema=schema,
+            routines=None,
+        )
+
+
+def test_schema_context_selector_can_drive_llm_selected_prompt_context(
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        schema_context_selector_llm_enabled=True,
+    )
+    user = create_user(session, email="selector@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Selector Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=":memory:",
+    )
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(name="orders"),
+            DatabaseTableMetadata(name="payments"),
+            *[DatabaseTableMetadata(name=f"extra_{index}") for index in range(20)],
+        ]
+    )
+
+    selector_result = query_pipeline_service.run_schema_context_selector(
+        question="show order payments",
+        database_connection=database_connection,
+        schema=schema,
+        routines=None,
+        llm_connection=llm_connection,
+        settings=settings,
+        send_llm_chat=lambda *_args: LLMChatResult(
+            content=(
+                '{"table_names":["orders","payments"],"routine_names":[],'
+                '"confidence":0.91,"reason":"Orders and payments are needed."}'
+            )
+        ),
+    )
+    context = query_pipeline_service.build_schema_prompt_context(
+        schema,
+        question="show order payments",
+        selected_table_names=selector_result.table_names,
+    )
+
+    assert selector_result.status == "used"
+    assert context.metadata["mode"] == "llm_selected"
+    assert context.metadata["selected_tables"] == ["orders", "payments"]
+
+
+def test_serialize_schema_context_truncates_prompt_metadata_values() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="x" * 400,
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="description",
+                        data_type="x" * 400,
+                        is_nullable=True,
+                    )
+                ],
+                primary_key_columns=["x" * 400],
+                foreign_keys=[
+                    DatabaseForeignKeyMetadata(
+                        constrained_columns=["x" * 400],
+                        referred_table="x" * 400,
+                        referred_columns=["x" * 400],
+                    )
+                ],
+            )
+        ]
+    )
+
+    payload = json.loads(query_pipeline_service.serialize_schema_context(schema))
+    table = payload["tables"][0]
+
+    assert table["name"] == f"{'x' * 237}..."
+    assert table["columns"][0]["type"] == f"{'x' * 237}..."
+    assert table["primary_key_columns"] == [f"{'x' * 237}..."]
+    assert table["foreign_keys"][0]["referred_table"] == f"{'x' * 237}..."
 
 
 def test_serialize_routine_context_filters_question_relevant_routines() -> None:
@@ -1699,6 +2096,35 @@ def test_serialize_routine_context_filters_question_relevant_routines() -> None:
         "total_routine_count": 2,
     }
     assert [routine["name"] for routine in payload["routines"]] == ["film_in_stock"]
+
+
+def test_serialize_routine_context_truncates_prompt_metadata_values() -> None:
+    routines = DatabaseRoutinesMetadata(
+        routines=[
+            DatabaseRoutineMetadata(
+                schema_name="public",
+                name="x" * 400,
+                routine_type="FUNCTION",
+                return_type="x" * 400,
+                parameters=[
+                    DatabaseRoutineParameterMetadata(
+                        name="x" * 400,
+                        data_type="x" * 400,
+                        mode="IN",
+                        ordinal_position=1,
+                    )
+                ],
+            )
+        ]
+    )
+
+    payload = json.loads(query_pipeline_service.serialize_routine_context(routines))
+    routine = payload["routines"][0]
+
+    assert routine["name"] == f"{'x' * 237}..."
+    assert routine["return_type"] == f"{'x' * 237}..."
+    assert routine["parameters"][0]["name"] == f"{'x' * 237}..."
+    assert routine["parameters"][0]["type"] == f"{'x' * 237}..."
 
 
 def test_resolve_query_row_limit_uses_default_without_explicit_count() -> None:

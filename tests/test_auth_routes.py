@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from typing import cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from sql_assistant.api.app import create_app
-from sql_assistant.auth.security import decode_access_token
+from sql_assistant.auth.security import create_access_token, decode_access_token
+from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
@@ -215,6 +218,35 @@ def test_login_rejects_invalid_password(client: TestClient) -> None:
     )
 
     assert response.status_code == 401
+
+
+def test_me_requires_verified_email_outside_local_env(
+    client: TestClient,
+    session: Session,
+) -> None:
+    production_settings = Settings(
+        app_env="production",
+        reload=False,
+        enable_docs=False,
+        frontend_base_url="https://app.example.com",
+        database_url="postgresql+psycopg://postgres:postgres@db:5432/sql_assistant",
+        jwt_secret_key="production-jwt-secret-with-at-least-32-bytes",
+        fernet_key="production-fernet-secret-with-32-bytes",
+        email_from_address=None,
+        smtp_host=None,
+        smtp_username=None,
+        smtp_password=None,
+    )
+    fastapi_app = cast(FastAPI, client.app)
+    fastapi_app.dependency_overrides[get_settings] = lambda: production_settings
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    session.commit()
+    token = create_access_token(str(user.id), production_settings)
+
+    response = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Email verification is required."
 
 
 def test_refresh_rotates_refresh_token_and_returns_new_token_pair(client: TestClient) -> None:

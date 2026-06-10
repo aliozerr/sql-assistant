@@ -16,6 +16,7 @@ from sql_assistant.platform.audit_service import (
     list_audit_logs_for_workspace,
     prune_old_audit_logs,
 )
+from sql_assistant.platform.models import MaintenanceRun, MaintenanceRunStatus
 from sql_assistant.platform.service import create_workspace
 
 
@@ -52,6 +53,24 @@ def test_create_audit_log_defaults_to_empty_metadata(session: Session) -> None:
     assert audit_log.metadata_json == {}
     assert audit_log.user is None
     assert audit_log.workspace is None
+
+
+def test_create_audit_log_redacts_secret_metadata(session: Session) -> None:
+    audit_log = create_audit_log(
+        session,
+        event_type="llm_provider.created",
+        metadata={
+            "api_key": "sk-secret",
+            "total_tokens": 42,
+            "nested": {"password": "database-secret"},
+            "long_text": "x" * 1200,
+        },
+    )
+
+    assert audit_log.metadata_json["api_key"] == "[redacted]"
+    assert audit_log.metadata_json["total_tokens"] == 42
+    assert audit_log.metadata_json["nested"] == {"password": "[redacted]"}
+    assert audit_log.metadata_json["long_text"] == f"{'x' * 997}..."
 
 
 def test_list_audit_logs_for_user_returns_user_events(session: Session) -> None:
@@ -115,7 +134,16 @@ def test_prune_audit_logs_maintenance_command_commits_deleted_events(session: Se
     recent_log.created_at = now - timedelta(days=2)
     session.flush()
 
-    deleted_count = prune_audit_logs(session, retention_days=30, now=now)
+    result = prune_audit_logs(session, retention_days=30, now=now)
 
-    assert deleted_count == 1
+    assert result.deleted_count == 1
+    assert result.retention_days == 30
+    assert result.pruned_at == now
+    assert result.maintenance_run_id is not None
     assert list_audit_logs_for_workspace(session, workspace) == [recent_log]
+    maintenance_run = session.get(MaintenanceRun, result.maintenance_run_id)
+    assert maintenance_run is not None
+    assert maintenance_run.task_name == "audit_log_prune"
+    assert maintenance_run.status == MaintenanceRunStatus.SUCCEEDED
+    assert maintenance_run.summary_json == {"deleted_count": 1}
+    assert maintenance_run.metadata_json == {"retention_days": 30}

@@ -32,6 +32,7 @@ import { ChatSessionShell } from "./ChatSessionShell";
 import { ConnectionList } from "./ConnectionList";
 import { MemoryReviewPanel } from "./MemoryReviewPanel";
 import { MetricsDashboard } from "./MetricsDashboard";
+import { OperationalStatusPanel } from "./OperationalStatusPanel";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
 import { WorkspaceAccessPanel } from "./WorkspaceAccessPanel";
 import {
@@ -53,6 +54,7 @@ import {
   getWorkspaceInvitation,
   getProviderCapabilities,
   getWorkspaceMetricsSummary,
+  getWorkspaceOperationalStatus,
   listChatMessages,
   listChatSessions,
   listDatabaseConnections,
@@ -60,14 +62,17 @@ import {
   listQueryMemoryCandidates,
   listWorkspaceAuditLogs,
   listWorkspaceInvitations,
+  listWorkspaceMembers,
   listWorkspaces,
   refreshAuth,
+  removeWorkspaceMember,
   reviewQueryMemoryCandidate,
   revokeWorkspaceInvitation,
   testDatabaseConnection,
   testLlmProviderConnection,
   updateDatabaseConnection,
   updateLlmProviderConnection,
+  updateWorkspaceMemberRole,
   upsertChatMessageFeedback,
 } from "./lib/api";
 import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./lib/authStorage";
@@ -90,7 +95,9 @@ import type {
   QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
   Workspace,
+  WorkspaceMember,
   WorkspaceMetricsSummary,
+  WorkspaceOperationalStatus,
   WorkspaceInvitation,
   WorkspaceInvitationPublic,
   WorkspaceInvitationRole,
@@ -467,6 +474,10 @@ function Dashboard({
   const [metricsSummary, setMetricsSummary] = useState<WorkspaceMetricsSummary | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
+  const [operationalStatus, setOperationalStatus] =
+    useState<WorkspaceOperationalStatus | null>(null);
+  const [operationalStatusError, setOperationalStatusError] = useState<string | null>(null);
+  const [isLoadingOperationalStatus, setIsLoadingOperationalStatus] = useState(false);
   const [queryMemoryCandidates, setQueryMemoryCandidates] = useState<QueryMemoryCandidate[]>([]);
   const [queryMemoryError, setQueryMemoryError] = useState<string | null>(null);
   const [isLoadingQueryMemory, setIsLoadingQueryMemory] = useState(false);
@@ -480,12 +491,16 @@ function Dashboard({
   const [queryMemoryReviewFilter, setQueryMemoryReviewFilter] =
     useState<QueryMemoryReviewFilter>("all");
   const [workspaceInvitations, setWorkspaceInvitations] = useState<WorkspaceInvitation[]>([]);
+  const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMember[]>([]);
   const [workspaceInvitationEmail, setWorkspaceInvitationEmail] = useState("");
   const [workspaceInvitationRole, setWorkspaceInvitationRole] =
     useState<WorkspaceInvitationRole>("member");
   const [workspaceInvitationError, setWorkspaceInvitationError] = useState<string | null>(null);
   const [isLoadingWorkspaceInvitations, setIsLoadingWorkspaceInvitations] = useState(false);
+  const [isLoadingWorkspaceMembers, setIsLoadingWorkspaceMembers] = useState(false);
   const [isCreatingWorkspaceInvitation, setIsCreatingWorkspaceInvitation] = useState(false);
+  const [updatingWorkspaceMemberIds, setUpdatingWorkspaceMemberIds] = useState<string[]>([]);
+  const [removingWorkspaceMemberIds, setRemovingWorkspaceMemberIds] = useState<string[]>([]);
   const [revokingWorkspaceInvitationIds, setRevokingWorkspaceInvitationIds] = useState<string[]>(
     [],
   );
@@ -610,6 +625,9 @@ function Dashboard({
     setMetricsSummary(null);
     setMetricsError(null);
     setIsLoadingMetrics(false);
+    setOperationalStatus(null);
+    setOperationalStatusError(null);
+    setIsLoadingOperationalStatus(false);
     setQueryMemoryCandidates([]);
     setQueryMemoryError(null);
     setIsLoadingQueryMemory(false);
@@ -617,11 +635,15 @@ function Dashboard({
     setQueryMemoryDatabaseConnectionId("");
     setQueryMemoryReviewFilter("all");
     setWorkspaceInvitations([]);
+    setWorkspaceMembers([]);
     setWorkspaceInvitationEmail("");
     setWorkspaceInvitationRole("member");
     setWorkspaceInvitationError(null);
     setIsLoadingWorkspaceInvitations(false);
+    setIsLoadingWorkspaceMembers(false);
     setIsCreatingWorkspaceInvitation(false);
+    setUpdatingWorkspaceMemberIds([]);
+    setRemovingWorkspaceMemberIds([]);
     setRevokingWorkspaceInvitationIds([]);
     setLatestWorkspaceInvitationToken(null);
     setChatSessions([]);
@@ -1222,28 +1244,36 @@ function Dashboard({
   useEffect(() => {
     let isMounted = true;
 
-    async function loadWorkspaceInvitations(workspace: Workspace) {
+    async function loadWorkspaceAccess(workspace: Workspace): Promise<void> {
       setWorkspaceInvitationError(null);
       setIsLoadingWorkspaceInvitations(true);
+      setIsLoadingWorkspaceMembers(true);
 
       try {
-        const invitations = await withAuthenticatedSession((accessToken) =>
-          listWorkspaceInvitations(accessToken, workspace.id),
+        const [members, invitations] = await withAuthenticatedSession((accessToken) =>
+          Promise.all([
+            listWorkspaceMembers(accessToken, workspace.id),
+            listWorkspaceInvitations(accessToken, workspace.id),
+          ]),
         );
         if (!isMounted) {
           return;
         }
+        setWorkspaceMembers(members);
         setWorkspaceInvitations(invitations);
       } catch (error) {
         if (!isMounted) {
           return;
         }
+        setWorkspaceMembers([]);
+        setWorkspaceInvitations([]);
         setWorkspaceInvitationError(
-          error instanceof ApiError ? error.message : "Could not load workspace invitations.",
+          error instanceof ApiError ? error.message : "Could not load workspace access.",
         );
       } finally {
         if (isMounted) {
           setIsLoadingWorkspaceInvitations(false);
+          setIsLoadingWorkspaceMembers(false);
         }
       }
     }
@@ -1254,6 +1284,7 @@ function Dashboard({
       !canManageSelectedWorkspace
     ) {
       if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+        setWorkspaceMembers([]);
         setWorkspaceInvitations([]);
         setWorkspaceInvitationError(null);
       }
@@ -1262,7 +1293,7 @@ function Dashboard({
       };
     }
 
-    void loadWorkspaceInvitations(selectedWorkspace);
+    void loadWorkspaceAccess(selectedWorkspace);
 
     return () => {
       isMounted = false;
@@ -1356,6 +1387,57 @@ function Dashboard({
     }
 
     void loadMetrics(selectedWorkspace);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeSection, authState.accessToken, canManageSelectedWorkspace, selectedWorkspace]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadOperationalStatus(workspace: Workspace): Promise<void> {
+      setOperationalStatusError(null);
+      setIsLoadingOperationalStatus(true);
+
+      try {
+        const status = await withAuthenticatedSession((accessToken) =>
+          getWorkspaceOperationalStatus(accessToken, workspace.id),
+        );
+        if (!isMounted) {
+          return;
+        }
+        setOperationalStatus(status);
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setOperationalStatus(null);
+        setOperationalStatusError(
+          error instanceof ApiError ? error.message : "Could not load operational status.",
+        );
+      } finally {
+        if (isMounted) {
+          setIsLoadingOperationalStatus(false);
+        }
+      }
+    }
+
+    if (
+      activeSection !== "metrics" ||
+      selectedWorkspace === null ||
+      !canManageSelectedWorkspace
+    ) {
+      if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+        setOperationalStatus(null);
+        setOperationalStatusError(null);
+      }
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    void loadOperationalStatus(selectedWorkspace);
 
     return () => {
       isMounted = false;
@@ -1542,6 +1624,83 @@ function Dashboard({
     }
   }
 
+  async function handleWorkspaceMemberRoleChange(
+    member: WorkspaceMember,
+    role: WorkspaceInvitationRole,
+  ): Promise<void> {
+    if (selectedWorkspace === null || selectedWorkspace.role !== "owner" || member.role === role) {
+      return;
+    }
+    const workspaceAtSubmit = selectedWorkspace;
+
+    setWorkspaceInvitationError(null);
+    setUpdatingWorkspaceMemberIds((currentIds) => [...currentIds, member.id]);
+
+    try {
+      const updatedMember = await withAuthenticatedSession((accessToken) =>
+        updateWorkspaceMemberRole(accessToken, workspaceAtSubmit.id, member.id, role),
+      );
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
+      setWorkspaceMembers((currentMembers) =>
+        currentMembers.map((currentMember) =>
+          currentMember.id === updatedMember.id ? updatedMember : currentMember,
+        ),
+      );
+      await refreshAuditLogs(workspaceAtSubmit);
+    } catch (error) {
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
+      setWorkspaceInvitationError(
+        error instanceof ApiError ? error.message : "Could not update workspace member.",
+      );
+    } finally {
+      setUpdatingWorkspaceMemberIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== member.id),
+      );
+    }
+  }
+
+  async function handleRemoveWorkspaceMember(member: WorkspaceMember): Promise<void> {
+    if (selectedWorkspace === null || selectedWorkspace.role !== "owner" || member.role === "owner") {
+      return;
+    }
+    const confirmed = window.confirm(`Remove ${member.email} from this workspace?`);
+    if (!confirmed) {
+      return;
+    }
+    const workspaceAtSubmit = selectedWorkspace;
+
+    setWorkspaceInvitationError(null);
+    setRemovingWorkspaceMemberIds((currentIds) => [...currentIds, member.id]);
+
+    try {
+      await withAuthenticatedSession((accessToken) =>
+        removeWorkspaceMember(accessToken, workspaceAtSubmit.id, member.id),
+      );
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
+      setWorkspaceMembers((currentMembers) =>
+        currentMembers.filter((currentMember) => currentMember.id !== member.id),
+      );
+      await refreshAuditLogs(workspaceAtSubmit);
+    } catch (error) {
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
+      setWorkspaceInvitationError(
+        error instanceof ApiError ? error.message : "Could not remove workspace member.",
+      );
+    } finally {
+      setRemovingWorkspaceMemberIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== member.id),
+      );
+    }
+  }
+
   async function handleRevokeWorkspaceInvitation(
     invitation: WorkspaceInvitation,
   ): Promise<void> {
@@ -1569,10 +1728,11 @@ function Dashboard({
         return;
       }
       setWorkspaceInvitations((currentInvitations) =>
-        currentInvitations.map((currentInvitation) =>
-          currentInvitation.id === revokedInvitation.id ? revokedInvitation : currentInvitation,
+        currentInvitations.filter(
+          (currentInvitation) => currentInvitation.id !== revokedInvitation.id,
         ),
       );
+      setLatestWorkspaceInvitationToken(null);
       await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
       if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
@@ -2756,11 +2916,18 @@ function Dashboard({
           !canManageSelectedWorkspace ? (
             <AccessNotice message="Workspace admin access is required to review workspace metrics." />
           ) : (
-            <MetricsDashboard
-              error={metricsError}
-              isLoading={isLoadingMetrics}
-              summary={metricsSummary}
-            />
+            <>
+              <MetricsDashboard
+                error={metricsError}
+                isLoading={isLoadingMetrics}
+                summary={metricsSummary}
+              />
+              <OperationalStatusPanel
+                error={operationalStatusError}
+                isLoading={isLoadingOperationalStatus}
+                status={operationalStatus}
+              />
+            </>
           )
         ) : null}
 
@@ -2838,13 +3005,21 @@ function Dashboard({
               inviteRole={workspaceInvitationRole}
               isCreating={isCreatingWorkspaceInvitation}
               isLoading={isLoadingWorkspaceInvitations}
+              isLoadingMembers={isLoadingWorkspaceMembers}
               latestInvitationToken={latestWorkspaceInvitationToken}
+              members={workspaceMembers}
               onCopyInvitationLink={() => void handleCopyLatestWorkspaceInvitation()}
               onCreateInvitation={(event) => void handleCreateWorkspaceInvitation(event)}
               onInviteEmailChange={setWorkspaceInvitationEmail}
               onInviteRoleChange={setWorkspaceInvitationRole}
+              onMemberRoleChange={(member, role) =>
+                void handleWorkspaceMemberRoleChange(member, role)
+              }
+              onRemoveMember={(member) => void handleRemoveWorkspaceMember(member)}
               onRevokeInvitation={(invitation) => void handleRevokeWorkspaceInvitation(invitation)}
+              removingMemberIds={removingWorkspaceMemberIds}
               revokingInvitationIds={revokingWorkspaceInvitationIds}
+              updatingMemberIds={updatingWorkspaceMemberIds}
               workspace={selectedWorkspace}
             />
           )

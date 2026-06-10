@@ -9,13 +9,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
+from sql_assistant.core.crypto import encrypt_secret
 from sql_assistant.db.base import Base
 from sql_assistant.platform.llm_provider_service import create_llm_provider_connection
 from sql_assistant.platform.llm_provider_test_service import (
     build_llm_provider_test_request,
     check_llm_provider_connection,
 )
-from sql_assistant.platform.models import LLMProviderType
+from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 from sql_assistant.platform.service import create_workspace
 
 
@@ -60,14 +61,14 @@ def test_build_llm_provider_test_request_requires_openai_compatible_base_url(
 ) -> None:
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
-    connection = create_llm_provider_connection(
-        session,
+    connection = LLMProviderConnection(
         workspace=workspace,
-        settings=settings,
         name="Local Compatible",
         provider_type=LLMProviderType.OPENAI_COMPATIBLE,
-        api_key="local-secret",
+        encrypted_api_key=encrypt_secret("local-secret", settings),
     )
+    session.add(connection)
+    session.flush()
 
     with pytest.raises(ValueError, match="Base URL is required"):
         build_llm_provider_test_request(connection, settings)

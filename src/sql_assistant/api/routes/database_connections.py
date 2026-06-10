@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.api.routes.workspace_common import (
-    get_workspace_or_404,
+    get_workspace_for_member_or_404,
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
@@ -135,7 +135,7 @@ def create_database_connection_endpoint(
 ) -> DatabaseConnectionResponse:
     """Create an encrypted database connection inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
         connection = create_database_connection(
@@ -188,7 +188,7 @@ def list_database_connections_endpoint(
 ) -> list[DatabaseConnectionResponse | DatabaseConnectionSelectorResponse]:
     """List active database connections inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         membership = require_workspace_role(
             session,
@@ -224,7 +224,7 @@ def update_database_connection_endpoint(
 ) -> DatabaseConnectionResponse:
     """Update a stored database connection inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:
@@ -297,7 +297,7 @@ def delete_database_connection_endpoint(
 ) -> None:
     """Delete a stored database connection inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:
@@ -339,7 +339,7 @@ def test_database_connection_endpoint(
 ) -> DatabaseConnectionTestResponse:
     """Test a stored database connection inside a workspace."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:
@@ -387,7 +387,7 @@ def discover_database_schema_endpoint(
 ) -> DatabaseSchemaMetadataResponse:
     """Return cached schema metadata, optionally refreshing from the database."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:
@@ -460,7 +460,7 @@ def discover_database_routines_endpoint(
 ) -> DatabaseRoutinesMetadataResponse:
     """Return cached routine metadata, optionally refreshing from the database."""
 
-    workspace = get_workspace_or_404(session, workspace_id)
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
     except WorkspaceAccessError as error:

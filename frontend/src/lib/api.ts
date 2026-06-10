@@ -20,7 +20,9 @@ import type {
   QueryMemoryCandidateStatus,
   User,
   Workspace,
+  WorkspaceMember,
   WorkspaceMetricsSummary,
+  WorkspaceOperationalStatus,
   WorkspaceInvitation,
   WorkspaceInvitationAcceptResponse,
   WorkspaceInvitationPublic,
@@ -188,6 +190,15 @@ export function getWorkspaceMetricsSummary(
   workspaceId: string,
 ): Promise<WorkspaceMetricsSummary> {
   return request<WorkspaceMetricsSummary>(`/workspaces/${workspaceId}/metrics/summary`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function getWorkspaceOperationalStatus(
+  accessToken: string,
+  workspaceId: string,
+): Promise<WorkspaceOperationalStatus> {
+  return request<WorkspaceOperationalStatus>(`/workspaces/${workspaceId}/operations/status`, {
     headers: authHeaders(accessToken),
   });
 }
@@ -376,6 +387,39 @@ export function createWorkspace(accessToken: string, name: string): Promise<Work
 
 export function deleteWorkspace(accessToken: string, workspaceId: string): Promise<void> {
   return request<void>(`/workspaces/${workspaceId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listWorkspaceMembers(
+  accessToken: string,
+  workspaceId: string,
+): Promise<WorkspaceMember[]> {
+  return request<WorkspaceMember[]>(`/workspaces/${workspaceId}/members`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function updateWorkspaceMemberRole(
+  accessToken: string,
+  workspaceId: string,
+  membershipId: string,
+  role: WorkspaceInvitationRole,
+): Promise<WorkspaceMember> {
+  return request<WorkspaceMember>(`/workspaces/${workspaceId}/members/${membershipId}`, {
+    method: "PATCH",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ role }),
+  });
+}
+
+export function removeWorkspaceMember(
+  accessToken: string,
+  workspaceId: string,
+  membershipId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/members/${membershipId}`, {
     method: "DELETE",
     headers: authHeaders(accessToken),
   });

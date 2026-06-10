@@ -47,9 +47,47 @@ def test_create_evaluation_run_stores_secretless_workspace_report(session: Sessi
     assert evaluation_run.dataset_name == "built_in_northwind"
     assert evaluation_run.provider_type == "fake"
     assert evaluation_run.model == "fake-deterministic"
+    assert evaluation_run.idempotency_key is None
     assert evaluation_run.status == "succeeded"
     assert evaluation_run.summary_json == {"retrieval": {"hit_rate": 1.0}}
     assert "api_key" not in str(evaluation_run.report_json)
+
+
+def test_create_evaluation_run_updates_existing_idempotent_run(session: Session) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    first_run = create_evaluation_run(
+        session,
+        workspace=workspace,
+        name="Local benchmark",
+        benchmark_type="local_fixture",
+        dataset_name="built_in_northwind",
+        status="warning",
+        summary={"status": "warning"},
+        report={"status": "warning"},
+        idempotency_key="local:benchmark",
+    )
+    session.flush()
+
+    second_run = create_evaluation_run(
+        session,
+        workspace=workspace,
+        name="Local benchmark retry",
+        benchmark_type="local_fixture",
+        dataset_name="built_in_northwind",
+        status="succeeded",
+        summary={"status": "succeeded"},
+        report={"status": "succeeded"},
+        idempotency_key=" local:benchmark ",
+    )
+    session.flush()
+
+    runs = list_evaluation_runs_for_workspace(session, workspace)
+    assert [run.id for run in runs] == [first_run.id]
+    assert second_run.id == first_run.id
+    assert runs[0].name == "Local benchmark retry"
+    assert runs[0].status == "succeeded"
+    assert runs[0].summary_json == {"status": "succeeded"}
 
 
 def test_list_evaluation_runs_for_workspace_returns_newest_only(session: Session) -> None:

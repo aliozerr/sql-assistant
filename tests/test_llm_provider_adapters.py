@@ -85,6 +85,22 @@ def test_google_adapter_builds_generate_content_payload() -> None:
     }
 
 
+def test_google_adapter_url_encodes_model_path_and_api_key_query() -> None:
+    adapter = create_llm_provider_adapter(LLMProviderType.GOOGLE)
+    request = LLMChatRequest(
+        model="publishers/google/models/gemini?variant=flash",
+        messages=[LLMMessage(role="user", content="Hello")],
+    )
+
+    payload = adapter.build_chat_payload(request, api_key="google secret+key")
+
+    assert (
+        payload.path
+        == "/models/publishers%2Fgoogle%2Fmodels%2Fgemini%3Fvariant%3Dflash"
+        ":generateContent?key=google+secret%2Bkey"
+    )
+
+
 def test_openai_compatible_adapter_uses_openai_payload_shape() -> None:
     adapter = create_llm_provider_adapter(LLMProviderType.OPENAI_COMPATIBLE)
     request = LLMChatRequest(

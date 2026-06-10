@@ -86,6 +86,15 @@ class UsageEventStatus(StrEnum):
     SKIPPED = "skipped"
 
 
+class MaintenanceRunStatus(StrEnum):
+    """Lifecycle status for a maintenance command run."""
+
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
 class LLMProviderType(StrEnum):
     """Supported LLM provider families."""
 
@@ -162,6 +171,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     usage_events: Mapped[list[UsageEvent]] = relationship(back_populates="user")
+    maintenance_runs: Mapped[list[MaintenanceRun]] = relationship(back_populates="user")
 
 
 class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -210,6 +220,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     evaluation_runs: Mapped[list[EvaluationRun]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    maintenance_runs: Mapped[list[MaintenanceRun]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -514,9 +528,7 @@ class LLMProviderConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
 
     workspace: Mapped[Workspace] = relationship(back_populates="llm_provider_connections")
-    usage_events: Mapped[list[UsageEvent]] = relationship(
-        back_populates="llm_provider_connection"
-    )
+    usage_events: Mapped[list[UsageEvent]] = relationship(back_populates="llm_provider_connection")
 
 
 class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -571,9 +583,7 @@ class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="database_connection",
         cascade="all, delete-orphan",
     )
-    usage_events: Mapped[list[UsageEvent]] = relationship(
-        back_populates="database_connection"
-    )
+    usage_events: Mapped[list[UsageEvent]] = relationship(back_populates="database_connection")
 
 
 class UsageEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -650,11 +660,51 @@ class EvaluationRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     dataset_name: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
     provider_type: Mapped[str | None] = mapped_column(String(80), index=True, nullable=True)
     model: Mapped[str | None] = mapped_column(String(200), index=True, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
     status: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
     summary_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
     report_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
 
     workspace: Mapped[Workspace] = relationship(back_populates="evaluation_runs")
+
+
+class MaintenanceRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Secretless status record for one maintenance command run."""
+
+    __tablename__ = "maintenance_runs"
+
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=True,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    task_name: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    status: Mapped[MaintenanceRunStatus] = mapped_column(
+        Enum(
+            MaintenanceRunStatus,
+            name="maintenance_run_status",
+            values_callable=enum_values,
+        ),
+        index=True,
+        nullable=False,
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    summary_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(240), nullable=True)
+
+    workspace: Mapped[Workspace | None] = relationship(back_populates="maintenance_runs")
+    user: Mapped[User | None] = relationship(back_populates="maintenance_runs")
 
 
 class DatabaseSchemaSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -857,6 +907,4 @@ class QueryMemoryEmbedding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     database_connection: Mapped[DatabaseConnection] = relationship(
         back_populates="query_memory_embeddings"
     )
-    query_memory_candidate: Mapped[QueryMemoryCandidate] = relationship(
-        back_populates="embedding"
-    )
+    query_memory_candidate: Mapped[QueryMemoryCandidate] = relationship(back_populates="embedding")

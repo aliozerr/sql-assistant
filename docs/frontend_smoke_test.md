@@ -66,26 +66,32 @@ Expected:
 
 1. Sign in as a workspace owner or admin.
 2. Open the Workspace access section.
-3. Create an invitation for an email address with the `member` role.
-4. Create a second invitation with the `admin` role if available.
-5. Confirm the one-time invitation link appears after creation and can be
+3. Confirm the member list shows owner/admin/member rows.
+4. As owner, change a non-owner member role between `member` and `admin`.
+5. As owner, remove a non-owner member.
+6. As admin, confirm member role and remove controls are visible but disabled
+   or unavailable.
+7. Create an invitation for an email address with the `member` role.
+8. Create a second invitation with the `admin` role if available.
+9. Confirm the one-time invitation link appears after creation and can be
    copied.
-6. Confirm pending invitations show email, role, status, and expiration.
-7. Revoke a pending invitation.
-8. Open a valid invitation link in another browser session.
-9. For an existing account, sign in from the invite screen and confirm the
+10. Confirm pending invitations show email, role, status, and expiration.
+11. Revoke a pending invitation.
+12. Open a valid invitation link in another browser session.
+13. For an existing account, sign in from the invite screen and confirm the
    accepted workspace becomes selected.
-10. For a new account, register and verify email from the invite screen, then
+14. For a new account, register and verify email from the invite screen, then
     confirm the accepted workspace becomes selected.
-11. While signed in as a different email address, open the invitation link and
+15. While signed in as a different email address, open the invitation link and
     confirm the app asks you to sign out and use the invited email before
     accepting the invite.
-12. Sign in as a non-admin member and revisit the workspace area.
+16. Sign in as a non-admin member and revisit the workspace area.
 
 Expected:
 
 - Role selection is explicit and limited to `member` or `admin`.
 - `owner` is not offered as an invite role.
+- Owner membership cannot be demoted or removed from the UI.
 - Raw invitation tokens appear only immediately after create.
 - Revoked or expired invitations cannot be accepted.
 - Invitation links cannot be silently accepted by a different signed-in email.
@@ -149,17 +155,20 @@ Expected:
    and failed event count.
 3. Confirm token usage, operation breakdown, status split, and provider/model
    comparison charts render from backend summary data.
-4. Ask a chat question, then revisit Metrics and confirm event counts or token
+4. Confirm Recent maintenance jobs renders workspace-scoped maintenance runs or
+   a stable empty state that does not imply chat/LLM/query logs appear there.
+5. Ask a chat question, then revisit Metrics and confirm event counts or token
    totals update after refresh.
-5. Sign in as a non-admin member and revisit Metrics.
+6. Sign in as a non-admin member and revisit Metrics.
 
 Expected:
 
 - Metrics are visible only to owner/admin users.
 - The Metrics section does not expose provider keys, database credentials, raw
-  prompt text, raw result rows, or cost estimates.
+  prompt text, raw result rows, maintenance metadata, or cost estimates.
 - Empty workspaces show stable empty or `n/a` states instead of chart crashes.
 - Charts remain within the workspace viewport on desktop and mobile widths.
+- Maintenance status shows bounded, secretless run summaries.
 
 ## Chat
 

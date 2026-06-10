@@ -21,13 +21,16 @@ import {
   getApiErrorMessage,
   getChatSession,
   getWorkspaceMetricsSummary,
+  getWorkspaceOperationalStatus,
   getWorkspaceInvitation,
   listChatMessages,
   listChatSessions,
   listQueryMemoryCandidates,
   listWorkspaceAuditLogs,
   listWorkspaceInvitations,
+  listWorkspaceMembers,
   refreshAuth,
+  removeWorkspaceMember,
   reviewQueryMemoryCandidate,
   resendEmailVerification,
   listWorkspaces,
@@ -36,6 +39,7 @@ import {
   testLlmProviderConnection,
   updateDatabaseConnection,
   updateLlmProviderConnection,
+  updateWorkspaceMemberRole,
   upsertChatMessageFeedback,
   verifyEmail,
 } from "./api";
@@ -237,6 +241,92 @@ describe("workspace and connection requests", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/workspaces/workspace-1/metrics/summary",
       {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("gets workspace operational status with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ workspace_id: "workspace-1", maintenance_runs: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getWorkspaceOperationalStatus("token-123", "workspace-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/operations/status",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("lists workspace members with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listWorkspaceMembers("token-123", "workspace-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/members",
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+      },
+    );
+  });
+
+  it("updates workspace member roles with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "membership-1", role: "admin" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateWorkspaceMemberRole("token-123", "workspace-1", "membership-1", "admin");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/members/membership-1",
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer token-123",
+        },
+        body: JSON.stringify({ role: "admin" }),
+      },
+    );
+  });
+
+  it("removes workspace members with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await removeWorkspaceMember("token-123", "workspace-1", "membership-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/workspaces/workspace-1/members/membership-1",
+      {
+        method: "DELETE",
         headers: {
           "Content-Type": "application/json",
           Authorization: "Bearer token-123",

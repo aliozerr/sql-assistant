@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
+from typing import SupportsFloat, SupportsInt, cast
 
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from sql_assistant.platform.models import UsageEvent, Workspace
-from sql_assistant.platform.usage_event_service import list_usage_events_for_workspace
+from sql_assistant.platform.models import UsageEvent, UsageEventStatus, Workspace
 
 
 @dataclass(frozen=True)
@@ -21,6 +20,8 @@ class MetricsTotals:
     skipped_count: int
     success_rate: float | None
     average_duration_ms: float | None
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
     input_tokens: int | None
     output_tokens: int | None
     total_tokens: int | None
@@ -44,6 +45,8 @@ class MetricsOperationSummary:
     failed_count: int
     skipped_count: int
     average_duration_ms: float | None
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
     total_tokens: int | None
 
 
@@ -55,6 +58,8 @@ class MetricsModelSummary:
     model: str | None
     event_count: int
     average_duration_ms: float | None
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
     total_tokens: int | None
 
 
@@ -86,76 +91,200 @@ def get_workspace_metrics_summary(
 ) -> WorkspaceMetricsSummary:
     """Return a secretless aggregate metrics summary for a workspace."""
 
-    events = list_usage_events_for_workspace(session, workspace)
-    status_counts = _count_by(events, lambda event: event.status.value)
-    operation_counts = _count_by(events, lambda event: event.operation_type.value)
+    status_counts = _workspace_status_counts(session, workspace)
+    operation_counts = _workspace_operation_counts(session, workspace)
+    duration_breakdowns = _workspace_duration_breakdowns(session, workspace)
     return WorkspaceMetricsSummary(
-        totals=_build_totals(events, status_counts),
+        totals=_workspace_totals(
+            session,
+            workspace,
+            status_counts,
+            duration_breakdowns=duration_breakdowns,
+        ),
         status_counts=_counts_to_list(status_counts),
         operation_counts=_counts_to_list(operation_counts),
-        operation_summaries=_build_operation_summaries(events),
-        model_summaries=_build_model_summaries(events),
-        daily_usage=_build_daily_usage(events),
+        operation_summaries=_workspace_operation_summaries(
+            session,
+            workspace,
+            duration_breakdowns=duration_breakdowns,
+        ),
+        model_summaries=_workspace_model_summaries(
+            session,
+            workspace,
+            duration_breakdowns=duration_breakdowns,
+        ),
+        daily_usage=_workspace_daily_usage(session, workspace),
     )
 
 
-def _build_totals(
-    events: list[UsageEvent],
+def _workspace_totals(
+    session: Session,
+    workspace: Workspace,
     status_counts: dict[str, int],
+    *,
+    duration_breakdowns: dict[str, object],
 ) -> MetricsTotals:
-    event_count = len(events)
+    statement = select(
+        func.count(UsageEvent.id),
+        func.avg(UsageEvent.duration_ms),
+        func.sum(UsageEvent.input_tokens),
+        func.sum(UsageEvent.output_tokens),
+        func.sum(UsageEvent.total_tokens),
+    ).where(UsageEvent.workspace_id == workspace.id)
+    event_count, average_duration_ms, input_tokens, output_tokens, total_tokens = (
+        session.execute(statement).one()
+    )
     succeeded_count = status_counts.get("succeeded", 0)
+    total_durations = cast(list[int], duration_breakdowns["total"])
     return MetricsTotals(
-        event_count=event_count,
+        event_count=int(event_count or 0),
         succeeded_count=succeeded_count,
         failed_count=status_counts.get("failed", 0),
         skipped_count=status_counts.get("skipped", 0),
-        success_rate=_rate(succeeded_count, event_count),
-        average_duration_ms=_average_optional(event.duration_ms for event in events),
-        input_tokens=_sum_optional(event.input_tokens for event in events),
-        output_tokens=_sum_optional(event.output_tokens for event in events),
-        total_tokens=_sum_optional(event.total_tokens for event in events),
+        success_rate=_rate(succeeded_count, int(event_count or 0)),
+        average_duration_ms=_rounded_optional_float(average_duration_ms),
+        p50_duration_ms=_percentile(total_durations, 0.50),
+        p95_duration_ms=_percentile(total_durations, 0.95),
+        input_tokens=_optional_int(input_tokens),
+        output_tokens=_optional_int(output_tokens),
+        total_tokens=_optional_int(total_tokens),
     )
 
 
-def _build_operation_summaries(events: list[UsageEvent]) -> list[MetricsOperationSummary]:
-    grouped_events: dict[str, list[UsageEvent]] = defaultdict(list)
-    for event in events:
-        grouped_events[event.operation_type.value].append(event)
-    summaries = []
-    for operation_type, operation_events in grouped_events.items():
-        status_counts = _count_by(operation_events, lambda event: event.status.value)
-        summaries.append(
-            MetricsOperationSummary(
-                operation_type=operation_type,
-                event_count=len(operation_events),
-                succeeded_count=status_counts.get("succeeded", 0),
-                failed_count=status_counts.get("failed", 0),
-                skipped_count=status_counts.get("skipped", 0),
-                average_duration_ms=_average_optional(
-                    event.duration_ms for event in operation_events
+def _workspace_status_counts(session: Session, workspace: Workspace) -> dict[str, int]:
+    statement = (
+        select(UsageEvent.status, func.count(UsageEvent.id))
+        .where(UsageEvent.workspace_id == workspace.id)
+        .group_by(UsageEvent.status)
+    )
+    return {
+        _enum_or_string(status): int(count)
+        for status, count in session.execute(statement).all()
+    }
+
+
+def _workspace_operation_counts(session: Session, workspace: Workspace) -> dict[str, int]:
+    statement = (
+        select(UsageEvent.operation_type, func.count(UsageEvent.id))
+        .where(UsageEvent.workspace_id == workspace.id)
+        .group_by(UsageEvent.operation_type)
+    )
+    return {
+        _enum_or_string(operation_type): int(count)
+        for operation_type, count in session.execute(statement).all()
+    }
+
+
+def _workspace_operation_summaries(
+    session: Session,
+    workspace: Workspace,
+    *,
+    duration_breakdowns: dict[str, object],
+) -> list[MetricsOperationSummary]:
+    operation_durations = cast(dict[str, list[int]], duration_breakdowns["operation"])
+    statement = (
+        select(
+            UsageEvent.operation_type,
+            func.count(UsageEvent.id),
+            func.coalesce(
+                func.sum(
+                    case((UsageEvent.status == UsageEventStatus.SUCCEEDED, 1), else_=0)
                 ),
-                total_tokens=_sum_optional(event.total_tokens for event in operation_events),
-            )
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((UsageEvent.status == UsageEventStatus.FAILED, 1), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((UsageEvent.status == UsageEventStatus.SKIPPED, 1), else_=0)),
+                0,
+            ),
+            func.avg(UsageEvent.duration_ms),
+            func.sum(UsageEvent.total_tokens),
         )
+        .where(UsageEvent.workspace_id == workspace.id)
+        .group_by(UsageEvent.operation_type)
+    )
+    summaries = [
+        MetricsOperationSummary(
+            operation_type=_enum_or_string(operation_type),
+            event_count=int(event_count),
+            succeeded_count=int(succeeded_count),
+            failed_count=int(failed_count),
+            skipped_count=int(skipped_count),
+            average_duration_ms=_rounded_optional_float(average_duration_ms),
+            p50_duration_ms=_percentile(
+                operation_durations.get(_enum_or_string(operation_type), []),
+                0.50,
+            ),
+            p95_duration_ms=_percentile(
+                operation_durations.get(_enum_or_string(operation_type), []),
+                0.95,
+            ),
+            total_tokens=_optional_int(total_tokens),
+        )
+        for (
+            operation_type,
+            event_count,
+            succeeded_count,
+            failed_count,
+            skipped_count,
+            average_duration_ms,
+            total_tokens,
+        ) in session.execute(statement).all()
+    ]
     return sorted(summaries, key=lambda summary: (-summary.event_count, summary.operation_type))
 
 
-def _build_model_summaries(events: list[UsageEvent]) -> list[MetricsModelSummary]:
-    grouped_events: dict[tuple[str | None, str | None], list[UsageEvent]] = defaultdict(list)
-    for event in events:
-        grouped_events[_model_summary_key(event)].append(event)
-    summaries = []
-    for (provider_type, model), model_events in grouped_events.items():
-        summaries.append(
-            MetricsModelSummary(
-                provider_type=provider_type,
-                model=model,
-                event_count=len(model_events),
-                average_duration_ms=_average_optional(event.duration_ms for event in model_events),
-                total_tokens=_sum_optional(event.total_tokens for event in model_events),
-            )
+def _workspace_model_summaries(
+    session: Session,
+    workspace: Workspace,
+    *,
+    duration_breakdowns: dict[str, object],
+) -> list[MetricsModelSummary]:
+    model_durations = cast(
+        dict[tuple[str | None, str | None], list[int]],
+        duration_breakdowns["model"],
+    )
+    provider_type_expression = UsageEvent.metadata_json["provider_type"].as_string()
+    statement = (
+        select(
+            provider_type_expression,
+            UsageEvent.model,
+            func.count(UsageEvent.id),
+            func.avg(UsageEvent.duration_ms),
+            func.sum(UsageEvent.total_tokens),
         )
+        .where(UsageEvent.workspace_id == workspace.id)
+        .group_by(provider_type_expression, UsageEvent.model)
+    )
+    summaries = [
+        MetricsModelSummary(
+            provider_type=provider_type if isinstance(provider_type, str) else None,
+            model=model,
+            event_count=int(event_count),
+            average_duration_ms=_rounded_optional_float(average_duration_ms),
+            p50_duration_ms=_percentile(
+                model_durations.get(
+                    (provider_type if isinstance(provider_type, str) else None, model),
+                    [],
+                ),
+                0.50,
+            ),
+            p95_duration_ms=_percentile(
+                model_durations.get(
+                    (provider_type if isinstance(provider_type, str) else None, model),
+                    [],
+                ),
+                0.95,
+            ),
+            total_tokens=_optional_int(total_tokens),
+        )
+        for provider_type, model, event_count, average_duration_ms, total_tokens in session.execute(
+            statement
+        ).all()
+    ]
     return sorted(
         summaries,
         key=lambda summary: (
@@ -166,29 +295,68 @@ def _build_model_summaries(events: list[UsageEvent]) -> list[MetricsModelSummary
     )
 
 
-def _build_daily_usage(events: list[UsageEvent]) -> list[MetricsDailyUsage]:
-    grouped_events: dict[date, list[UsageEvent]] = defaultdict(list)
-    for event in events:
-        grouped_events[event.created_at.date()].append(event)
-    summaries = []
-    for usage_date, daily_events in grouped_events.items():
-        summaries.append(
-            MetricsDailyUsage(
-                date=usage_date,
-                event_count=len(daily_events),
-                average_duration_ms=_average_optional(event.duration_ms for event in daily_events),
-                total_tokens=_sum_optional(event.total_tokens for event in daily_events),
-            )
+def _workspace_daily_usage(session: Session, workspace: Workspace) -> list[MetricsDailyUsage]:
+    usage_date_expression = func.date(UsageEvent.created_at)
+    statement = (
+        select(
+            usage_date_expression,
+            func.count(UsageEvent.id),
+            func.avg(UsageEvent.duration_ms),
+            func.sum(UsageEvent.total_tokens),
         )
+        .where(UsageEvent.workspace_id == workspace.id)
+        .group_by(usage_date_expression)
+    )
+    summaries = [
+        MetricsDailyUsage(
+            date=_coerce_date(usage_date),
+            event_count=int(event_count),
+            average_duration_ms=_rounded_optional_float(average_duration_ms),
+            total_tokens=_optional_int(total_tokens),
+        )
+        for usage_date, event_count, average_duration_ms, total_tokens in session.execute(
+            statement
+        ).all()
+    ]
     return sorted(summaries, key=lambda summary: summary.date)
 
 
-def _model_summary_key(event: UsageEvent) -> tuple[str | None, str | None]:
-    provider_type = event.metadata_json.get("provider_type")
-    return (
-        provider_type if isinstance(provider_type, str) else None,
-        event.model,
+def _workspace_duration_breakdowns(
+    session: Session,
+    workspace: Workspace,
+) -> dict[str, object]:
+    provider_type_expression = UsageEvent.metadata_json["provider_type"].as_string()
+    statement = select(
+        UsageEvent.operation_type,
+        provider_type_expression,
+        UsageEvent.model,
+        UsageEvent.duration_ms,
+    ).where(
+        UsageEvent.workspace_id == workspace.id,
+        UsageEvent.duration_ms.is_not(None),
     )
+    total: list[int] = []
+    operation: dict[str, list[int]] = {}
+    model: dict[tuple[str | None, str | None], list[int]] = {}
+    for operation_type, provider_type, model_name, duration_ms in session.execute(
+        statement
+    ).all():
+        duration = _optional_int(duration_ms)
+        if duration is None:
+            continue
+        total.append(duration)
+        operation_key = _enum_or_string(operation_type)
+        operation.setdefault(operation_key, []).append(duration)
+        model_key = (
+            provider_type if isinstance(provider_type, str) else None,
+            model_name,
+        )
+        model.setdefault(model_key, []).append(duration)
+    return {
+        "total": total,
+        "operation": operation,
+        "model": model,
+    }
 
 
 def _counts_to_list(counts: dict[str, int]) -> list[MetricsCount]:
@@ -198,29 +366,50 @@ def _counts_to_list(counts: dict[str, int]) -> list[MetricsCount]:
     ]
 
 
-def _count_by(events: list[UsageEvent], key_fn: Callable[[UsageEvent], str]) -> dict[str, int]:
-    counts: dict[str, int] = defaultdict(int)
-    for event in events:
-        key = key_fn(event)
-        counts[str(key)] += 1
-    return dict(counts)
-
-
 def _rate(part: int, whole: int) -> float | None:
     if whole <= 0:
         return None
     return round(part / whole, 4)
 
 
-def _average_optional(values: Iterable[int | None]) -> float | None:
-    known_values = [float(value) for value in values if value is not None]
-    if not known_values:
+def _rounded_optional_float(value: object) -> float | None:
+    if value is None:
         return None
-    return round(sum(known_values) / len(known_values), 2)
+    return round(float(cast(SupportsFloat, value)), 2)
 
 
-def _sum_optional(values: Iterable[int | None]) -> int | None:
-    known_values = [int(value) for value in values if value is not None]
-    if not known_values:
+def _percentile(values: list[int], percentile: float) -> float | None:
+    if not values:
         return None
-    return sum(known_values)
+    sorted_values = sorted(values)
+    if len(sorted_values) == 1:
+        return float(sorted_values[0])
+    rank = (len(sorted_values) - 1) * percentile
+    lower_index = int(rank)
+    upper_index = min(lower_index + 1, len(sorted_values) - 1)
+    weight = rank - lower_index
+    return round(
+        sorted_values[lower_index] * (1 - weight)
+        + sorted_values[upper_index] * weight,
+        2,
+    )
+
+
+def _optional_int(value: object) -> int | None:
+    if value is None:
+        return None
+    return int(cast(SupportsInt, value))
+
+
+def _enum_or_string(value: object) -> str:
+    if hasattr(value, "value"):
+        return str(value.value)
+    return str(value)
+
+
+def _coerce_date(value: object) -> date:
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        return date.fromisoformat(value)
+    raise TypeError("Usage date aggregate must be a date or ISO date string.")

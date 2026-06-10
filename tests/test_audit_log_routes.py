@@ -138,7 +138,7 @@ def test_list_workspace_audit_logs_rejects_workspace_non_member(client: TestClie
         headers=auth_headers(second_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_list_workspace_audit_logs_does_not_prune_expired_logs_on_read(

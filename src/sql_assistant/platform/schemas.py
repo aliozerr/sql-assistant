@@ -33,6 +33,34 @@ class WorkspaceResponse(BaseModel):
     role: WorkspaceRole
 
 
+class WorkspaceMemberResponse(BaseModel):
+    """Workspace member fields returned to workspace administrators."""
+
+    id: UUID
+    workspace_id: UUID
+    user_id: UUID
+    email: str
+    full_name: str | None
+    role: WorkspaceRole
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkspaceMemberRoleUpdateRequest(BaseModel):
+    """Payload for updating a workspace member role."""
+
+    role: WorkspaceRole
+
+    @field_validator("role")
+    @classmethod
+    def reject_owner_role(cls, value: WorkspaceRole) -> WorkspaceRole:
+        """Keep ownership transfer out of ordinary role updates."""
+
+        if value == WorkspaceRole.OWNER:
+            raise ValueError("Workspace ownership cannot be assigned by this endpoint.")
+        return value
+
+
 class WorkspaceInvitationCreateRequest(BaseModel):
     """Payload for inviting a user to a workspace."""
 
@@ -215,6 +243,8 @@ class MetricsTotalsResponse(BaseModel):
     skipped_count: int
     success_rate: float | None
     average_duration_ms: float | None
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
     input_tokens: int | None
     output_tokens: int | None
     total_tokens: int | None
@@ -236,6 +266,8 @@ class MetricsOperationSummaryResponse(BaseModel):
     failed_count: int
     skipped_count: int
     average_duration_ms: float | None
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
     total_tokens: int | None
 
 
@@ -246,6 +278,8 @@ class MetricsModelSummaryResponse(BaseModel):
     model: str | None
     event_count: int
     average_duration_ms: float | None
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
     total_tokens: int | None
 
 
@@ -324,6 +358,25 @@ class QueryMemoryEmbeddingBackfillResponse(BaseModel):
     skipped: int
 
 
+class MaintenanceRunStatusResponse(BaseModel):
+    """Secretless maintenance run fields returned to workspace admins."""
+
+    id: UUID
+    task_name: str
+    status: str
+    started_at: datetime
+    completed_at: datetime | None
+    summary: dict[str, object]
+    error_code: str | None
+
+
+class WorkspaceOperationalStatusResponse(BaseModel):
+    """Workspace operational status returned to administrators."""
+
+    workspace_id: UUID
+    maintenance_runs: list[MaintenanceRunStatusResponse]
+
+
 class LLMProviderConnectionCreateRequest(BaseModel):
     """Payload for creating a workspace-scoped LLM provider connection."""
 
@@ -333,12 +386,21 @@ class LLMProviderConnectionCreateRequest(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     default_model: str = Field(min_length=1, max_length=200)
 
-    @model_validator(mode="after")
-    def require_openai_compatible_base_url(self) -> Self:
-        """Require a base URL for OpenAI-compatible provider connections."""
+    @field_validator("base_url")
+    @classmethod
+    def normalize_base_url(cls, value: str | None) -> str | None:
+        """Normalize optional provider base URLs before provider-specific checks."""
 
-        if self.provider_type == LLMProviderType.OPENAI_COMPATIBLE and not self.base_url:
-            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+        if value is None:
+            return None
+        normalized_value = value.strip()
+        return normalized_value or None
+
+    @model_validator(mode="after")
+    def validate_provider_base_url(self) -> Self:
+        """Restrict custom base URLs to OpenAI-compatible provider connections."""
+
+        validate_llm_provider_base_url(self.provider_type, self.base_url)
         return self
 
 
@@ -351,13 +413,36 @@ class LLMProviderConnectionUpdateRequest(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     default_model: str = Field(min_length=1, max_length=200)
 
-    @model_validator(mode="after")
-    def require_openai_compatible_base_url(self) -> Self:
-        """Require a base URL for OpenAI-compatible provider connections."""
+    @field_validator("base_url")
+    @classmethod
+    def normalize_base_url(cls, value: str | None) -> str | None:
+        """Normalize optional provider base URLs before provider-specific checks."""
 
-        if self.provider_type == LLMProviderType.OPENAI_COMPATIBLE and not self.base_url:
-            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+        if value is None:
+            return None
+        normalized_value = value.strip()
+        return normalized_value or None
+
+    @model_validator(mode="after")
+    def validate_provider_base_url(self) -> Self:
+        """Restrict custom base URLs to OpenAI-compatible provider connections."""
+
+        validate_llm_provider_base_url(self.provider_type, self.base_url)
         return self
+
+
+def validate_llm_provider_base_url(
+    provider_type: LLMProviderType,
+    base_url: str | None,
+) -> None:
+    """Validate whether a provider type may use a custom base URL."""
+
+    if provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+        if not base_url:
+            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+        return
+    if base_url:
+        raise ValueError("Base URL is only supported for OpenAI-compatible providers.")
 
 
 class LLMProviderConnectionResponse(BaseModel):

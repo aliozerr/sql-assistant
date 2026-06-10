@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings
+from sql_assistant.platform.abuse_guard_service import normalize_bounded_limit
 from sql_assistant.platform.embedding_service import (
     EmbeddingProviderError,
     create_embedding,
@@ -19,6 +20,9 @@ from sql_assistant.platform.models import (
     QueryMemoryEmbeddingStatus,
     Workspace,
 )
+
+DEFAULT_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT = 50
+MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -141,9 +145,11 @@ def backfill_query_memory_embeddings(
     settings: Settings,
     *,
     database_connection_id: UUID | None = None,
+    limit: int = DEFAULT_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
 ) -> QueryMemoryEmbeddingBackfillResult:
     """Retry missing or failed embeddings for approved query memories."""
 
+    normalized_limit = _normalize_backfill_limit(limit)
     statement = select(QueryMemoryCandidate).where(
         QueryMemoryCandidate.workspace_id == workspace.id,
         QueryMemoryCandidate.status == QueryMemoryCandidateStatus.APPROVED,
@@ -152,6 +158,10 @@ def backfill_query_memory_embeddings(
         statement = statement.where(
             QueryMemoryCandidate.database_connection_id == database_connection_id
         )
+    statement = statement.order_by(
+        QueryMemoryCandidate.created_at.asc(),
+        QueryMemoryCandidate.id.asc(),
+    ).limit(normalized_limit)
 
     candidates = list(session.scalars(statement).all())
     attempted = 0
@@ -185,6 +195,13 @@ def backfill_query_memory_embeddings(
         embedded=embedded,
         failed=failed,
         skipped=skipped,
+    )
+
+
+def _normalize_backfill_limit(limit: int) -> int:
+    return normalize_bounded_limit(
+        limit,
+        max_limit=MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
     )
 
 
@@ -268,10 +285,7 @@ def _expected_embedding_model(settings: Settings) -> str:
 def _preserve_existing_embedding_state(
     embedding: QueryMemoryEmbedding,
 ) -> _PreservedEmbeddingState | None:
-    if (
-        embedding.status != QueryMemoryEmbeddingStatus.EMBEDDED
-        or not embedding.embedding_json
-    ):
+    if embedding.status != QueryMemoryEmbeddingStatus.EMBEDDED or not embedding.embedding_json:
         return None
     return _PreservedEmbeddingState(
         embedding_text=embedding.embedding_text,

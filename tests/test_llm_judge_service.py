@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import NoReturn
 
 from sql_assistant.core.config import Settings
@@ -72,6 +73,18 @@ def test_render_llm_judge_prompt_bounds_result_rows() -> None:
     assert '"customer": "Acme"' in prompt
     assert '"customer": "Beta"' not in prompt
     assert "encrypted" not in prompt
+
+
+def test_render_llm_judge_prompt_truncates_large_result_cells() -> None:
+    context = replace(
+        judge_context(),
+        result_rows=[{"customer": "x" * 400, "total": 42}],
+    )
+
+    prompt = render_llm_judge_prompt(context, result_row_limit=1)
+
+    assert f'"customer": "{"x" * 237}..."' in prompt
+    assert "x" * 260 not in prompt
 
 
 def test_run_llm_judge_returns_not_run_when_disabled() -> None:

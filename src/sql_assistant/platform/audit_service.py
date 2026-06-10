@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sql_assistant.platform.metadata_sanitizer import sanitize_metadata
 from sql_assistant.platform.models import AuditLog, User, Workspace
 
 
@@ -21,7 +22,7 @@ def create_audit_log(
         user=user,
         workspace=workspace,
         event_type=event_type,
-        metadata_json=metadata or {},
+        metadata_json=sanitize_metadata(metadata),
     )
     session.add(audit_log)
     session.flush()

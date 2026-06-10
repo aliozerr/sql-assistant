@@ -520,7 +520,7 @@ def test_create_database_connection_rejects_workspace_non_member(client: TestCli
         headers=auth_headers(second_token),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_test_database_connection_returns_result_and_audit_log(

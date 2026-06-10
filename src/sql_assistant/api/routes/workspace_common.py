@@ -44,6 +44,24 @@ def get_workspace_or_404(session: Session, workspace_id: UUID) -> Workspace:
     return workspace
 
 
+def get_workspace_for_member_or_404(
+    session: Session,
+    workspace_id: UUID,
+    user: User,
+) -> Workspace:
+    """Return a workspace only when the user is already a member."""
+
+    workspace = get_workspace_or_404(session, workspace_id)
+    try:
+        get_user_workspace_role(workspace, user)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workspace was not found.",
+        ) from error
+    return workspace
+
+
 def raise_workspace_forbidden_error(error: WorkspaceAccessError | WorkspaceRoleError) -> NoReturn:
     """Convert a workspace authorization error into an HTTP 403 response."""
 

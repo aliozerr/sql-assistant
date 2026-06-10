@@ -126,6 +126,34 @@ members can list existing LLM provider and database connections for chat use,
 while create, update, test, delete, metadata discovery, audit review, and memory
 review remain owner/admin operations.
 
+List workspace members:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/members \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: owner/admin users receive member id, user id, email, full name, role,
+and timestamps without provider or database secrets.
+
+Workspace owners can change non-owner member roles and remove non-owner members:
+
+```bash
+curl -s -X PATCH http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/members/$MEMBERSHIP_ID \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -d '{"role":"admin"}'
+```
+
+```bash
+curl -s -X DELETE http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/members/$MEMBERSHIP_ID \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: owner membership cannot be mutated or removed, admins/members cannot
+mutate memberships, and successful mutations create workspace member audit
+events.
+
 ## 5. Check Provider Capabilities
 
 ```bash
@@ -288,6 +316,18 @@ Expected: the response includes `attempted`, `embedded`, `failed`, and `skipped`
 counts. Backfill is idempotent: already embedded records are skipped, and
 provider/configuration failures remain non-blocking.
 
+Recalculate bounded query memory review health and recommendations:
+
+```bash
+uv run sql-assistant-recalculate-query-memory --workspace-id $WORKSPACE_ID --status approved --limit 100
+```
+
+Expected: the command prints secretless JSON with `inspected`, `updated`,
+workspace id, optional database connection id, selected status, limit, and
+maintenance run id. It records a `query_memory_review_recalculation`
+maintenance run and a `query_memory_review.recalculated` audit event without
+raw prompts, provider keys, database credentials, or result rows.
+
 ## 10. Phase 4 Metadata Checks
 
 After asking at least one question, fetch messages:
@@ -354,7 +394,38 @@ from a user who is not in the workspace.
 
 Expected: the response status is `403`.
 
-## 12. Phase 5 pgvector Retrieval
+## 12. Operational Status
+
+After running one or more maintenance commands, fetch workspace operational
+status:
+
+```bash
+curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/operations/status \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Expected: the response is owner/admin-only, workspace-scoped, and contains a
+bounded list of recent maintenance runs:
+
+- `workspace_id`
+- `maintenance_runs[].id`
+- `maintenance_runs[].task_name`
+- `maintenance_runs[].status`
+- `maintenance_runs[].started_at`
+- `maintenance_runs[].completed_at`
+- `maintenance_runs[].summary`
+- `maintenance_runs[].error_code`
+
+The response must not include provider keys, encrypted secrets, database
+credentials, SMTP secrets, raw prompts, or maintenance metadata that may contain
+operator-only details.
+
+Verify non-member access is denied by calling the same endpoint with a token
+from a user who is not in the workspace.
+
+Expected: the response status is `403`.
+
+## 13. Phase 5 pgvector Retrieval
 
 Phase 5 moves approved-memory retrieval toward PostgreSQL `pgvector`. The local
 compose image is expected to support the extension. In managed PostgreSQL,
@@ -393,7 +464,7 @@ curl -s http://127.0.0.1:8000/workspaces/$WORKSPACE_ID/sessions/$SESSION_ID/mess
 Expected: `memory_retrieval.backend` is `pgvector` when vector retrieval ran, or
 `json_python` with a fallback reason when pgvector was unavailable.
 
-## 13. Retrieval Evaluation Fixture
+## 14. Retrieval Evaluation Fixture
 
 Run the local Northwind-style retrieval evaluation:
 
@@ -415,7 +486,7 @@ uv run sql-assistant-evaluate-memory --recommendations-only
 Expected: the command prints JSON with pass rate, false allow/reject counts,
 warning count, average score, and per-case recommendation outcomes.
 
-## 14. LLM Judge Evaluation Fixture
+## 15. LLM Judge Evaluation Fixture
 
 Run the local judge contract fixture:
 
@@ -428,7 +499,7 @@ false-reject rate, warning count, error count, average score, and per-case
 results. The fixture parses saved judge outputs and does not call an external
 LLM provider.
 
-## 15. Audit Retention
+## 16. Audit Retention
 
 Run the audit retention command with a short window in a disposable local
 environment:

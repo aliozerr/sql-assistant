@@ -72,6 +72,17 @@ export type WorkspaceInvitationAcceptResponse = {
   invitation: WorkspaceInvitation;
 };
 
+export type WorkspaceMember = {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  email: string;
+  full_name: string | null;
+  role: WorkspaceRole;
+  created_at: string;
+  updated_at: string;
+};
+
 export type AuditLog = {
   id: string;
   user_id: string | null;
@@ -88,6 +99,8 @@ export type MetricsTotals = {
   skipped_count: number;
   success_rate: number | null;
   average_duration_ms: number | null;
+  p50_duration_ms: number | null;
+  p95_duration_ms: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
   total_tokens: number | null;
@@ -105,6 +118,8 @@ export type MetricsOperationSummary = {
   failed_count: number;
   skipped_count: number;
   average_duration_ms: number | null;
+  p50_duration_ms: number | null;
+  p95_duration_ms: number | null;
   total_tokens: number | null;
 };
 
@@ -113,6 +128,8 @@ export type MetricsModelSummary = {
   model: string | null;
   event_count: number;
   average_duration_ms: number | null;
+  p50_duration_ms: number | null;
+  p95_duration_ms: number | null;
   total_tokens: number | null;
 };
 
@@ -131,6 +148,21 @@ export type WorkspaceMetricsSummary = {
   operation_summaries: MetricsOperationSummary[];
   model_summaries: MetricsModelSummary[];
   daily_usage: MetricsDailyUsage[];
+};
+
+export type MaintenanceRunStatus = {
+  id: string;
+  task_name: string;
+  status: "succeeded" | "failed" | "skipped" | "running";
+  started_at: string;
+  completed_at: string | null;
+  summary: Record<string, unknown>;
+  error_code: string | null;
+};
+
+export type WorkspaceOperationalStatus = {
+  workspace_id: string;
+  maintenance_runs: MaintenanceRunStatus[];
 };
 
 export type ChatSession = {

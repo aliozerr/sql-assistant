@@ -3,6 +3,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sql_assistant.platform.metadata_sanitizer import sanitize_metadata
 from sql_assistant.platform.models import (
     ChatSession,
     DatabaseConnection,
@@ -49,7 +50,7 @@ def create_usage_event(
         duration_ms=duration_ms,
         status=status,
         error_code=error_code,
-        metadata_json=metadata or {},
+        metadata_json=sanitize_metadata(metadata),
     )
     session.add(usage_event)
     return usage_event
