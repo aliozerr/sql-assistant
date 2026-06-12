@@ -80,6 +80,34 @@ FORBIDDEN_FUNCTION_NAMES = {
     "sys_exec",
     "sys_eval",
     "xp_cmdshell",
+    # Arbitrary-statement execution: these take a SQL/query string and run it,
+    # which would smuggle writes/DDL past the AST-level checks.
+    "query_to_xml",
+    "query_to_xmlschema",
+    "query_to_xml_and_xmlschema",
+    "cursor_to_xml",
+    "cursor_to_xmlschema",
+    "dblink_exec",
+    # Large object read/write (file exfiltration and write primitives).
+    "lo_get",
+    "lo_put",
+    "lo_from_bytea",
+    "lo_unlink",
+    "loread",
+    "lowrite",
+    # Server-side file access and directory listing.
+    "pg_file_write",
+    "pg_file_rename",
+    "pg_file_unlink",
+    "pg_file_sync",
+    "pg_ls_logdir",
+    "pg_ls_waldir",
+    "pg_ls_tmpdir",
+    "pg_ls_archive_statusdir",
+    # Sequence / transaction state with side effects.
+    "currval",
+    "lastval",
+    "txid_current",
 }
 
 

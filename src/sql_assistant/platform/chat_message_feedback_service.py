@@ -3,6 +3,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sql_assistant.platform.models import (
@@ -117,16 +118,35 @@ def upsert_chat_message_feedback(
         chat_message,
     )
     if feedback is None:
-        feedback = ChatMessageFeedback(
-            workspace=workspace,
-            chat_session=chat_session,
-            chat_message=chat_message,
-            user=user,
-            rating=rating,
-            reason=reason,
-            metadata_json=metadata or {},
-        )
-        session.add(feedback)
+        try:
+            with session.begin_nested():
+                feedback = ChatMessageFeedback(
+                    workspace=workspace,
+                    chat_session=chat_session,
+                    chat_message=chat_message,
+                    user=user,
+                    rating=rating,
+                    reason=reason,
+                    metadata_json=metadata or {},
+                )
+                session.add(feedback)
+                session.flush()
+        except IntegrityError:
+            # A concurrent submission inserted feedback for the same
+            # (chat_message, user) pair first; fall back to updating it so the
+            # write is idempotent instead of surfacing the unique-constraint 500.
+            feedback = get_chat_message_feedback(
+                session,
+                user,
+                workspace,
+                chat_session,
+                chat_message,
+            )
+            if feedback is None:
+                raise
+            feedback.rating = rating
+            feedback.reason = reason
+            feedback.metadata_json = metadata or {}
     else:
         feedback.rating = rating
         feedback.reason = reason

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -10,6 +11,8 @@ from sqlalchemy.orm import Session
 from sql_assistant.auth.refresh_tokens import as_utc_datetime
 from sql_assistant.core.config import Settings
 from sql_assistant.platform.models import EmailVerificationCode, User
+
+DEFAULT_MAX_EMAIL_VERIFICATION_ATTEMPTS = 5
 
 
 def generate_email_verification_code() -> str:
@@ -88,25 +91,64 @@ def get_valid_email_verification_code(
     return verification_code
 
 
+def get_active_email_verification_code(
+    session: Session,
+    user: User,
+    now: datetime | None = None,
+) -> EmailVerificationCode | None:
+    """Return the user's current active (unconsumed, unexpired) verification code.
+
+    Lookup is keyed on the user, not the submitted code, so failed attempts can
+    be counted against the single active code regardless of the guessed value.
+    """
+
+    checked_at = now or datetime.now(UTC)
+    statement = (
+        select(EmailVerificationCode)
+        .where(
+            EmailVerificationCode.user_id == user.id,
+            EmailVerificationCode.consumed_at.is_(None),
+        )
+        .order_by(
+            EmailVerificationCode.created_at.desc(),
+            EmailVerificationCode.id.desc(),
+        )
+    )
+    for verification_code in session.scalars(statement):
+        if as_utc_datetime(verification_code.expires_at) > checked_at:
+            return verification_code
+    return None
+
+
 def verify_user_email_code(
     session: Session,
     user: User,
     code: str,
     now: datetime | None = None,
+    *,
+    max_attempts: int = DEFAULT_MAX_EMAIL_VERIFICATION_ATTEMPTS,
 ) -> bool:
-    """Verify a user's email when the submitted code is valid."""
+    """Verify a user's email when the submitted code is valid.
+
+    Wrong guesses against the active code are counted; once ``max_attempts`` is
+    reached the code is consumed (burned) so the 6-digit space cannot be
+    exhausted within the validity window. The user must then request a new code.
+    """
 
     verified_at = now or datetime.now(UTC)
-    verification_code = get_valid_email_verification_code(
-        session,
-        user,
-        code,
-        now=verified_at,
-    )
+    verification_code = get_active_email_verification_code(session, user, now=verified_at)
     if verification_code is None:
         return False
 
-    verification_code.consumed_at = verified_at
-    user.email_verified_at = verified_at
+    submitted_hash = hash_email_verification_code(code)
+    if hmac.compare_digest(verification_code.code_hash, submitted_hash):
+        verification_code.consumed_at = verified_at
+        user.email_verified_at = verified_at
+        session.flush()
+        return True
+
+    verification_code.attempt_count += 1
+    if verification_code.attempt_count >= max(1, max_attempts):
+        verification_code.consumed_at = verified_at
     session.flush()
-    return True
+    return False

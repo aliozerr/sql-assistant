@@ -36,9 +36,16 @@ class Settings(BaseSettings):
     )
     jwt_secret_key: str = "change-me-before-use"
     fernet_key: str = "change-me-before-use"
+    # Retired Fernet keys retained only so secrets encrypted under them can still
+    # be decrypted during a key rotation. New secrets are always encrypted with
+    # ``fernet_key`` (the primary). Re-encrypt at rest to fully drop an old key.
+    additional_fernet_keys: list[str] = []
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 14
     email_verification_code_expire_minutes: int = 15
+    email_verification_max_attempts: int = Field(default=5, ge=1)
+    login_max_failed_attempts: int = Field(default=5, ge=1)
+    login_lockout_minutes: int = Field(default=15, ge=1)
     email_from_address: str | None = None
     smtp_host: str | None = None
     smtp_port: int = 587
@@ -85,6 +92,8 @@ class Settings(BaseSettings):
             return self
         _validate_production_secret("JWT_SECRET_KEY", self.jwt_secret_key)
         _validate_production_secret("FERNET_KEY", self.fernet_key)
+        for index, extra_key in enumerate(self.additional_fernet_keys):
+            _validate_production_secret(f"ADDITIONAL_FERNET_KEYS[{index}]", extra_key)
         if self.reload:
             raise ValueError("RELOAD must be disabled outside local/test environments.")
         if self.enable_docs:

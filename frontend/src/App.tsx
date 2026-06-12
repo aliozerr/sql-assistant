@@ -136,6 +136,7 @@ function App() {
   const [invitation, setInvitation] = useState<WorkspaceInvitationPublic | null>(null);
   const [invitationError, setInvitationError] = useState<string | null>(null);
   const [acceptedWorkspaceId, setAcceptedWorkspaceId] = useState<string | null>(null);
+  const acceptedInvitationTokenRef = useRef<string | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() =>
     window.localStorage.getItem("sql-assistant-theme") === "dark" ? "dark" : "light",
   );
@@ -224,6 +225,17 @@ function App() {
         isMounted = false;
       };
     }
+
+    // Accept each invitation token at most once. Without this guard, a change to
+    // the `authState` object identity (e.g. a concurrent token refresh) re-runs
+    // this effect and fires a second accept POST for the same token before the
+    // first resolves.
+    if (acceptedInvitationTokenRef.current === invitationToken) {
+      return () => {
+        isMounted = false;
+      };
+    }
+    acceptedInvitationTokenRef.current = invitationToken;
 
     void acceptInvitation(authState, invitationToken);
 
@@ -739,6 +751,12 @@ function Dashboard({
     return refreshPromiseRef.current;
   }
 
+  // Retry contract: on a 401 the access token is refreshed and `operation` is
+  // re-invoked exactly once. A 401 is returned by auth middleware before the
+  // route handler runs, so a single rejected request is never processed and is
+  // safe to replay. `operation` MUST therefore be a single request, or a batch
+  // of idempotent reads — never a `Promise.all` that contains a mutation, as a
+  // succeeded-then-401 sequence would re-run the succeeded mutation.
   async function withAuthenticatedSession<TResponse>(
     operation: (accessToken: string) => Promise<TResponse>,
   ): Promise<TResponse> {

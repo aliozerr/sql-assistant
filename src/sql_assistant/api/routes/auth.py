@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -36,9 +37,12 @@ from sql_assistant.auth.security import create_access_token
 from sql_assistant.auth.service import (
     DuplicateUserEmailError,
     WeakPasswordError,
-    authenticate_user,
     create_user,
     get_user_by_email,
+    is_user_locked,
+    register_failed_login_attempt,
+    reset_failed_login_attempts,
+    verify_user_password,
 )
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
@@ -168,7 +172,12 @@ def verify_email(
     """Verify a user's email with a one-time code and return a token pair."""
 
     user = get_user_by_email(session, payload.email)
-    if user is None or not verify_user_email_code(session, user, payload.code):
+    if user is None or not verify_user_email_code(
+        session,
+        user,
+        payload.code,
+        max_attempts=settings.email_verification_max_attempts,
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired verification code.",
@@ -214,6 +223,16 @@ def resend_email_verification(
     )
 
 
+def _invalid_credentials_error() -> HTTPException:
+    """Return a generic authentication error that does not leak account state."""
+
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid email or password.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 @router.post("/login", response_model=TokenResponse)
 def login(
     payload: LoginRequest,
@@ -222,15 +241,36 @@ def login(
 ) -> TokenResponse:
     """Authenticate a password-based user and return an access token."""
 
-    user = authenticate_user(session, payload.email, payload.password)
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    create_audit_log(session, event_type="auth.login", user=user)
-    token_response = create_token_response(session, user, settings)
+    now = datetime.now(UTC)
+    user = get_user_by_email(session, payload.email)
+
+    # Reject locked accounts before verifying the password. The response is the
+    # same generic 401 as a bad password so lockout state is not an oracle.
+    if user is not None and is_user_locked(user, now):
+        create_audit_log(session, event_type="auth.login_locked", user=user)
+        session.commit()
+        raise _invalid_credentials_error()
+
+    authenticated_user = verify_user_password(user, payload.password)
+    if authenticated_user is None:
+        if user is not None:
+            locked = register_failed_login_attempt(
+                user,
+                now,
+                max_attempts=settings.login_max_failed_attempts,
+                lockout_minutes=settings.login_lockout_minutes,
+            )
+            create_audit_log(
+                session,
+                event_type="auth.login_locked" if locked else "auth.login_failed",
+                user=user,
+            )
+            session.commit()
+        raise _invalid_credentials_error()
+
+    reset_failed_login_attempts(authenticated_user)
+    create_audit_log(session, event_type="auth.login", user=authenticated_user)
+    token_response = create_token_response(session, authenticated_user, settings)
     session.commit()
     return token_response
 
@@ -243,7 +283,7 @@ def refresh(
 ) -> TokenResponse:
     """Exchange a valid refresh token for a new token pair."""
 
-    refresh_token = get_valid_refresh_token(session, payload.refresh_token)
+    refresh_token = get_valid_refresh_token(session, payload.refresh_token, lock=True)
     if refresh_token is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

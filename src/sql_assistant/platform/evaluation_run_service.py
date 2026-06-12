@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sql_assistant.platform.models import EvaluationRun, Workspace
@@ -23,30 +24,58 @@ def create_evaluation_run(
     """Create or update a secretless evaluation run report in the current transaction."""
 
     normalized_idempotency_key = _normalize_idempotency_key(idempotency_key)
-    evaluation_run = None
-    if normalized_idempotency_key is not None:
-        evaluation_run = session.scalars(
-            select(EvaluationRun).where(
-                EvaluationRun.workspace_id == workspace.id,
-                EvaluationRun.idempotency_key == normalized_idempotency_key,
-            )
-        ).one_or_none()
 
-    if evaluation_run is None:
-        evaluation_run = EvaluationRun(
-            workspace=workspace,
-            idempotency_key=normalized_idempotency_key,
-        )
-    evaluation_run.name = name
-    evaluation_run.benchmark_type = benchmark_type
-    evaluation_run.dataset_name = dataset_name
-    evaluation_run.provider_type = provider_type
-    evaluation_run.model = model
-    evaluation_run.status = status
-    evaluation_run.summary_json = summary
-    evaluation_run.report_json = report
-    session.add(evaluation_run)
+    def _apply(run: EvaluationRun) -> EvaluationRun:
+        run.name = name
+        run.benchmark_type = benchmark_type
+        run.dataset_name = dataset_name
+        run.provider_type = provider_type
+        run.model = model
+        run.status = status
+        run.summary_json = summary
+        run.report_json = report
+        session.add(run)
+        return run
+
+    existing = _find_by_idempotency_key(session, workspace, normalized_idempotency_key)
+    if existing is not None:
+        return _apply(existing)
+
+    evaluation_run = EvaluationRun(
+        workspace_id=workspace.id,
+        idempotency_key=normalized_idempotency_key,
+    )
+    if normalized_idempotency_key is None:
+        return _apply(evaluation_run)
+
+    # An idempotency key is set: guard the insert against a concurrent run that
+    # may have committed the same key first, so a retry updates the existing row
+    # instead of failing the partial-unique constraint.
+    try:
+        with session.begin_nested():
+            _apply(evaluation_run)
+            session.flush()
+    except IntegrityError:
+        existing = _find_by_idempotency_key(session, workspace, normalized_idempotency_key)
+        if existing is None:
+            raise
+        return _apply(existing)
     return evaluation_run
+
+
+def _find_by_idempotency_key(
+    session: Session,
+    workspace: Workspace,
+    normalized_idempotency_key: str | None,
+) -> EvaluationRun | None:
+    if normalized_idempotency_key is None:
+        return None
+    return session.scalars(
+        select(EvaluationRun).where(
+            EvaluationRun.workspace_id == workspace.id,
+            EvaluationRun.idempotency_key == normalized_idempotency_key,
+        )
+    ).one_or_none()
 
 
 def list_evaluation_runs_for_workspace(

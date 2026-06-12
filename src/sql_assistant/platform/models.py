@@ -138,6 +138,16 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
+    failed_login_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+        nullable=False,
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     memberships: Mapped[list[WorkspaceMember]] = relationship(
         back_populates="user",
@@ -474,6 +484,12 @@ class EmailVerificationCode(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     code_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+        nullable=False,
+    )
 
     user: Mapped[User] = relationship(back_populates="email_verification_codes")
 
@@ -811,10 +827,10 @@ class QueryMemoryCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     question: Mapped[str] = mapped_column(String(12000), nullable=False)
-    question_hash: Mapped[str | None] = mapped_column(
+    question_hash: Mapped[str] = mapped_column(
         String(64),
         index=True,
-        nullable=True,
+        nullable=False,
     )
     sql: Mapped[str] = mapped_column(String(12000), nullable=False)
     sql_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)

@@ -220,6 +220,43 @@ def test_login_rejects_invalid_password(client: TestClient) -> None:
     assert response.status_code == 401
 
 
+def test_login_rejects_unknown_email(client: TestClient) -> None:
+    response = client.post(
+        "/auth/login",
+        json={"email": "missing@example.com", "password": "Whatever-password1!"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_login_locks_account_after_repeated_failures(
+    client: TestClient,
+    session: Session,
+) -> None:
+    client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
+    )
+
+    for _ in range(5):
+        failed = client.post(
+            "/auth/login",
+            json={"email": "ada@example.com", "password": "wrong-password"},
+        )
+        assert failed.status_code == 401
+
+    # The account is now locked: even the correct password is rejected, and no
+    # successful login event is recorded.
+    locked = client.post(
+        "/auth/login",
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
+    )
+
+    assert locked.status_code == 401
+    assert session.query(AuditLog).filter_by(event_type="auth.login_locked").count() >= 1
+    assert session.query(AuditLog).filter_by(event_type="auth.login").count() == 0
+
+
 def test_me_requires_verified_email_outside_local_env(
     client: TestClient,
     session: Session,

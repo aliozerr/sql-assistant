@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import select
@@ -7,6 +8,11 @@ from sqlalchemy.orm import Session
 
 from sql_assistant.auth.security import hash_password, verify_password
 from sql_assistant.platform.models import PlatformRole, User
+
+# Precomputed hash used to equalize password-verification timing for unknown or
+# password-less accounts, so login response time does not reveal whether an
+# email is registered (user enumeration via timing).
+_DUMMY_PASSWORD_HASH = hash_password("sql-assistant-login-timing-equalizer")
 
 
 class DuplicateUserEmailError(ValueError):
@@ -83,9 +89,64 @@ def create_user(
 def authenticate_user(session: Session, email: str, password: str) -> User | None:
     """Return an active password-based user when credentials are valid."""
 
-    user = get_user_by_email(session, email)
+    return verify_user_password(get_user_by_email(session, email), password)
+
+
+def verify_user_password(user: User | None, password: str) -> User | None:
+    """Verify a password against an already-fetched user with constant-ish timing.
+
+    A password hash is always verified — against a dummy hash for unknown or
+    password-less accounts — so the call cost does not reveal whether the email
+    is registered.
+    """
+
+    candidate_hash = (
+        user.hashed_password
+        if user is not None and user.hashed_password is not None
+        else _DUMMY_PASSWORD_HASH
+    )
+    password_matches = verify_password(password, candidate_hash)
     if user is None or not user.is_active or user.hashed_password is None:
         return None
-    if not verify_password(password, user.hashed_password):
+    if not password_matches:
         return None
     return user
+
+
+def is_user_locked(user: User, now: datetime | None = None) -> bool:
+    """Return whether the user is within an active login lockout window."""
+
+    if user.locked_until is None:
+        return False
+    locked_until = user.locked_until
+    if locked_until.tzinfo is None:
+        locked_until = locked_until.replace(tzinfo=UTC)
+    return locked_until > (now or datetime.now(UTC))
+
+
+def register_failed_login_attempt(
+    user: User,
+    now: datetime | None = None,
+    *,
+    max_attempts: int,
+    lockout_minutes: int,
+) -> bool:
+    """Count a failed login; lock the account once the attempt limit is reached.
+
+    Returns ``True`` when this attempt triggered a new lockout.
+    """
+
+    occurred_at = now or datetime.now(UTC)
+    user.failed_login_count += 1
+    if user.failed_login_count >= max(1, max_attempts):
+        user.locked_until = occurred_at + timedelta(minutes=lockout_minutes)
+        user.failed_login_count = 0
+        return True
+    return False
+
+
+def reset_failed_login_attempts(user: User) -> None:
+    """Clear the failed-login counter and lockout after a successful login."""
+
+    user.failed_login_count = 0
+    user.locked_until = None
