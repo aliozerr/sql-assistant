@@ -445,7 +445,45 @@ def test_run_visualization_planner_returns_fallback_when_disabled() -> None:
     assert calls == []
 
 
-def test_run_visualization_planner_returns_table_when_llm_planner_disabled() -> None:
+def test_run_visualization_planner_charts_aggregate_with_id_and_name_label() -> None:
+    calls: list[LLMChatRequest] = []
+
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        calls.append(request)
+        return LLMChatResult(content=json.dumps(valid_bar_plan_payload()))
+
+    context = VisualizationPlannerContext(
+        question="Her müşterinin toplam siparişini ve harcamasını göster",
+        sql_summary="Per-customer order count and spend.",
+        columns=["customerid", "companyname", "totalorders", "totalspend"],
+        rows=[
+            {"customerid": "BSBEV", "companyname": "B's Beverages", "totalorders": 210,
+             "totalspend": 6154115.34},
+            {"customerid": "ALFKI", "companyname": "Alfreds", "totalorders": 163,
+             "totalspend": 3965464.95},
+        ],
+    )
+
+    plan = run_visualization_planner(
+        context=context,
+        llm_connection=llm_connection(),
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=False,
+        ),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert calls == []
+
+
+def test_run_visualization_planner_builds_backend_chart_when_llm_planner_disabled() -> None:
     calls: list[LLMChatRequest] = []
 
     def send_chat(
@@ -466,13 +504,13 @@ def test_run_visualization_planner_returns_table_when_llm_planner_disabled() -> 
         send_llm_chat=send_chat,
     )
 
-    assert plan.status == "table_only"
-    assert plan.chart_type == "table"
-    assert plan.fallback_reason == "Visualization LLM planner is disabled."
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert plan.fallback_reason is None
     assert calls == []
 
 
-def test_run_visualization_planner_calls_provider_and_parses_response() -> None:
+def test_run_visualization_planner_builds_backend_bar_without_provider_call() -> None:
     seen_requests: list[LLMChatRequest] = []
 
     def send_chat(
@@ -501,22 +539,15 @@ def test_run_visualization_planner_calls_provider_and_parses_response() -> None:
 
     assert plan.status == "chart"
     assert plan.chart_type == "bar"
-    assert len(seen_requests) == 1
-    assert seen_requests[0].response_format == "json"
-    assert seen_requests[0].max_tokens == 450
-    assert seen_requests[0].timeout_seconds == 3
-    assert '"sample_row_limit": 1' in seen_requests[0].messages[1].content
-    assert '"country": "US"' not in seen_requests[0].messages[1].content
-    assert "encrypted" not in seen_requests[0].messages[1].content
-    assert plan.usage == LLMUsageMetadata(
-        input_tokens=33,
-        output_tokens=17,
-        total_tokens=50,
-    )
+    assert plan.encoding["x"].field == "country"
+    assert plan.encoding["y"].field == "revenue"
+    assert plan.response_format is None
+    assert plan.usage is None
+    assert seen_requests == []
     assert "usage" not in plan.to_dict()
 
 
-def test_run_visualization_planner_retries_without_json_mode() -> None:
+def test_run_visualization_planner_avoids_provider_json_retry_for_backend_chart() -> None:
     seen_requests: list[LLMChatRequest] = []
 
     def send_chat(
@@ -541,7 +572,41 @@ def test_run_visualization_planner_retries_without_json_mode() -> None:
 
     assert plan.status == "chart"
     assert plan.chart_type == "bar"
-    assert [request.response_format for request in seen_requests] == ["json", None]
+    assert seen_requests == []
+
+
+def test_run_visualization_planner_avoids_openai_compatible_json_mode_for_backend_chart() -> None:
+    seen_requests: list[LLMChatRequest] = []
+    connection = LLMProviderConnection(
+        workspace_id="00000000-0000-0000-0000-000000000001",
+        name="DeepSeek",
+        provider_type=LLMProviderType.OPENAI_COMPATIBLE,
+        encrypted_api_key="encrypted",
+        base_url="https://api.deepseek.example/v1",
+        default_model="deepseek-chat",
+    )
+
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        return LLMChatResult(content=json.dumps(valid_bar_plan_payload()))
+
+    plan = run_visualization_planner(
+        context=planner_context(),
+        llm_connection=connection,
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=True,
+        ),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert seen_requests == []
 
 
 def test_parse_visualization_planner_response_extracts_embedded_json() -> None:
@@ -553,7 +618,7 @@ def test_parse_visualization_planner_response_extracts_embedded_json() -> None:
     assert plan.chart_type == "bar"
 
 
-def test_run_visualization_planner_caps_provider_profile_rows() -> None:
+def test_run_visualization_planner_builds_backend_chart_for_many_rows() -> None:
     seen_requests: list[LLMChatRequest] = []
 
     def send_chat(
@@ -585,12 +650,11 @@ def test_run_visualization_planner_caps_provider_profile_rows() -> None:
     )
 
     assert plan.status == "chart"
-    assert '"sample_row_limit": 5' in seen_requests[0].messages[1].content
-    assert '"country": "C4"' in seen_requests[0].messages[1].content
-    assert '"country": "C5"' not in seen_requests[0].messages[1].content
+    assert plan.chart_type == "bar"
+    assert seen_requests == []
 
 
-def test_run_visualization_planner_converts_provider_failure_to_fallback() -> None:
+def test_run_visualization_planner_keeps_backend_chart_when_provider_would_fail() -> None:
     seen_requests: list[LLMChatRequest] = []
 
     def send_chat(
@@ -611,23 +675,35 @@ def test_run_visualization_planner_converts_provider_failure_to_fallback() -> No
         send_llm_chat=send_chat,
     )
 
-    assert plan.status == "table_only"
-    assert plan.chart_type == "table"
-    assert plan.fallback_reason == "Visualization planner provider rate limit reached."
-    assert plan.provider_error_code == "LLMClientError"
-    assert [request.response_format for request in seen_requests] == ["json"]
+    assert plan.status == "chart"
+    assert plan.chart_type == "bar"
+    assert plan.fallback_reason is None
+    assert plan.provider_error_code is None
+    assert seen_requests == []
 
 
-def test_run_visualization_planner_converts_invalid_response_to_fallback() -> None:
+def test_run_visualization_planner_keeps_detail_results_as_table() -> None:
     def send_chat(
         _connection: LLMProviderConnection,
         _settings: Settings,
         _request: LLMChatRequest,
     ) -> LLMChatResult:
-        return LLMChatResult(content="not json")
+        raise AssertionError("backend table-only decision should not call the provider")
 
     plan = run_visualization_planner(
-        context=planner_context(),
+        context=VisualizationPlannerContext(
+            question="Bu ürünlerin bilgilerini getir",
+            sql_summary="Lists product details.",
+            columns=["ProductID", "ProductName", "CategoryName", "UnitPrice"],
+            rows=[
+                {
+                    "ProductID": 1,
+                    "ProductName": "Chai",
+                    "CategoryName": "Beverages",
+                    "UnitPrice": 18,
+                }
+            ],
+        ),
         llm_connection=llm_connection(),
         settings=Settings(
             visualization_planner_enabled=True,
@@ -638,73 +714,73 @@ def test_run_visualization_planner_converts_invalid_response_to_fallback() -> No
 
     assert plan.status == "table_only"
     assert plan.chart_type == "table"
-    assert plan.fallback_reason == "Planner response was not valid JSON."
+    assert plan.reason == "Detail/list-style results should stay as a table."
+    assert plan.fallback_reason is None
 
 
-def test_run_visualization_planner_repairs_invalid_json_once() -> None:
-    seen_requests: list[LLMChatRequest] = []
-
-    def send_chat(
-        _connection: LLMProviderConnection,
-        _settings: Settings,
-        request: LLMChatRequest,
-    ) -> LLMChatResult:
-        seen_requests.append(request)
-        if len(seen_requests) == 1:
-            return LLMChatResult(
-                content="Here is a plan, but not JSON.",
-                usage=LLMUsageMetadata(input_tokens=20, output_tokens=8, total_tokens=28),
-            )
-        return LLMChatResult(
-            content=json.dumps(valid_bar_plan_payload()),
-            usage=LLMUsageMetadata(input_tokens=30, output_tokens=12, total_tokens=42),
-        )
-
+def test_run_visualization_planner_builds_backend_donut_for_share_question() -> None:
     plan = run_visualization_planner(
-        context=planner_context(),
+        context=VisualizationPlannerContext(
+            question="Show revenue share by country",
+            sql_summary="Grouped revenue share by country.",
+            columns=["country", "revenue_share"],
+            rows=[
+                {"country": "TR", "revenue_share": 60},
+                {"country": "US", "revenue_share": 40},
+            ],
+        ),
         llm_connection=llm_connection(),
         settings=Settings(
             visualization_planner_enabled=True,
             visualization_planner_llm_enabled=True,
         ),
-        send_llm_chat=send_chat,
     )
 
     assert plan.status == "chart"
-    assert plan.chart_type == "bar"
+    assert plan.chart_type == "donut"
     assert plan.fallback_reason is None
-    assert [request.response_format for request in seen_requests] == ["json", "json"]
-    assert "Invalid response excerpt" in seen_requests[1].messages[1].content
-    assert "Here is a plan, but not JSON." in seen_requests[1].messages[1].content
-    assert plan.usage == LLMUsageMetadata(
-        input_tokens=50,
-        output_tokens=20,
-        total_tokens=70,
-    )
 
 
-def test_run_visualization_planner_keeps_fallback_when_repair_is_invalid() -> None:
-    seen_requests: list[LLMChatRequest] = []
-
-    def send_chat(
-        _connection: LLMProviderConnection,
-        _settings: Settings,
-        request: LLMChatRequest,
-    ) -> LLMChatResult:
-        seen_requests.append(request)
-        return LLMChatResult(content="not json")
-
+def test_run_visualization_planner_builds_backend_line_for_time_question() -> None:
     plan = run_visualization_planner(
-        context=planner_context(),
+        context=VisualizationPlannerContext(
+            question="Show monthly order count over time",
+            sql_summary="Grouped order count by month.",
+            columns=["month", "order_count"],
+            rows=[
+                {"month": "2026-01-01", "order_count": 10},
+                {"month": "2026-02-01", "order_count": 12},
+            ],
+        ),
         llm_connection=llm_connection(),
         settings=Settings(
             visualization_planner_enabled=True,
             visualization_planner_llm_enabled=True,
         ),
-        send_llm_chat=send_chat,
     )
 
-    assert plan.status == "table_only"
-    assert plan.chart_type == "table"
-    assert plan.fallback_reason == "Planner response was not valid JSON."
-    assert [request.response_format for request in seen_requests] == ["json", "json"]
+    assert plan.status == "chart"
+    assert plan.chart_type == "line"
+
+
+def test_run_visualization_planner_builds_backend_histogram_for_distribution_question() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show the distribution of order totals",
+            sql_summary="Lists order totals.",
+            columns=["order_total"],
+            rows=[
+                {"order_total": 10},
+                {"order_total": 20},
+                {"order_total": 30},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=Settings(
+            visualization_planner_enabled=True,
+            visualization_planner_llm_enabled=True,
+        ),
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "histogram"

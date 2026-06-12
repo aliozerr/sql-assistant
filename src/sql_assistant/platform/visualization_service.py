@@ -17,7 +17,7 @@ from sql_assistant.llm.providers import (
     LLMMessage,
     LLMUsageMetadata,
 )
-from sql_assistant.platform.models import LLMProviderConnection
+from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 from sql_assistant.prompts import PromptName, render_prompt
 
 VisualizationColumnType = Literal["quantitative", "temporal", "nominal", "boolean", "unknown"]
@@ -41,6 +41,46 @@ DEFAULT_VISUALIZATION_TEXT_LIMIT = 120
 DEFAULT_VISUALIZATION_CATEGORY_LIMIT = 10
 MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS = 450
 NON_RETRYABLE_VISUALIZATION_PROVIDER_ERRORS = ("HTTP 401", "HTTP 403", "HTTP 429")
+DETAIL_INTENT_TERMS = (
+    "bilgilerini getir",
+    "bilgileri",
+    "detay",
+    "detayları",
+    "listele",
+    "list",
+    "show information",
+    "get information",
+    "details",
+)
+DETAIL_FIELD_TERMS = (
+    "id",
+    "name",
+    "first",
+    "last",
+    "email",
+    "phone",
+    "address",
+    "title",
+    "description",
+    "contact",
+    "city",
+    "country",
+    "postal",
+)
+SHARE_INTENT_TERMS = ("share", "percentage", "percent", "oran", "pay", "yüzde")
+RANKING_INTENT_TERMS = (
+    "top",
+    "highest",
+    "most",
+    "least",
+    "ranking",
+    "sırala",
+    "en çok",
+    "en fazla",
+    "en yüksek",
+)
+TREND_INTENT_TERMS = ("trend", "over time", "monthly", "daily", "yearly", "aylara", "yıllara")
+HISTOGRAM_INTENT_TERMS = ("distribution", "histogram", "dağılım")
 DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
     "metric",
     "bar",
@@ -172,6 +212,7 @@ class VisualizationPlan:
     fallback_reason: str | None = None
     usage: LLMUsageMetadata | None = None
     provider_error_code: str | None = None
+    response_format: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Serialize the validated plan for assistant metadata and UI use."""
@@ -190,6 +231,8 @@ class VisualizationPlan:
             "limits": self.limits,
             "validation_warnings": self.validation_warnings,
             "fallback_reason": self.fallback_reason,
+            "provider_error_code": self.provider_error_code,
+            "response_format": self.response_format,
         }
 
 
@@ -201,6 +244,14 @@ class VisualizationPlannerContext:
     sql_summary: str
     columns: list[str]
     rows: list[dict[str, object]]
+
+
+@dataclass(frozen=True)
+class VisualizationPlannerProviderResponse:
+    """Provider response plus the request format that produced it."""
+
+    result: LLMChatResult
+    response_format: str | None
 
 
 def profile_query_result(
@@ -271,8 +322,15 @@ def run_visualization_planner(
     if not settings.visualization_planner_enabled:
         return _fallback_plan("Visualization planner is disabled.")
 
+    backend_plan = _build_backend_visualization_plan(
+        question=context.question,
+        profile=profile,
+    )
+    if backend_plan is not None:
+        return backend_plan
+
     if not settings.visualization_planner_llm_enabled:
-        return _fallback_plan("Visualization LLM planner is disabled.")
+        return _table_only_plan("Visualization LLM planner is disabled.")
 
     allowed_chart_types = DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES
     prompt = render_visualization_planner_prompt(
@@ -282,7 +340,7 @@ def run_visualization_planner(
         allowed_chart_types=allowed_chart_types,
     )
     try:
-        planner_response = _send_visualization_planner_request(
+        planner_provider_response = _send_visualization_planner_request(
             llm_connection=llm_connection,
             settings=settings,
             prompt=prompt,
@@ -291,18 +349,24 @@ def run_visualization_planner(
     except LLMClientError as error:
         return _fallback_plan(
             _visualization_provider_error_reason(error),
-            provider_error_code=error.__class__.__name__,
+            provider_error_code=_visualization_provider_error_code(error),
         )
-    if planner_response is None:
+    if planner_provider_response is None:
         return _fallback_plan("Visualization planner provider request failed.")
 
+    planner_response = planner_provider_response.result
+    planner_response_format = planner_provider_response.response_format
     plan = parse_visualization_planner_response(
         planner_response.content,
         profile=profile,
         allowed_chart_types=allowed_chart_types,
     )
-    if plan.fallback_reason != VISUALIZATION_PLANNER_INVALID_JSON_FALLBACK:
-        return replace(plan, usage=planner_response.usage)
+    if plan.fallback_reason is None:
+        return replace(
+            plan,
+            usage=planner_response.usage,
+            response_format=planner_response_format,
+        )
 
     try:
         repaired_response = _send_visualization_planner_repair_request(
@@ -313,19 +377,226 @@ def run_visualization_planner(
             send_llm_chat=send_llm_chat,
         )
     except LLMClientError:
-        return replace(plan, usage=planner_response.usage)
+        return replace(
+            plan,
+            usage=planner_response.usage,
+            provider_error_code=_visualization_fallback_error_code(plan.fallback_reason),
+            response_format=planner_response_format,
+        )
     if repaired_response is None:
-        return replace(plan, usage=planner_response.usage)
+        return replace(
+            plan,
+            usage=planner_response.usage,
+            provider_error_code=_visualization_fallback_error_code(plan.fallback_reason),
+            response_format=planner_response_format,
+        )
 
     repaired_plan = parse_visualization_planner_response(
         repaired_response.content,
         profile=profile,
         allowed_chart_types=allowed_chart_types,
     )
+    if repaired_plan.fallback_reason is not None:
+        return replace(
+            plan,
+            usage=_combine_usage(planner_response.usage, repaired_response.usage),
+            provider_error_code=_visualization_fallback_error_code(plan.fallback_reason),
+            response_format=planner_response_format,
+        )
     return replace(
         repaired_plan,
         usage=_combine_usage(planner_response.usage, repaired_response.usage),
+        response_format="json",
     )
+
+
+def _build_backend_visualization_plan(
+    *,
+    question: str,
+    profile: VisualizationResultProfile,
+) -> VisualizationPlan | None:
+    """Build a valid chart contract without relying on provider JSON discipline."""
+
+    if profile.row_count == 0 or not profile.columns:
+        return _table_only_plan("Empty or columnless results should stay as a table.")
+    if _is_detail_or_list_result(question, profile):
+        return _table_only_plan("Detail/list-style results should stay as a table.")
+
+    chart_suggestions = [
+        suggestion
+        for suggestion in profile.suggestions
+        if suggestion.chart_type != TABLE_VISUALIZATION_CHART_TYPE
+    ]
+    if not chart_suggestions:
+        return _table_only_plan("No reliable chart shape was detected.")
+
+    selected = _select_backend_chart_suggestion(question, chart_suggestions)
+    if selected is None:
+        return _table_only_plan("No reliable chart shape was detected.")
+    return _plan_from_backend_suggestion(selected, profile=profile)
+
+
+def _is_detail_or_list_result(question: str, profile: VisualizationResultProfile) -> bool:
+    """Return whether the user/result shape is better represented as rows."""
+
+    lowered_question = question.casefold()
+    has_detail_intent = any(term in lowered_question for term in DETAIL_INTENT_TERMS)
+    descriptive_columns = [
+        column
+        for column in profile.columns
+        if column.inferred_type in {"nominal", "unknown"}
+        and any(term in column.name.casefold() for term in DETAIL_FIELD_TERMS)
+    ]
+    quantitative_columns = [
+        column for column in profile.columns if column.inferred_type == "quantitative"
+    ]
+    if has_detail_intent:
+        return True
+    # An aggregate result is a category label (often id and/or name) plus one or
+    # more numeric measures. It is a chart, not a detail list, even when both an
+    # id and a name label column are present.
+    if quantitative_columns and len(descriptive_columns) <= 2:
+        return False
+    # Wide, attribute-heavy rows with little or no aggregation read as a table.
+    if len(descriptive_columns) >= 3 and len(quantitative_columns) <= 1:
+        return True
+    if len(profile.columns) >= 4 and len(descriptive_columns) >= 3:
+        return True
+    return False
+
+
+def _select_backend_chart_suggestion(
+    question: str,
+    suggestions: list[VisualizationSuggestion],
+) -> VisualizationSuggestion | None:
+    lowered_question = question.casefold()
+    chart_priority: list[str] = []
+    if any(term in lowered_question for term in TREND_INTENT_TERMS):
+        chart_priority.append("line")
+    if any(term in lowered_question for term in SHARE_INTENT_TERMS):
+        chart_priority.extend(["donut", "pie"])
+    if any(term in lowered_question for term in HISTOGRAM_INTENT_TERMS):
+        chart_priority.append("histogram")
+    if any(term in lowered_question for term in RANKING_INTENT_TERMS):
+        chart_priority.append("bar")
+    chart_priority.extend(["metric", "line", "bar", "donut", "histogram"])
+
+    for chart_type in chart_priority:
+        for suggestion in suggestions:
+            if suggestion.chart_type == chart_type:
+                return suggestion
+    return suggestions[0] if suggestions else None
+
+
+def _plan_from_backend_suggestion(
+    suggestion: VisualizationSuggestion,
+    *,
+    profile: VisualizationResultProfile,
+) -> VisualizationPlan:
+    chart_type = suggestion.chart_type
+    encoding = _encoding_from_suggestion(suggestion, profile=profile)
+    if not encoding:
+        return _table_only_plan("Backend chart contract could not be built safely.")
+    return VisualizationPlan(
+        status="chart",
+        chart_type=chart_type,
+        confidence=round(float(suggestion.confidence), 4),
+        title=_backend_chart_title(chart_type, encoding),
+        reason=suggestion.reason,
+        encoding=encoding,
+        sort=_backend_sort(chart_type, encoding),
+        limits={"max_categories": DEFAULT_VISUALIZATION_CATEGORY_LIMIT}
+        if chart_type in {"bar", "pie", "donut"}
+        else {},
+        validation_warnings=[],
+        fallback_reason=None,
+    )
+
+
+def _encoding_from_suggestion(
+    suggestion: VisualizationSuggestion,
+    *,
+    profile: VisualizationResultProfile,
+) -> dict[str, VisualizationEncodingField]:
+    columns = _canonical_profile_columns(profile)
+    column_types: dict[str, VisualizationColumnType] = {
+        column.name.casefold(): column.inferred_type
+        for column in profile.columns
+    }
+
+    def field(name: str | None) -> VisualizationEncodingField | None:
+        if not name:
+            return None
+        canonical = columns.get(name.casefold())
+        if canonical is None:
+            return None
+        inferred_type = column_types.get(canonical.casefold(), "unknown")
+        return VisualizationEncodingField(field=canonical, type=inferred_type)
+
+    chart_type = suggestion.chart_type
+    if chart_type in {"bar", "line"}:
+        x = field(suggestion.fields.get("x"))
+        y = field(suggestion.fields.get("y"))
+        if x is None or y is None:
+            return {}
+        return {
+            "x": x,
+            "y": VisualizationEncodingField(field=y.field, type="quantitative"),
+        }
+    if chart_type in {"pie", "donut"}:
+        category = field(suggestion.fields.get("category"))
+        value = field(suggestion.fields.get("value"))
+        if category is None or value is None:
+            return {}
+        return {
+            "category": category,
+            "value": VisualizationEncodingField(field=value.field, type="quantitative"),
+        }
+    if chart_type == "histogram":
+        value = field(suggestion.fields.get("value"))
+        if value is None:
+            return {}
+        return {"value": VisualizationEncodingField(field=value.field, type="quantitative")}
+    if chart_type == "metric":
+        value_field = (suggestion.fields.get("values") or "").split(",")[0].strip()
+        value = field(value_field)
+        if value is None:
+            return {}
+        return {"value": VisualizationEncodingField(field=value.field, type="quantitative")}
+    return {}
+
+
+def _backend_sort(
+    chart_type: VisualizationSuggestionType,
+    encoding: dict[str, VisualizationEncodingField],
+) -> VisualizationSort | None:
+    if chart_type not in {"bar", "pie", "donut"}:
+        return None
+    measure = encoding.get("y") or encoding.get("value")
+    if measure is None:
+        return None
+    return VisualizationSort(field=measure.field, direction="descending")
+
+
+def _backend_chart_title(
+    chart_type: VisualizationSuggestionType,
+    encoding: dict[str, VisualizationEncodingField],
+) -> str:
+    if chart_type == "metric":
+        value = encoding.get("value")
+        return _title_case_field(value.field if value else "Metric")
+    if chart_type == "histogram":
+        value = encoding.get("value")
+        return f"{_title_case_field(value.field if value else 'Value')} Distribution"
+    category = encoding.get("x") or encoding.get("category")
+    measure = encoding.get("y") or encoding.get("value")
+    if category is not None and measure is not None:
+        return f"{_title_case_field(measure.field)} by {_title_case_field(category.field)}"
+    return "Result chart"
+
+
+def _title_case_field(field_name: str) -> str:
+    return field_name.replace("_", " ").replace("-", " ").title()
 
 
 def skipped_visualization_plan(reason: str) -> VisualizationPlan:
@@ -340,7 +611,7 @@ def _send_visualization_planner_request(
     settings: Settings,
     prompt: str,
     send_llm_chat: VisualizationPlannerChatSender,
-) -> LLMChatResult | None:
+) -> VisualizationPlannerProviderResponse | None:
     """Send planner requests with JSON mode first, then text-mode fallback."""
 
     messages = [
@@ -352,9 +623,9 @@ def _send_visualization_planner_request(
         MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
     )
     last_error: LLMClientError | None = None
-    for response_format in ("json", None):
+    for response_format in _visualization_response_formats(llm_connection, settings):
         try:
-            return send_llm_chat(
+            result = send_llm_chat(
                 llm_connection,
                 settings,
                 LLMChatRequest(
@@ -364,7 +635,13 @@ def _send_visualization_planner_request(
                     response_format=response_format,
                     max_tokens=max_tokens,
                     timeout_seconds=settings.visualization_planner_timeout_seconds,
+                    seed=settings.llm_request_seed,
+                    top_p=settings.llm_request_top_p,
                 ),
+            )
+            return VisualizationPlannerProviderResponse(
+                result=result,
+                response_format=response_format,
             )
         except LLMClientError as error:
             if not _should_retry_visualization_provider_error(error):
@@ -391,7 +668,8 @@ def _send_visualization_planner_repair_request(
         MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
     )
     repair_prompt = (
-        "The previous visualization planner response was not valid JSON.\n"
+        "The previous visualization planner response was invalid or failed "
+        "the chart contract.\n"
         "Return exactly one minified JSON object that satisfies the original task.\n"
         "Do not include markdown, prose, comments, or code fences.\n\n"
         "Original task:\n"
@@ -413,6 +691,8 @@ def _send_visualization_planner_repair_request(
             response_format="json",
             max_tokens=max_tokens,
             timeout_seconds=settings.visualization_planner_timeout_seconds,
+            seed=settings.llm_request_seed,
+            top_p=settings.llm_request_top_p,
         ),
     )
 
@@ -425,11 +705,50 @@ def _should_retry_visualization_provider_error(error: LLMClientError) -> bool:
     )
 
 
+def _visualization_response_formats(
+    llm_connection: LLMProviderConnection,
+    settings: Settings,
+) -> tuple[str | None, ...]:
+    """Return planner response formats in provider-safe order."""
+
+    if (
+        llm_connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE
+        and not settings.openai_compatible_json_mode_enabled
+    ):
+        return (None,)
+    return ("json", None)
+
+
 def _visualization_provider_error_reason(error: LLMClientError) -> str:
     message = str(error)
     if "HTTP 429" in message:
         return "Visualization planner provider rate limit reached."
+    if "ReadTimeout" in message or "timed out" in message.lower():
+        return "Visualization planner provider request timed out."
     return f"Visualization planner provider request failed: {message}"
+
+
+def _visualization_provider_error_code(error: LLMClientError) -> str:
+    """Map provider failures into stable trace codes."""
+
+    message = str(error)
+    if "HTTP 429" in message:
+        return "provider_rate_limited"
+    if "ReadTimeout" in message or "timed out" in message.lower():
+        return "provider_timeout"
+    return "provider_request_failed"
+
+
+def _visualization_fallback_error_code(reason: str | None) -> str | None:
+    """Map planner validation fallbacks into stable trace codes."""
+
+    if reason is None:
+        return None
+    if reason == VISUALIZATION_PLANNER_INVALID_JSON_FALLBACK:
+        return "json_parse_failed"
+    if reason.startswith("Planner response"):
+        return "contract_validation_failed"
+    return "planner_validation_failed"
 
 
 def render_visualization_planner_prompt(
@@ -981,6 +1300,21 @@ def _fallback_plan(
         validation_warnings=[reason],
         fallback_reason=reason,
         provider_error_code=provider_error_code,
+    )
+
+
+def _table_only_plan(reason: str) -> VisualizationPlan:
+    return VisualizationPlan(
+        status="table_only",
+        chart_type="table",
+        confidence=0.85,
+        title="Result table",
+        reason=reason,
+        encoding={},
+        sort=None,
+        limits={},
+        validation_warnings=[],
+        fallback_reason=None,
     )
 
 
