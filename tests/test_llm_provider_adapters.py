@@ -17,10 +17,10 @@ def test_openai_adapter_builds_chat_completion_payload() -> None:
             LLMMessage(role="user", content="Write SQL."),
         ],
         response_format="json",
+        temperature=0,
         max_tokens=256,
         seed=7,
         top_p=1.0,
-        reasoning_effort="low",
     )
 
     payload = adapter.build_chat_payload(request, api_key="sk-test")
@@ -29,14 +29,40 @@ def test_openai_adapter_builds_chat_completion_payload() -> None:
     assert payload.headers == {"Authorization": "Bearer sk-test"}
     assert payload.json_body["model"] == "gpt-4.1"
     assert payload.json_body["response_format"] == {"type": "json_object"}
+    assert payload.json_body["temperature"] == 0
     assert payload.json_body["max_tokens"] == 256
     assert payload.json_body["seed"] == 7
     assert payload.json_body["top_p"] == 1.0
-    assert payload.json_body["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in payload.json_body
+    assert "max_completion_tokens" not in payload.json_body
     assert payload.json_body["messages"] == [
         {"role": "system", "content": "Return JSON."},
         {"role": "user", "content": "Write SQL."},
     ]
+
+
+def test_openai_adapter_uses_reasoning_model_params_when_effort_set() -> None:
+    adapter = create_llm_provider_adapter(LLMProviderType.OPENAI)
+    request = LLMChatRequest(
+        model="o4-mini",
+        messages=[LLMMessage(role="user", content="Write SQL.")],
+        temperature=0,
+        max_tokens=256,
+        top_p=1.0,
+        seed=7,
+        reasoning_effort="low",
+    )
+
+    payload = adapter.build_chat_payload(request, api_key="sk-test")
+
+    # Reasoning models reject max_tokens/temperature/top_p and want
+    # max_completion_tokens instead.
+    assert payload.json_body["reasoning_effort"] == "low"
+    assert payload.json_body["max_completion_tokens"] == 256
+    assert payload.json_body["seed"] == 7
+    assert "max_tokens" not in payload.json_body
+    assert "temperature" not in payload.json_body
+    assert "top_p" not in payload.json_body
 
 
 def test_openai_adapter_omits_sampling_controls_when_unset() -> None:

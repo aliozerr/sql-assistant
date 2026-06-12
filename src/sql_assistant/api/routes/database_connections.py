@@ -16,6 +16,7 @@ from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.database_connection_service import (
     DuplicateDatabaseConnectionNameError,
+    UnsupportedDatabaseProviderError,
     create_database_connection,
     delete_database_connection,
     get_database_connection,
@@ -156,6 +157,11 @@ def create_database_connection_endpoint(
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
+    except UnsupportedDatabaseProviderError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
     except DuplicateDatabaseConnectionNameError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -255,6 +261,11 @@ def update_database_connection_endpoint(
             ssl_mode=payload.ssl_mode,
             connection_options=payload.connection_options,
         )
+    except UnsupportedDatabaseProviderError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
     except DuplicateDatabaseConnectionNameError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

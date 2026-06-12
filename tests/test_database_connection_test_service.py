@@ -14,7 +14,7 @@ from sql_assistant.platform.database_connection_test_service import (
     build_sqlalchemy_url,
     check_database_connection,
 )
-from sql_assistant.platform.models import DatabaseProviderType
+from sql_assistant.platform.models import DatabaseConnection, DatabaseProviderType
 from sql_assistant.platform.service import create_workspace
 
 
@@ -117,14 +117,17 @@ def test_test_database_connection_returns_failure_for_unsupported_provider(
 ) -> None:
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
-    connection = create_database_connection(
-        session,
+    # MSSQL can no longer be created through the service (it is rejected), so
+    # build the model directly to assert the URL builder still fails closed for
+    # a legacy/unsupported provider row.
+    connection = DatabaseConnection(
         workspace=workspace,
-        settings=settings,
         name="Reporting MSSQL",
         provider_type=DatabaseProviderType.MSSQL,
         database_name="reporting",
     )
+    session.add(connection)
+    session.flush()
 
     result = check_database_connection(connection, settings)
 

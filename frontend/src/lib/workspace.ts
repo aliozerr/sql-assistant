@@ -19,5 +19,7 @@ export function getWorkspaceInitials(name: string): string {
     return "W";
   }
 
-  return words.map((word) => word[0].toUpperCase()).join("");
+  // Use the first Unicode code point (not the first UTF-16 unit) so multi-byte
+  // names (emoji, surrogate pairs) don't render a broken half-character.
+  return words.map((word) => ([...word][0] ?? "").toUpperCase()).join("");
 }

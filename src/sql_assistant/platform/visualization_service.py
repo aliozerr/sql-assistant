@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -11,6 +10,7 @@ from typing import Literal
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
+from sql_assistant.llm.json_extraction import extract_json_object_text
 from sql_assistant.llm.providers import (
     LLMChatRequest,
     LLMChatResult,
@@ -1006,51 +1006,7 @@ def _build_suggestions(
 
 
 def _extract_json_object_text(response_text: str) -> str:
-    stripped_response = _strip_fenced_json(response_text)
-    if stripped_response.startswith("{") and stripped_response.endswith("}"):
-        return stripped_response
-    extracted_object = _extract_balanced_json_object(stripped_response)
-    return extracted_object or stripped_response
-
-
-def _strip_fenced_json(response_text: str) -> str:
-    stripped_response = response_text.strip()
-    fenced_match = re.fullmatch(
-        r"```(?:json)?\s*(?P<payload>.*?)\s*```",
-        stripped_response,
-        flags=re.DOTALL | re.IGNORECASE,
-    )
-    if fenced_match is None:
-        return stripped_response
-    return fenced_match.group("payload").strip()
-
-
-def _extract_balanced_json_object(value: str) -> str | None:
-    start_index = value.find("{")
-    if start_index < 0:
-        return None
-
-    depth = 0
-    in_string = False
-    is_escaped = False
-    for index, character in enumerate(value[start_index:], start=start_index):
-        if in_string:
-            if is_escaped:
-                is_escaped = False
-            elif character == "\\":
-                is_escaped = True
-            elif character == '"':
-                in_string = False
-            continue
-        if character == '"':
-            in_string = True
-        elif character == "{":
-            depth += 1
-        elif character == "}":
-            depth -= 1
-            if depth == 0:
-                return value[start_index : index + 1]
-    return None
+    return extract_json_object_text(response_text)
 
 
 def _json_dump(value: object) -> str:

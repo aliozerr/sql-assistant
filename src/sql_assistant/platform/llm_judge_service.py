@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
+from sql_assistant.llm.json_extraction import extract_json_object_text
 from sql_assistant.llm.providers import (
     LLMChatRequest,
     LLMChatResult,
@@ -156,7 +156,7 @@ def parse_llm_judge_response(response_text: str) -> LLMJudgeResult:
     """Parse an LLM judge JSON response into controlled metadata."""
 
     try:
-        payload = json.loads(_strip_fenced_json(response_text))
+        payload = json.loads(extract_json_object_text(response_text))
     except json.JSONDecodeError:
         return _error_result("Judge response was not valid JSON.")
 
@@ -192,18 +192,6 @@ def serialize_llm_judge_metadata(result: LLMJudgeResult) -> dict[str, object]:
         "summary": result.summary,
         "recommended_action": result.recommended_action,
     }
-
-
-def _strip_fenced_json(response_text: str) -> str:
-    stripped_response = response_text.strip()
-    fenced_match = re.fullmatch(
-        r"```(?:json)?\s*(?P<payload>.*?)\s*```",
-        stripped_response,
-        flags=re.DOTALL | re.IGNORECASE,
-    )
-    if fenced_match is None:
-        return stripped_response
-    return fenced_match.group("payload").strip()
 
 
 def _json_dump(value: object) -> str:

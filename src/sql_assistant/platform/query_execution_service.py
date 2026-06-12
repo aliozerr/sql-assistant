@@ -49,10 +49,10 @@ def execute_readonly_query(
     if timeout_seconds < 1:
         raise ReadOnlyQueryExecutionError("Timeout must be at least 1 second.")
 
-    url = build_sqlalchemy_url(connection, settings)
     engine: Engine | None = None
     started_at = perf_counter()
     try:
+        url = build_sqlalchemy_url(connection, settings)
         engine = create_engine(url, pool_pre_ping=True)
         with engine.connect() as target_connection:
             _configure_readonly_session(
@@ -70,6 +70,11 @@ def execute_readonly_query(
         raise ReadOnlyQueryExecutionError(
             f"Read-only SQL execution failed: {error.__class__.__name__}"
         ) from error
+    except ValueError as error:
+        # build_sqlalchemy_url raises ValueError for providers without a driver
+        # mapping (e.g. MSSQL). Surface a clean execution error instead of an
+        # unhandled 500.
+        raise ReadOnlyQueryExecutionError(str(error)) from error
     finally:
         if engine is not None:
             engine.dispose()
@@ -84,6 +89,52 @@ def execute_readonly_query(
         timeout_seconds=timeout_seconds,
         timeout_enforced=_is_statement_timeout_enforced(connection.provider_type),
     )
+
+
+def count_readonly_rows(
+    connection: DatabaseConnection,
+    settings: Settings,
+    *,
+    count_sql_by_table: dict[str, str],
+    timeout_seconds: int = 10,
+) -> dict[str, int]:
+    """Run several ``COUNT(*)`` statements over a single read-only engine.
+
+    Reuses one engine/connection for every count instead of building and
+    disposing a fresh engine per table. Tables whose count fails (or is not an
+    integer) are omitted from the result.
+    """
+
+    if not count_sql_by_table:
+        return {}
+
+    counts: dict[str, int] = {}
+    engine: Engine | None = None
+    try:
+        url = build_sqlalchemy_url(connection, settings)
+        engine = create_engine(url, pool_pre_ping=True)
+        with engine.connect() as target_connection:
+            _configure_readonly_session(
+                target_connection,
+                connection.provider_type,
+                timeout_seconds=timeout_seconds,
+            )
+            for table_name, count_sql in count_sql_by_table.items():
+                try:
+                    row = target_connection.execute(text(count_sql)).first()
+                except SQLAlchemyError:
+                    continue
+                if row is None:
+                    continue
+                value = row[0]
+                if isinstance(value, int) and not isinstance(value, bool):
+                    counts[table_name] = value
+    except (SQLAlchemyError, ValueError):
+        return counts
+    finally:
+        if engine is not None:
+            engine.dispose()
+    return counts
 
 
 def _configure_readonly_session(
@@ -106,6 +157,12 @@ def _configure_readonly_session(
             "timeout_ms": timeout_seconds * 1000,
         })
         target_connection.execute(text("SET TRANSACTION READ ONLY"))
+        return
+    # Fail closed: never run a query against a provider whose session we cannot
+    # put into a read-only, time-bounded state (e.g. MSSQL is not wired up).
+    raise ReadOnlyQueryExecutionError(
+        f"Read-only execution is not supported for provider '{provider_type.value}'."
+    )
 
 
 def _is_statement_timeout_enforced(provider_type: DatabaseProviderType) -> bool:
@@ -116,9 +173,12 @@ def _is_statement_timeout_enforced(provider_type: DatabaseProviderType) -> bool:
 
 def _limit_select_sql(sql: str) -> str:
     normalized_sql = sql.strip().removesuffix(";")
+    # The inner SQL is placed on its own lines so that a trailing single-line
+    # comment ("-- ...") in the model-generated SQL cannot comment out the
+    # closing paren or the LIMIT clause that caps the result set.
     return (
-        "SELECT * FROM ("
-        f"{normalized_sql}"
+        "SELECT * FROM (\n"
+        f"{normalized_sql}\n"
         ") AS sql_assistant_limited_query LIMIT :sql_assistant_row_limit"
     )
 

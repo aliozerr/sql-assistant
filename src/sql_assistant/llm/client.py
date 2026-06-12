@@ -216,9 +216,11 @@ def _extract_openai_content(response_json: Mapping[str, object]) -> str:
     text = first_choice.get("text")
     if isinstance(text, str) and text.strip():
         return text
-    reasoning_content = message.get("reasoning_content") or message.get("reasoning")
-    if isinstance(reasoning_content, str) and reasoning_content.strip():
-        return reasoning_content
+    # A `reasoning_content`/`reasoning` field is the model's internal
+    # chain-of-thought, not the answer, and is deliberately NOT used as content:
+    # surfacing it would leak reasoning into SQL/answers, and its presence with an
+    # empty `content` means the model never produced a final answer. Fall through
+    # to raise so the caller uses its deterministic fallback instead.
     refusal = message.get("refusal")
     if isinstance(refusal, str) and refusal.strip():
         raise LLMClientError("OpenAI-compatible response refused the request.")
@@ -252,13 +254,23 @@ def _join_openai_content_parts(parts: list[object]) -> str:
 
 
 def _extract_anthropic_content(response_json: Mapping[str, object]) -> str:
-    """Extract assistant text from an Anthropic response."""
+    """Extract assistant text from an Anthropic response.
+
+    Concatenates every ``text`` block and skips non-text blocks (``thinking``,
+    ``redacted_thinking``, ``tool_use``). Reading only ``content[0]`` breaks when
+    extended thinking is enabled because block 0 is then a thinking block.
+    """
 
     content_blocks = _list_value(response_json, "content")
-    first_block = _mapping_at(content_blocks, 0)
-    text = first_block.get("text")
-    if isinstance(text, str):
-        return text
+    text_parts = [
+        block["text"]
+        for block in content_blocks
+        if isinstance(block, dict)
+        and isinstance(block.get("text"), str)
+        and block.get("type") in (None, "text")
+    ]
+    if text_parts:
+        return "".join(text_parts)
     raise LLMClientError("Anthropic response did not include assistant content.")
 
 

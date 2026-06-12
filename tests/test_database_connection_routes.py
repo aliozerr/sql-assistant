@@ -770,12 +770,13 @@ def test_discover_database_schema_returns_404_for_missing_connection(
     assert response.status_code == 404
 
 
-def test_discover_database_schema_returns_400_for_unsupported_provider(
+def test_create_database_connection_rejects_unsupported_provider(
     client: TestClient,
 ) -> None:
     token = register_and_get_token(client, "ada@example.com")
     workspace = create_workspace(client, token, "Ada Analytics")
-    create_response = client.post(
+
+    response = client.post(
         f"/workspaces/{workspace['id']}/database-connections",
         json={
             "name": "Reporting MSSQL",
@@ -784,15 +785,9 @@ def test_discover_database_schema_returns_400_for_unsupported_provider(
         },
         headers=auth_headers(token),
     )
-    database_connection_id = create_response.json()["id"]
-
-    response = client.get(
-        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/schema",
-        headers=auth_headers(token),
-    )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "Database schema discovery failed: ValueError"
+    assert "mssql" in response.json()["detail"]
 
 
 def test_discover_database_routines_returns_empty_list_for_sqlite(
@@ -937,26 +932,16 @@ def test_discover_database_routines_returns_404_for_missing_connection(
     assert response.status_code == 404
 
 
-def test_discover_database_routines_returns_400_for_unsupported_provider(
+def test_discover_database_routines_returns_404_for_missing_connection(
     client: TestClient,
 ) -> None:
     token = register_and_get_token(client, "ada@example.com")
     workspace = create_workspace(client, token, "Ada Analytics")
-    create_response = client.post(
-        f"/workspaces/{workspace['id']}/database-connections",
-        json={
-            "name": "Reporting MSSQL",
-            "provider_type": "mssql",
-            "database_name": "reporting",
-        },
-        headers=auth_headers(token),
-    )
-    database_connection_id = create_response.json()["id"]
 
     response = client.get(
-        f"/workspaces/{workspace['id']}/database-connections/{database_connection_id}/routines",
+        f"/workspaces/{workspace['id']}/database-connections/"
+        "00000000-0000-0000-0000-000000000000/routines",
         headers=auth_headers(token),
     )
 
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Database routine discovery failed: ValueError"
+    assert response.status_code == 404

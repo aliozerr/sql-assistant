@@ -844,16 +844,19 @@ class QueryMemoryCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     generation_metadata_json: Mapped[dict[str, object]] = mapped_column(
         JSON,
         default=dict,
+        server_default=text("'{}'"),
         nullable=False,
     )
     execution_metadata_json: Mapped[dict[str, object]] = mapped_column(
         JSON,
         default=dict,
+        server_default=text("'{}'"),
         nullable=False,
     )
     review_metadata_json: Mapped[dict[str, object]] = mapped_column(
         JSON,
         default=dict,
+        server_default=text("'{}'"),
         nullable=False,
     )
 
@@ -904,7 +907,12 @@ class QueryMemoryEmbedding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     embedding_text: Mapped[str] = mapped_column(String(12000), nullable=False)
-    embedding_json: Mapped[list[float]] = mapped_column(JSON, default=list, nullable=False)
+    embedding_json: Mapped[list[float]] = mapped_column(
+        JSON,
+        default=list,
+        server_default=text("'[]'"),
+        nullable=False,
+    )
     embedding_provider_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
     embedding_dimensions: Mapped[int | None] = mapped_column(Integer, nullable=True)

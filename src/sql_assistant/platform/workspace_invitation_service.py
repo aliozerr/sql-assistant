@@ -223,8 +223,11 @@ def cleanup_expired_workspace_invitations(
         )
         session.add(invitation)
     session.flush()
+    # Count only invitations actually revoked in the loop above; the initial query
+    # size can overcount when a row was concurrently accepted/revoked/renewed and
+    # skipped (the per-email lock + refresh re-check).
     return WorkspaceInvitationCleanupResult(
-        revoked_count=len(expired_invitations),
+        revoked_count=sum(workspace_counts.values()),
         workspace_counts=workspace_counts,
         cleaned_at=resolved_now,
     )

@@ -16,6 +16,7 @@ from sqlglot.errors import ParseError
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, send_chat_request
+from sql_assistant.llm.json_extraction import extract_json_object_text
 from sql_assistant.llm.providers import (
     LLMChatRequest,
     LLMChatResult,
@@ -61,6 +62,7 @@ from sql_assistant.platform.quality_judge_service import (
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     ReadOnlyQueryExecutionResult,
+    count_readonly_rows,
     execute_readonly_query,
 )
 from sql_assistant.platform.query_memory_retrieval_service import (
@@ -964,7 +966,7 @@ def run_sql_pipeline_skeleton(
             if answer_timeout is None
             else "deterministic"
         )
-        answer_content = draft.explanation
+        answer_content = _with_truncation_notice(draft.explanation, execution)
         quality_judge = evaluate_deterministic_quality(
             question=question,
             sql=generated_sql,
@@ -1068,7 +1070,7 @@ def run_sql_pipeline_skeleton(
             memory_retrieval=memory_retrieval,
         )
         return QueryPipelineSkeletonResult(
-            assistant_content=draft.explanation,
+            assistant_content=_with_truncation_notice(draft.explanation, execution),
             metadata={
                 **base_metadata,
                 "query_pipeline_status": "answer_synthesis_failed",
@@ -1109,7 +1111,7 @@ def run_sql_pipeline_skeleton(
 
     answer_content = answer_result.content.strip()
     if not answer_content or _looks_like_reasoning_leak(answer_content):
-        answer_content = draft.explanation
+        answer_content = _with_truncation_notice(draft.explanation, execution)
     quality_judge = evaluate_deterministic_quality(
         question=question,
         sql=generated_sql,
@@ -1407,6 +1409,9 @@ def resolve_query_row_limit(question: str) -> QueryRowLimitDecision:
     )
 
 
+COVERAGE_MAX_CANDIDATE_TABLES = 5
+
+
 def evaluate_result_coverage(
     *,
     question: str,
@@ -1443,19 +1448,25 @@ def evaluate_result_coverage(
         schema=schema,
         dialect=dialect,
         result_columns=_string_list_execution_metadata(execution_metadata, "columns"),
+    )[:COVERAGE_MAX_CANDIDATE_TABLES]
+    # Count all candidate tables over a single shared engine rather than opening
+    # and disposing one engine per table inside the latency-sensitive path.
+    table_counts = count_readonly_rows(
+        database_connection,
+        settings,
+        count_sql_by_table={
+            table_name: (
+                f"SELECT COUNT(*) AS row_count FROM {_quote_identifier(table_name, dialect)}"
+            )
+            for table_name in candidate_tables
+        },
+        timeout_seconds=settings.query_execution_timeout_seconds,
     )
-    table_counts: dict[str, int] = {}
     warnings: list[str] = []
     for table_name in candidate_tables:
-        total_rows = _count_table_rows(
-            database_connection,
-            settings,
-            table_name=table_name,
-            dialect=dialect,
-        )
+        total_rows = table_counts.get(table_name)
         if total_rows is None:
             continue
-        table_counts[table_name] = total_rows
         if total_rows > row_count:
             warnings.append(
                 f"Result may not cover every {table_name} row; "
@@ -2638,31 +2649,6 @@ def _sql_equivalent_text(left: str | None, right: str | None) -> bool:
     return " ".join(left.casefold().split()) == " ".join(right.casefold().split())
 
 
-def _count_table_rows(
-    database_connection: DatabaseConnection,
-    settings: Settings,
-    *,
-    table_name: str,
-    dialect: str,
-) -> int | None:
-    sql = f"SELECT COUNT(*) AS row_count FROM {_quote_identifier(table_name, dialect)}"
-    try:
-        result = execute_readonly_query(
-            database_connection,
-            settings,
-            sql,
-            dialect=dialect,
-            row_limit=1,
-            timeout_seconds=settings.query_execution_timeout_seconds,
-        )
-    except ReadOnlyQueryExecutionError:
-        return None
-    if not result.rows:
-        return None
-    value = result.rows[0].get("row_count")
-    return value if isinstance(value, int) else None
-
-
 def _quote_identifier(identifier: str, dialect: str) -> str:
     escaped_identifier = identifier.replace('"', '""')
     if dialect == "mysql":
@@ -3013,16 +2999,6 @@ def _retrieve_memory_context(
         return result
 
 
-def _strip_json_fence(content: str) -> str:
-    stripped = content.strip()
-    if not stripped.startswith("```"):
-        return stripped
-    lines = stripped.splitlines()
-    if len(lines) >= 3 and lines[-1].strip() == "```":
-        return "\n".join(lines[1:-1]).strip()
-    return stripped
-
-
 _REASONING_LEAK_MARKERS = (
     "we need",
     "we should",
@@ -3044,6 +3020,29 @@ _REASONING_LEAK_MARKERS = (
 )
 
 
+def _with_truncation_notice(answer: str, execution: ReadOnlyQueryExecutionResult) -> str:
+    """Append a caveat when the result hit the row limit.
+
+    The default deterministic answer path returns the SQL-generation explanation
+    verbatim, which can overclaim completeness ("all customers") when the result
+    was capped at the row limit. The LLM answer path already gets this guidance
+    from the answer-synthesis prompt; this keeps the deterministic path consistent.
+    """
+
+    if execution.row_count < execution.row_limit:
+        return answer
+    notice = (
+        f"Note: only the first {execution.row_limit} rows are shown and the result "
+        "may not include all matching data, so any extremes are among the shown rows."
+    )
+    trimmed_answer = answer.strip()
+    if not trimmed_answer:
+        return notice
+    if notice in trimmed_answer:
+        return trimmed_answer
+    return f"{trimmed_answer}\n\n{notice}"
+
+
 def _looks_like_reasoning_leak(answer: str) -> bool:
     """Detect chain-of-thought or meta-commentary leaking into the answer text."""
 
@@ -3055,18 +3054,7 @@ def _looks_like_reasoning_leak(answer: str) -> bool:
 
 
 def _extract_json_object_text(content: str) -> str:
-    stripped = _strip_json_fence(content)
-    if stripped.startswith("{") and stripped.endswith("}"):
-        return stripped
-    # Reasoning models emit their final JSON after long thinking text, so prefer
-    # the last balanced object that parses as a JSON object over the first one.
-    for candidate in reversed(_extract_balanced_json_objects(stripped)):
-        try:
-            if isinstance(json.loads(candidate), dict):
-                return candidate
-        except json.JSONDecodeError:
-            continue
-    return _extract_balanced_json_object(stripped) or stripped
+    return extract_json_object_text(content)
 
 
 def _extract_sql_text_response(content: str) -> str | None:
@@ -3091,41 +3079,6 @@ def _extract_sql_text_response(content: str) -> str | None:
     if not sql:
         return None
     return sql
-
-
-def _extract_balanced_json_object(value: str) -> str | None:
-    objects = _extract_balanced_json_objects(value)
-    return objects[0] if objects else None
-
-
-def _extract_balanced_json_objects(value: str) -> list[str]:
-    """Return every top-level balanced ``{...}`` substring in order."""
-
-    objects: list[str] = []
-    depth = 0
-    in_string = False
-    is_escaped = False
-    start_index = -1
-    for index, character in enumerate(value):
-        if in_string:
-            if is_escaped:
-                is_escaped = False
-            elif character == "\\":
-                is_escaped = True
-            elif character == '"':
-                in_string = False
-            continue
-        if character == '"':
-            in_string = True
-        elif character == "{":
-            if depth == 0:
-                start_index = index
-            depth += 1
-        elif character == "}" and depth > 0:
-            depth -= 1
-            if depth == 0:
-                objects.append(value[start_index : index + 1])
-    return objects
 
 
 def _optional_float(value: object) -> float | None:
