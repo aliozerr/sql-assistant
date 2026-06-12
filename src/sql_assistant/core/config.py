@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     email_verification_max_attempts: int = Field(default=5, ge=1)
     login_max_failed_attempts: int = Field(default=5, ge=1)
     login_lockout_minutes: int = Field(default=15, ge=1)
+    # Refresh token is stored in an httpOnly cookie (not readable by JS). For a
+    # cross-site frontend/API in production set this to "none" (the cookie is
+    # then forced Secure). "lax" is correct for same-site and local development.
+    refresh_token_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     email_from_address: str | None = None
     smtp_host: str | None = None
     smtp_port: int = 587

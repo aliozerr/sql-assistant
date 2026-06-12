@@ -11,7 +11,6 @@ export type User = {
 
 export type AuthResponse = {
   access_token: string;
-  refresh_token: string;
   token_type: "bearer";
   user: User;
   email_verification_required: boolean;
@@ -32,7 +31,6 @@ export type RegistrationResponse = {
 
 export type AuthSession = {
   accessToken: string;
-  refreshToken: string;
   user: User;
 };
 

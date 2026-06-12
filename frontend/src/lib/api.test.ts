@@ -139,14 +139,14 @@ describe("auth requests", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await refreshAuth("refresh-token");
+    await refreshAuth();
 
     expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/auth/refresh", {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ refresh_token: "refresh-token" }),
     });
   });
 
@@ -163,6 +163,7 @@ describe("auth requests", () => {
 
     expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/auth/verify-email", {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
       },

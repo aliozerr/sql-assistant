@@ -64,6 +64,7 @@ import {
   listWorkspaceInvitations,
   listWorkspaceMembers,
   listWorkspaces,
+  logout,
   refreshAuth,
   removeWorkspaceMember,
   reviewQueryMemoryCandidate,
@@ -260,6 +261,9 @@ function App() {
   }
 
   function handleLogout(): void {
+    // Best-effort server-side revocation + httpOnly cookie clear; never block
+    // sign-out on the network call.
+    void logout().catch(() => undefined);
     clearRememberedAuth();
     setAuthState(null);
   }
@@ -733,10 +737,9 @@ function Dashboard({
 
   async function refreshDashboardAuth(): Promise<AuthSession> {
     if (refreshPromiseRef.current === null) {
-      refreshPromiseRef.current = refreshAuth(authState.refreshToken)
+      refreshPromiseRef.current = refreshAuth()
         .then((response) => ({
           accessToken: response.access_token,
-          refreshToken: response.refresh_token,
           user: response.user,
         }))
         .then((nextAuthSession) => {

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from sql_assistant.api.app import create_app
+from sql_assistant.api.routes.auth import REFRESH_TOKEN_COOKIE_NAME
 from sql_assistant.auth.security import create_access_token
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings, get_settings
@@ -159,7 +160,9 @@ def test_login_returns_access_token_for_valid_credentials(
     assert response.status_code == 200
     assert response.json()["user"]["email"] == "ada@example.com"
     assert response.json()["access_token"]
-    assert response.json()["refresh_token"]
+    # The refresh token is delivered only as an httpOnly cookie, never in the body.
+    assert "refresh_token" not in response.json()
+    assert response.cookies.get(REFRESH_TOKEN_COOKIE_NAME)
     assert response.json()["email_verification_required"] is True
     assert session.query(AuditLog).filter_by(event_type="auth.login").count() == 1
 
@@ -181,7 +184,8 @@ def test_verify_email_accepts_current_code_and_returns_tokens(
 
     assert response.status_code == 200
     assert response.json()["access_token"]
-    assert response.json()["refresh_token"]
+    assert "refresh_token" not in response.json()
+    assert response.cookies.get(REFRESH_TOKEN_COOKIE_NAME)
     assert response.json()["email_verification_required"] is False
     assert response.json()["user"]["email_verified_at"] is not None
     assert session.query(AuditLog).filter_by(event_type="auth.email_verified").count() == 1
@@ -326,30 +330,42 @@ def _register_and_login(client: TestClient, email: str = "ada@example.com") -> d
 
 
 def test_refresh_rotates_refresh_token_and_returns_new_token_pair(client: TestClient) -> None:
-    old_refresh_token = _register_and_login(client)["refresh_token"]
+    _register_and_login(client)
+    old_refresh_cookie = client.cookies.get(REFRESH_TOKEN_COOKIE_NAME)
+    assert old_refresh_cookie
 
-    response = client.post("/auth/refresh", json={"refresh_token": old_refresh_token})
+    # The refresh token cookie is sent automatically by the client.
+    response = client.post("/auth/refresh")
 
     assert response.status_code == 200
     assert response.json()["access_token"]
-    assert response.json()["refresh_token"] != old_refresh_token
+    assert "refresh_token" not in response.json()
+    new_refresh_cookie = client.cookies.get(REFRESH_TOKEN_COOKIE_NAME)
+    assert new_refresh_cookie and new_refresh_cookie != old_refresh_cookie
     assert response.json()["user"]["email"] == "ada@example.com"
 
-    reused_response = client.post("/auth/refresh", json={"refresh_token": old_refresh_token})
+    # Reusing the rotated-out token is rejected.
+    client.cookies.clear()
+    client.cookies.set(REFRESH_TOKEN_COOKIE_NAME, old_refresh_cookie)
+    reused_response = client.post("/auth/refresh")
     assert reused_response.status_code == 401
 
 
-def test_refresh_rejects_invalid_refresh_token(client: TestClient) -> None:
-    response = client.post("/auth/refresh", json={"refresh_token": "x" * 32})
+def test_refresh_rejects_missing_or_invalid_cookie(client: TestClient) -> None:
+    missing_response = client.post("/auth/refresh")
+    assert missing_response.status_code == 401
 
-    assert response.status_code == 401
+    client.cookies.set(REFRESH_TOKEN_COOKIE_NAME, "x" * 40)
+    invalid_response = client.post("/auth/refresh")
+    assert invalid_response.status_code == 401
 
 
 def test_logout_revokes_refresh_token(client: TestClient, session: Session) -> None:
-    refresh_token = _register_and_login(client)["refresh_token"]
+    _register_and_login(client)
 
-    response = client.post("/auth/logout", json={"refresh_token": refresh_token})
-    refresh_response = client.post("/auth/refresh", json={"refresh_token": refresh_token})
+    response = client.post("/auth/logout")
+    # The cookie is cleared and the token revoked, so a follow-up refresh fails.
+    refresh_response = client.post("/auth/refresh")
 
     assert response.status_code == 200
     assert response.json()["revoked"] is True
@@ -358,7 +374,8 @@ def test_logout_revokes_refresh_token(client: TestClient, session: Session) -> N
 
 
 def test_logout_returns_false_for_unknown_refresh_token(client: TestClient) -> None:
-    response = client.post("/auth/logout", json={"refresh_token": "x" * 32})
+    client.cookies.set(REFRESH_TOKEN_COOKIE_NAME, "x" * 40)
+    response = client.post("/auth/logout")
 
     assert response.status_code == 200
     assert response.json()["revoked"] is False

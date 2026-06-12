@@ -103,7 +103,6 @@ export function AuthScreen({
 
       onAuthenticated({
         accessToken: response.access_token,
-        refreshToken: response.refresh_token,
         user: response.user,
       });
     } catch (error) {
@@ -126,13 +125,10 @@ export function AuthScreen({
 
     try {
       const response = await verifyEmail(pendingVerification.email, verificationCode);
-      onAuthenticated(
-        {
-          accessToken: response.access_token,
-          refreshToken: response.refresh_token,
-          user: response.user,
-        },
-      );
+      onAuthenticated({
+        accessToken: response.access_token,
+        user: response.user,
+      });
     } catch (error) {
       setErrorMessage(
         error instanceof ApiError ? error.message : "Could not verify email. Please try again.",

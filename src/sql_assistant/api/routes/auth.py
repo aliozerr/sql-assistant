@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.auth.dependencies import get_current_user
@@ -25,9 +25,7 @@ from sql_assistant.auth.schemas import (
     EmailVerificationRequest,
     EmailVerificationResponse,
     LoginRequest,
-    LogoutRequest,
     LogoutResponse,
-    RefreshTokenRequest,
     RegisterRequest,
     RegistrationResponse,
     ResendEmailVerificationRequest,
@@ -45,12 +43,52 @@ from sql_assistant.auth.service import (
     reset_failed_login_attempts,
     verify_user_password,
 )
-from sql_assistant.core.config import Settings, get_settings
+from sql_assistant.core.config import LOCAL_APP_ENVS, Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.models import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# The refresh token lives only in this httpOnly cookie, scoped to the auth paths
+# that need it, so client JavaScript can never read or exfiltrate it.
+REFRESH_TOKEN_COOKIE_NAME = "sql_assistant_refresh_token"
+REFRESH_TOKEN_COOKIE_PATH = "/auth"
+
+
+def _refresh_cookie_secure(settings: Settings) -> bool:
+    """Return whether the refresh cookie must be marked Secure."""
+
+    if settings.refresh_token_cookie_samesite == "none":
+        # Browsers reject SameSite=None cookies that are not also Secure.
+        return True
+    return settings.app_env.lower() not in LOCAL_APP_ENVS
+
+
+def _set_refresh_token_cookie(response: Response, raw_token: str, settings: Settings) -> None:
+    """Store the rotated refresh token in the httpOnly cookie."""
+
+    response.set_cookie(
+        key=REFRESH_TOKEN_COOKIE_NAME,
+        value=raw_token,
+        max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
+        httponly=True,
+        secure=_refresh_cookie_secure(settings),
+        samesite=settings.refresh_token_cookie_samesite,
+        path=REFRESH_TOKEN_COOKIE_PATH,
+    )
+
+
+def _clear_refresh_token_cookie(response: Response, settings: Settings) -> None:
+    """Remove the refresh token cookie (logout / invalid token)."""
+
+    response.delete_cookie(
+        key=REFRESH_TOKEN_COOKIE_NAME,
+        path=REFRESH_TOKEN_COOKIE_PATH,
+        httponly=True,
+        secure=_refresh_cookie_secure(settings),
+        samesite=settings.refresh_token_cookie_samesite,
+    )
 
 
 def to_user_response(user: User) -> UserResponse:
@@ -93,26 +131,31 @@ def deliver_email_verification_code(
         ) from error
 
 
-def create_token_response(
+def issue_authenticated_session(
     session: Session,
     user: User,
     settings: Settings,
     email_verification_code: str | None = None,
-) -> TokenResponse:
-    """Create an access and refresh token response for an authenticated user."""
+) -> tuple[TokenResponse, str]:
+    """Create an access-token response plus a new refresh token.
+
+    The access token is returned in the response body; the raw refresh token is
+    returned separately so the caller can set it as an httpOnly cookie (it is
+    never serialized into the response body).
+    """
 
     access_token = create_access_token(str(user.id), settings)
-    refresh_token, _refresh_token_record = create_refresh_token(session, user, settings)
+    raw_refresh_token, _refresh_token_record = create_refresh_token(session, user, settings)
     exposed_verification_code = (
         email_verification_code if should_expose_email_verification_code(settings) else None
     )
-    return TokenResponse(
+    token_response = TokenResponse(
         access_token=access_token,
-        refresh_token=refresh_token,
         user=to_user_response(user),
         email_verification_required=user.email_verified_at is None,
         email_verification_code=exposed_verification_code,
     )
+    return token_response, raw_refresh_token
 
 
 @router.post(
@@ -180,8 +223,9 @@ def verify_email(
     payload: EmailVerificationRequest,
     session: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
+    response: Response,
 ) -> TokenResponse:
-    """Verify a user's email with a one-time code and return a token pair."""
+    """Verify a user's email with a one-time code and sign them in."""
 
     user = get_user_by_email(session, payload.email)
     if user is None or not verify_user_email_code(
@@ -196,7 +240,8 @@ def verify_email(
         )
 
     create_audit_log(session, event_type="auth.email_verified", user=user)
-    token_response = create_token_response(session, user, settings)
+    token_response, raw_refresh_token = issue_authenticated_session(session, user, settings)
+    _set_refresh_token_cookie(response, raw_refresh_token, settings)
     session.commit()
     return token_response
 
@@ -250,6 +295,7 @@ def login(
     payload: LoginRequest,
     session: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
+    response: Response,
 ) -> TokenResponse:
     """Authenticate a password-based user and return an access token."""
 
@@ -282,45 +328,66 @@ def login(
 
     reset_failed_login_attempts(authenticated_user)
     create_audit_log(session, event_type="auth.login", user=authenticated_user)
-    token_response = create_token_response(session, authenticated_user, settings)
+    token_response, raw_refresh_token = issue_authenticated_session(
+        session, authenticated_user, settings
+    )
+    _set_refresh_token_cookie(response, raw_refresh_token, settings)
     session.commit()
     return token_response
 
 
 @router.post("/refresh", response_model=TokenResponse)
 def refresh(
-    payload: RefreshTokenRequest,
     session: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
+    response: Response,
+    refresh_token_cookie: Annotated[
+        str | None, Cookie(alias=REFRESH_TOKEN_COOKIE_NAME)
+    ] = None,
 ) -> TokenResponse:
-    """Exchange a valid refresh token for a new token pair."""
+    """Exchange the refresh-token cookie for a new access token, rotating it."""
 
-    refresh_token = get_valid_refresh_token(session, payload.refresh_token, lock=True)
+    invalid_token_error = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid refresh token.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if refresh_token_cookie is None:
+        raise invalid_token_error
+
+    refresh_token = get_valid_refresh_token(session, refresh_token_cookie, lock=True)
     if refresh_token is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid refresh token.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        _clear_refresh_token_cookie(response, settings)
+        raise invalid_token_error
 
-    revoke_refresh_token(session, payload.refresh_token)
-    token_response = create_token_response(session, refresh_token.user, settings)
+    revoke_refresh_token(session, refresh_token_cookie)
+    token_response, raw_refresh_token = issue_authenticated_session(
+        session, refresh_token.user, settings
+    )
+    _set_refresh_token_cookie(response, raw_refresh_token, settings)
     session.commit()
     return token_response
 
 
 @router.post("/logout", response_model=LogoutResponse)
 def logout(
-    payload: LogoutRequest,
     session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    response: Response,
+    refresh_token_cookie: Annotated[
+        str | None, Cookie(alias=REFRESH_TOKEN_COOKIE_NAME)
+    ] = None,
 ) -> LogoutResponse:
-    """Revoke a refresh token."""
+    """Revoke the refresh-token cookie and clear it."""
 
-    refresh_token = get_valid_refresh_token(session, payload.refresh_token)
-    user = refresh_token.user if refresh_token is not None else None
-    revoked = revoke_refresh_token(session, payload.refresh_token)
-    if revoked:
-        create_audit_log(session, event_type="auth.logout", user=user)
+    revoked = False
+    if refresh_token_cookie is not None:
+        refresh_token = get_valid_refresh_token(session, refresh_token_cookie)
+        user = refresh_token.user if refresh_token is not None else None
+        revoked = revoke_refresh_token(session, refresh_token_cookie)
+        if revoked:
+            create_audit_log(session, event_type="auth.logout", user=user)
+    _clear_refresh_token_cookie(response, settings)
     session.commit()
     return LogoutResponse(revoked=revoked)
 
