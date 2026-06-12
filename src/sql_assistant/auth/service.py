@@ -70,10 +70,13 @@ def create_user(
 ) -> User:
     """Create a password-based user and flush it into the current transaction."""
 
+    # Validate the password before the duplicate-email check so a weak password
+    # is rejected identically whether or not the email already exists (otherwise
+    # the password-policy response would leak account existence).
+    validate_password_policy(password)
     normalized_email = normalize_email(email)
     if get_user_by_email(session, normalized_email) is not None:
         raise DuplicateUserEmailError("A user with this email already exists.")
-    validate_password_policy(password)
 
     user = User(
         email=normalized_email,

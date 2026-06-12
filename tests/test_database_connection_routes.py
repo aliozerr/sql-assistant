@@ -66,13 +66,19 @@ def client(session: Session, settings: Settings) -> Generator[TestClient]:
 
 
 def register_and_get_token(client: TestClient, email: str) -> str:
-    """Register a user and return its access token."""
+    """Register a user, verify the email, and return its access token."""
 
-    response = client.post(
+    register_response = client.post(
         "/auth/register",
         json={"email": email, "password": "Correct-password1!"},
     )
-    return str(response.json()["access_token"])
+    assert register_response.status_code == 201, register_response.text
+    verification_code = register_response.json()["email_verification_code"]
+    verify_response = client.post(
+        "/auth/verify-email",
+        json={"email": email, "code": verification_code},
+    )
+    return str(verify_response.json()["access_token"])
 
 
 def auth_headers(token: str) -> dict[str, str]:
@@ -915,21 +921,6 @@ def test_discover_database_routines_cache_only_returns_404_without_snapshot(
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Database routine snapshot was not found."
-
-
-def test_discover_database_routines_returns_404_for_missing_connection(
-    client: TestClient,
-) -> None:
-    token = register_and_get_token(client, "ada@example.com")
-    workspace = create_workspace(client, token, "Ada Analytics")
-
-    response = client.get(
-        f"/workspaces/{workspace['id']}/database-connections/"
-        "00000000-0000-0000-0000-000000000000/routines",
-        headers=auth_headers(token),
-    )
-
-    assert response.status_code == 404
 
 
 def test_discover_database_routines_returns_404_for_missing_connection(

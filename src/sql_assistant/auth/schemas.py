@@ -45,6 +45,18 @@ class TokenResponse(BaseModel):
     email_verification_code: str | None = None
 
 
+class RegistrationResponse(BaseModel):
+    """Response returned after registration.
+
+    Deliberately token-less and identical for new and already-registered emails
+    so registration does not reveal whether an account exists. New users must
+    verify their email (which issues tokens) before they are signed in.
+    """
+
+    email_verification_required: bool = True
+    email_verification_code: str | None = None
+
+
 class EmailVerificationRequest(BaseModel):
     """Payload for verifying an email with a one-time code."""
 

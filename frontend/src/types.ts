@@ -25,6 +25,11 @@ export type EmailVerificationResponse = {
   email_verification_code: string | null;
 };
 
+export type RegistrationResponse = {
+  email_verification_required: boolean;
+  email_verification_code: string | null;
+};
+
 export type AuthSession = {
   accessToken: string;
   refreshToken: string;

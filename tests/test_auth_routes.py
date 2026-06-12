@@ -11,12 +11,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from sql_assistant.api.app import create_app
-from sql_assistant.auth.security import create_access_token, decode_access_token
+from sql_assistant.auth.security import create_access_token
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.models import AuditLog
+from sql_assistant.platform.models import AuditLog, User
 
 
 @pytest.fixture
@@ -61,10 +61,9 @@ def client(session: Session, settings: Settings) -> Generator[TestClient]:
     app.dependency_overrides.clear()
 
 
-def test_register_creates_user_and_returns_access_token(
+def test_register_creates_unverified_user_and_requires_verification(
     client: TestClient,
     session: Session,
-    settings: Settings,
 ) -> None:
     response = client.post(
         "/auth/register",
@@ -77,14 +76,15 @@ def test_register_creates_user_and_returns_access_token(
 
     assert response.status_code == 201
     body = response.json()
-    assert body["token_type"] == "bearer"
-    assert body["refresh_token"]
-    assert body["user"]["email"] == "ada@example.com"
-    assert body["user"]["full_name"] == "Ada Lovelace"
-    assert body["user"]["email_verified_at"] is None
+    # Registration is token-less; the user must verify their email to sign in.
     assert body["email_verification_required"] is True
     assert len(body["email_verification_code"]) == 6
-    assert decode_access_token(body["access_token"], settings).subject == body["user"]["id"]
+    assert "access_token" not in body
+    assert "refresh_token" not in body
+
+    user = session.query(User).filter_by(email="ada@example.com").one()
+    assert user.full_name == "Ada Lovelace"
+    assert user.email_verified_at is None
     assert session.query(AuditLog).filter_by(event_type="auth.registered").count() == 1
     assert (
         session.query(AuditLog)
@@ -94,7 +94,10 @@ def test_register_creates_user_and_returns_access_token(
     )
 
 
-def test_register_rejects_duplicate_email(client: TestClient) -> None:
+def test_register_does_not_reveal_existing_email(
+    client: TestClient,
+    session: Session,
+) -> None:
     payload = {"email": "ada@example.com", "password": "Correct-password1!"}
 
     first_response = client.post("/auth/register", json=payload)
@@ -103,8 +106,30 @@ def test_register_rejects_duplicate_email(client: TestClient) -> None:
         json={"email": " ADA@EXAMPLE.COM ", "password": "Correct-password1!"},
     )
 
+    # Both responses are 201 with the same shape so registration does not reveal
+    # that the email already exists, and no second account is created.
     assert first_response.status_code == 201
-    assert duplicate_response.status_code == 409
+    assert duplicate_response.status_code == 201
+    assert duplicate_response.json()["email_verification_required"] is True
+    assert "access_token" not in duplicate_response.json()
+    assert session.query(User).filter_by(email="ada@example.com").count() == 1
+
+
+def test_register_weak_password_rejected_even_for_existing_email(client: TestClient) -> None:
+    client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
+    )
+
+    # "lowercase" passes the length check but fails the policy. It must be rejected
+    # with 400 for an existing email too (password is validated before the
+    # duplicate check), otherwise the policy response would leak account existence.
+    response = client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "lowercase"},
+    )
+
+    assert response.status_code == 400
 
 
 def test_register_rejects_weak_password(client: TestClient) -> None:
@@ -286,12 +311,22 @@ def test_me_requires_verified_email_outside_local_env(
     assert response.json()["detail"] == "Email verification is required."
 
 
-def test_refresh_rotates_refresh_token_and_returns_new_token_pair(client: TestClient) -> None:
-    register_response = client.post(
+def _register_and_login(client: TestClient, email: str = "ada@example.com") -> dict[str, str]:
+    """Register a user and sign in, returning the login token pair."""
+
+    client.post(
         "/auth/register",
-        json={"email": "ada@example.com", "password": "Correct-password1!"},
+        json={"email": email, "password": "Correct-password1!"},
     )
-    old_refresh_token = register_response.json()["refresh_token"]
+    login_response = client.post(
+        "/auth/login",
+        json={"email": email, "password": "Correct-password1!"},
+    )
+    return login_response.json()
+
+
+def test_refresh_rotates_refresh_token_and_returns_new_token_pair(client: TestClient) -> None:
+    old_refresh_token = _register_and_login(client)["refresh_token"]
 
     response = client.post("/auth/refresh", json={"refresh_token": old_refresh_token})
 
@@ -311,11 +346,7 @@ def test_refresh_rejects_invalid_refresh_token(client: TestClient) -> None:
 
 
 def test_logout_revokes_refresh_token(client: TestClient, session: Session) -> None:
-    register_response = client.post(
-        "/auth/register",
-        json={"email": "ada@example.com", "password": "Correct-password1!"},
-    )
-    refresh_token = register_response.json()["refresh_token"]
+    refresh_token = _register_and_login(client)["refresh_token"]
 
     response = client.post("/auth/logout", json={"refresh_token": refresh_token})
     refresh_response = client.post("/auth/refresh", json={"refresh_token": refresh_token})
@@ -334,11 +365,7 @@ def test_logout_returns_false_for_unknown_refresh_token(client: TestClient) -> N
 
 
 def test_me_returns_current_user_with_bearer_token(client: TestClient) -> None:
-    register_response = client.post(
-        "/auth/register",
-        json={"email": "ada@example.com", "password": "Correct-password1!"},
-    )
-    token = register_response.json()["access_token"]
+    token = _register_and_login(client)["access_token"]
 
     response = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
 

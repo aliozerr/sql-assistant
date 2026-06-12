@@ -18,6 +18,7 @@ import type {
   QueryMemoryCandidate,
   QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
+  RegistrationResponse,
   User,
   Workspace,
   WorkspaceMember,
@@ -138,8 +139,8 @@ export function register(
   email: string,
   password: string,
   fullName: string | null,
-): Promise<AuthResponse> {
-  return request<AuthResponse>("/auth/register", {
+): Promise<RegistrationResponse> {
+  return request<RegistrationResponse>("/auth/register", {
     method: "POST",
     body: JSON.stringify({
       email,

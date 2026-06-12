@@ -129,12 +129,17 @@ def test_get_workspace_operational_status_rejects_workspace_non_member(
 
 
 def register_and_get_token(client: TestClient, email: str) -> str:
-    response = client.post(
+    register_response = client.post(
         "/auth/register",
         json={"email": email, "password": "Correct-password1!"},
     )
-    assert response.status_code == 201, response.text
-    return str(response.json()["access_token"])
+    assert register_response.status_code == 201, register_response.text
+    verification_code = register_response.json()["email_verification_code"]
+    verify_response = client.post(
+        "/auth/verify-email",
+        json={"email": email, "code": verification_code},
+    )
+    return str(verify_response.json()["access_token"])
 
 
 def auth_headers(token: str) -> dict[str, str]:

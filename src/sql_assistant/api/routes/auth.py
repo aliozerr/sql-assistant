@@ -29,6 +29,7 @@ from sql_assistant.auth.schemas import (
     LogoutResponse,
     RefreshTokenRequest,
     RegisterRequest,
+    RegistrationResponse,
     ResendEmailVerificationRequest,
     TokenResponse,
     UserResponse,
@@ -114,13 +115,24 @@ def create_token_response(
     )
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=RegistrationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 def register(
     payload: RegisterRequest,
     session: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> TokenResponse:
-    """Register a password-based user and return an access token."""
+) -> RegistrationResponse:
+    """Register a password-based user.
+
+    The response is token-less and identical for new and already-registered
+    emails so registration does not leak account existence. New users receive a
+    verification code and must verify their email (which issues tokens) to sign
+    in. A weak password is rejected the same way regardless of email existence
+    (password is validated before the duplicate check in create_user).
+    """
 
     try:
         user = create_user(
@@ -129,16 +141,16 @@ def register(
             password=payload.password,
             full_name=payload.full_name,
         )
-    except DuplicateUserEmailError as error:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A user with this email already exists.",
-        ) from error
     except WeakPasswordError as error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
+    except DuplicateUserEmailError:
+        # Do not reveal that the email is already registered; return the same
+        # shape as a fresh registration and leave the existing account untouched.
+        session.rollback()
+        return RegistrationResponse(email_verification_required=True)
 
     email_verification_code, _verification_record = create_email_verification_code(
         session,
@@ -153,14 +165,14 @@ def register(
         user=user,
         metadata={"email_sent": email_sent},
     )
-    token_response = create_token_response(
-        session,
-        user,
-        settings,
-        email_verification_code=email_verification_code,
+    exposed_verification_code = (
+        email_verification_code if should_expose_email_verification_code(settings) else None
     )
     session.commit()
-    return token_response
+    return RegistrationResponse(
+        email_verification_required=True,
+        email_verification_code=exposed_verification_code,
+    )
 
 
 @router.post("/verify-email", response_model=TokenResponse)
