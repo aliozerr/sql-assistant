@@ -11,6 +11,7 @@ from sqlglot.expressions import (
     Expression,
     Order,
     Select,
+    Subquery,
     Table,
 )
 
@@ -98,6 +99,7 @@ def _schema_reference_warnings(
 ) -> list[str]:
     schema_tables = {table.name.lower(): table for table in schema.tables}
     cte_columns = _cte_output_columns(expression)
+    derived_table_columns = _derived_table_output_columns(expression)
     table_aliases: dict[str, str] = {}
     output_aliases = _select_output_aliases(expression)
     referenced_table_names: set[str] = set()
@@ -106,11 +108,15 @@ def _schema_reference_warnings(
     for table_expression in expression.find_all(Table):
         table_name = table_expression.name
         table_key = table_name.lower()
+        alias = table_expression.alias
         if table_key in cte_columns:
+            # A CTE referenced with an alias (FROM ProductSales ps) must map the
+            # alias to the CTE so qualified references like ps.CategoryID resolve.
+            if alias:
+                table_aliases[alias.lower()] = table_key
             table_aliases[table_key] = table_key
             continue
         referenced_table_names.add(table_key)
-        alias = table_expression.alias
         if alias:
             table_aliases[alias.lower()] = table_key
         table_aliases[table_key] = table_key
@@ -159,6 +165,10 @@ def _schema_reference_warnings(
                 continue
             if any(column_name.lower() in columns for columns in cte_columns.values()):
                 continue
+            # Columns projected by a derived-table subquery (including window aliases
+            # such as ROW_NUMBER() AS rn) are valid references in the outer query.
+            if column_name.lower() in derived_table_columns:
+                continue
             warnings.append(f"Unknown unqualified column referenced: {column_name}")
 
     return sorted(set(warnings))
@@ -188,6 +198,25 @@ def _cte_output_columns(expression: Expression) -> dict[str, set[str]]:
                     columns.add(alias_or_name.lower())
         cte_columns[cte_name.lower()] = columns
     return cte_columns
+
+
+def _derived_table_output_columns(expression: Expression) -> set[str]:
+    """Return columns projected by derived-table subqueries (FROM (...) alias).
+
+    These include window-function aliases such as ``ROW_NUMBER() OVER (...) AS rn``
+    that are valid references in the enclosing query but are not base columns.
+    """
+
+    columns: set[str] = set()
+    for subquery in expression.find_all(Subquery):
+        inner = subquery.this
+        if not isinstance(inner, Select):
+            continue
+        for projection in inner.expressions:
+            alias_or_name = projection.alias_or_name
+            if alias_or_name and alias_or_name != "*":
+                columns.add(alias_or_name.lower())
+    return columns
 
 
 def _select_output_aliases(expression: Expression) -> set[str]:

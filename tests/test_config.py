@@ -15,11 +15,18 @@ def test_settings_allow_placeholder_secrets_in_local_environment() -> None:
     assert settings.fernet_key == "change-me-before-use"
 
 
-def test_settings_default_visualization_planner_limits_are_small() -> None:
+def test_settings_default_visualization_planner_limits_are_bounded() -> None:
     assert Settings.model_fields["visualization_planner_llm_enabled"].default is True
     assert Settings.model_fields["visualization_planner_max_result_rows"].default == 5
-    assert Settings.model_fields["visualization_planner_max_tokens"].default == 300
-    assert Settings.model_fields["visualization_planner_timeout_seconds"].default == 5
+    assert Settings.model_fields["visualization_planner_max_tokens"].default == 1200
+    assert Settings.model_fields["visualization_planner_timeout_seconds"].default == 30.0
+    assert Settings.model_fields["openai_compatible_json_mode_enabled"].default is False
+    assert Settings.model_fields["query_pipeline_timeout_seconds"].default == 90.0
+    assert Settings.model_fields["sql_generation_max_tokens"].default == 3000
+    assert Settings.model_fields["sql_generation_timeout_seconds"].default == 40.0
+    assert Settings.model_fields["sql_generation_include_routine_context"].default is False
+    assert Settings.model_fields["query_execution_timeout_seconds"].default == 15
+    assert Settings.model_fields["answer_synthesis_timeout_seconds"].default == 35.0
 
 
 def test_settings_reject_placeholder_secrets_outside_development() -> None:

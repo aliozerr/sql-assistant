@@ -28,7 +28,10 @@ def session() -> Generator[Session]:
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(fernet_key="test-fernet-key")
+    return Settings(
+        fernet_key="test-fernet-key",
+        openai_compatible_json_mode_enabled=False,
+    )
 
 
 def test_send_chat_request_posts_openai_payload_and_extracts_content(
@@ -416,6 +419,140 @@ def test_send_chat_request_posts_groq_payload_to_groq_base_url(
     assert result.usage.total_tokens == 52
     assert seen_request["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert seen_request["authorization"] == "Bearer gsk-test-secret"
+
+
+def test_send_chat_request_strips_openai_compatible_json_mode_by_default(
+    session: Session,
+    settings: Settings,
+) -> None:
+    seen_request: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_request["body"] = request.read().decode("utf-8")
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"sql":"SELECT 1"}'}}]},
+        )
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="DeepSeek",
+        provider_type=LLMProviderType.OPENAI_COMPATIBLE,
+        api_key="sk-test-secret",
+        base_url="https://api.deepseek.example/v1",
+        default_model="deepseek-chat",
+    )
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+            response_format="json",
+        ),
+        client,
+    )
+
+    assert result.content == '{"sql":"SELECT 1"}'
+    assert "response_format" not in str(seen_request["body"])
+
+
+def test_send_chat_request_can_keep_openai_compatible_json_mode_when_enabled(
+    session: Session,
+) -> None:
+    seen_request: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_request["body"] = request.read().decode("utf-8")
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"sql":"SELECT 1"}'}}]},
+        )
+
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        openai_compatible_json_mode_enabled=True,
+    )
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Compatible",
+        provider_type=LLMProviderType.OPENAI_COMPATIBLE,
+        api_key="sk-test-secret",
+        base_url="https://api.compatible.example/v1",
+        default_model="compatible-model",
+    )
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+            response_format="json",
+        ),
+        client,
+    )
+
+    assert '"response_format":{"type":"json_object"}' in str(seen_request["body"])
+
+
+def test_send_chat_request_extracts_openai_compatible_content_parts(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Compatible",
+        provider_type=LLMProviderType.OPENAI_COMPATIBLE,
+        api_key="sk-test-secret",
+        base_url="https://api.compatible.example/v1",
+        default_model="compatible-model",
+    )
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": [
+                                    {"type": "text", "text": '{"sql":"SELECT 1"}'}
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        )
+    )
+
+    result = send_chat_request(
+        connection,
+        settings,
+        LLMChatRequest(
+            model="",
+            messages=[LLMMessage(role="user", content="Write SQL")],
+        ),
+        client,
+    )
+
+    assert result.content == '{"sql":"SELECT 1"}'
 
 
 def test_send_chat_request_ignores_invalid_usage_values(

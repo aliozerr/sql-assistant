@@ -55,6 +55,17 @@ class Settings(BaseSettings):
     query_memory_min_similarity: float = Field(default=0.70, ge=0.0, le=1.0)
     query_memory_strong_similarity: float = Field(default=0.90, ge=0.0, le=1.0)
     chat_question_max_chars: int = Field(default=4000, gt=0, le=12000)
+    openai_compatible_json_mode_enabled: bool = False
+    query_pipeline_timeout_seconds: float = Field(default=90.0, gt=0, le=300)
+    sql_generation_max_tokens: int = Field(default=3000, gt=0, le=8000)
+    sql_generation_timeout_seconds: float = Field(default=40.0, gt=0, le=180)
+    sql_generation_include_routine_context: bool = False
+    query_execution_timeout_seconds: int = Field(default=15, ge=1, le=120)
+    answer_synthesis_timeout_seconds: float = Field(default=35.0, gt=0, le=180)
+    answer_synthesis_llm_enabled: bool = False
+    answer_synthesis_reasoning_effort: str | None = None
+    llm_request_seed: int | None = Field(default=7, ge=0)
+    llm_request_top_p: float = Field(default=1.0, ge=0.0, le=1.0)
     schema_context_selector_llm_enabled: bool = False
     schema_context_selector_max_tokens: int = Field(default=300, gt=0)
     llm_judge_enabled: bool = False
@@ -63,8 +74,8 @@ class Settings(BaseSettings):
     visualization_planner_enabled: bool = False
     visualization_planner_llm_enabled: bool = True
     visualization_planner_max_result_rows: int = Field(default=5, ge=0)
-    visualization_planner_max_tokens: int = Field(default=300, gt=0)
-    visualization_planner_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    visualization_planner_max_tokens: int = Field(default=1200, gt=0)
+    visualization_planner_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
 
     @model_validator(mode="after")
     def require_non_default_secrets_outside_development(self) -> Self:

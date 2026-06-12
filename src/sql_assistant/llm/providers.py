@@ -47,6 +47,9 @@ class LLMChatRequest:
     response_format: str | None = None
     max_tokens: int | None = None
     timeout_seconds: float | None = None
+    seed: int | None = None
+    top_p: float | None = None
+    reasoning_effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -112,6 +115,12 @@ class OpenAIChatAdapter:
         }
         if request.max_tokens is not None:
             body["max_tokens"] = request.max_tokens
+        if request.top_p is not None:
+            body["top_p"] = request.top_p
+        if request.seed is not None:
+            body["seed"] = request.seed
+        if request.reasoning_effort is not None:
+            body["reasoning_effort"] = request.reasoning_effort
         if request.response_format == "json":
             body["response_format"] = {"type": "json_object"}
 
@@ -156,6 +165,8 @@ class AnthropicChatAdapter:
             "temperature": request.temperature,
             "max_tokens": request.max_tokens or 1024,
         }
+        if request.top_p is not None:
+            body["top_p"] = request.top_p
         if system_messages:
             body["system"] = "\n\n".join(system_messages)
 
@@ -194,6 +205,16 @@ class GoogleChatAdapter:
             body["generationConfig"] = {
                 **cast(dict[str, object], body["generationConfig"]),
                 "maxOutputTokens": request.max_tokens,
+            }
+        if request.top_p is not None:
+            body["generationConfig"] = {
+                **cast(dict[str, object], body["generationConfig"]),
+                "topP": request.top_p,
+            }
+        if request.seed is not None:
+            body["generationConfig"] = {
+                **cast(dict[str, object], body["generationConfig"]),
+                "seed": request.seed,
             }
         if system_messages:
             body["systemInstruction"] = {

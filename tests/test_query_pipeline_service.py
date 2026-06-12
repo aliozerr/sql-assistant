@@ -83,7 +83,11 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -199,6 +203,8 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         "limits": {},
         "validation_warnings": ["Visualization planner is disabled."],
         "fallback_reason": "Visualization planner is disabled.",
+        "provider_error_code": None,
+        "response_format": None,
     }
     execution_metadata = result.metadata["sql_execution"]
     assert isinstance(execution_metadata, dict)
@@ -212,8 +218,75 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     assert execution_metadata["row_limit_source"] == "default"
     assert execution_metadata["requested_row_limit"] is None
     assert isinstance(execution_metadata["duration_ms"], int)
-    assert execution_metadata["timeout_seconds"] == 10
+    assert execution_metadata["timeout_seconds"] == 15
     assert execution_metadata["timeout_enforced"] is False
+
+
+def test_run_sql_pipeline_skeleton_answers_deterministically_without_second_llm_call(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR'), ('US')"))
+
+    user = create_user(session, email="det@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Det Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    seen_requests: list[LLMChatRequest] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        return LLMChatResult(
+            content=(
+                '{"sql":"SELECT country FROM orders ORDER BY country",'
+                '"confidence":0.9,"explanation":"Lists countries by name."}'
+            )
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="List countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=create_chat_session(
+            session, workspace=workspace, user=user, title="Det"
+        ),
+        send_llm_chat=fake_send_chat,
+    )
+
+    # Only the SQL-generation call is made; the answer reuses its explanation.
+    assert len(seen_requests) == 1
+    assert result.metadata["answer_synthesis_status"] == "deterministic"
+    assert result.assistant_content == "Lists countries by name."
+    assert result.metadata["query_pipeline_status"] == "answered"
 
 
 def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
@@ -222,6 +295,7 @@ def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         visualization_planner_enabled=True,
         visualization_planner_llm_enabled=True,
     )
@@ -292,6 +366,8 @@ def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
             "Answer synthesis failed; visualization planner was skipped."
         ],
         "fallback_reason": "Answer synthesis failed; visualization planner was skipped.",
+        "provider_error_code": None,
+        "response_format": None,
     }
     assert len(seen_requests) == 2
 
@@ -300,7 +376,11 @@ def test_run_sql_pipeline_skeleton_records_sql_and_answer_usage_events(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -385,7 +465,11 @@ def test_run_sql_pipeline_skeleton_records_sql_and_answer_usage_events(
     assert sql_event.total_tokens == 150
     assert sql_event.duration_ms is not None
     assert sql_event.duration_ms >= 0
-    assert sql_event.metadata_json == {"provider_type": "openai"}
+    assert sql_event.metadata_json["provider_type"] == "openai"
+    assert sql_event.metadata_json["model"] == "gpt-test"
+    assert sql_event.metadata_json["response_format"] == "json"
+    assert sql_event.metadata_json["max_tokens"] == 3000
+    assert isinstance(sql_event.metadata_json["latency_ms"], int)
     assert answer_event.status == UsageEventStatus.SUCCEEDED
     assert answer_event.input_tokens == 80
     assert answer_event.output_tokens == 12
@@ -398,6 +482,7 @@ def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         llm_judge_enabled=True,
         visualization_planner_enabled=True,
         visualization_planner_llm_enabled=True,
@@ -498,10 +583,9 @@ def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
     usage_events = list_usage_events_for_workspace(session, workspace)
     event_by_operation = {event.operation_type: event for event in usage_events}
     judge_event = event_by_operation[UsageOperationType.LLM_JUDGE]
-    visualization_event = event_by_operation[UsageOperationType.VISUALIZATION_PLANNER]
     embedding_event = event_by_operation[UsageOperationType.EMBEDDING]
     assert result.metadata["query_pipeline_status"] == "answered"
-    assert len(usage_events) == 5
+    assert len(usage_events) == 4
     assert embedding_event.status == UsageEventStatus.SKIPPED
     assert embedding_event.error_code == "no_embedding"
     assert judge_event.status == UsageEventStatus.SUCCEEDED
@@ -509,11 +593,7 @@ def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
     assert judge_event.output_tokens == 19
     assert judge_event.total_tokens == 60
     assert judge_event.error_code is None
-    assert visualization_event.status == UsageEventStatus.SUCCEEDED
-    assert visualization_event.input_tokens == 33
-    assert visualization_event.output_tokens == 17
-    assert visualization_event.total_tokens == 50
-    assert visualization_event.error_code is None
+    assert UsageOperationType.VISUALIZATION_PLANNER not in event_by_operation
 
 
 @pytest.mark.parametrize(
@@ -605,6 +685,7 @@ def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         llm_judge_enabled=True,
         visualization_planner_enabled=False,
     )
@@ -692,6 +773,7 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         visualization_planner_enabled=True,
         visualization_planner_llm_enabled=True,
         visualization_planner_max_result_rows=1,
@@ -774,9 +856,9 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
     assert result.metadata["visualization"] == {
         "status": "chart",
         "chart_type": "bar",
-        "confidence": 0.86,
-        "title": "Revenue by country",
-        "reason": "The result compares revenue by country.",
+        "confidence": 0.8,
+        "title": "Revenue by Country",
+        "reason": "Categorical and quantitative fields support comparison.",
         "encoding": {
             "x": {"field": "country", "type": "nominal"},
             "y": {"field": "revenue", "type": "quantitative"},
@@ -785,11 +867,10 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
         "limits": {"max_categories": 10},
         "validation_warnings": [],
         "fallback_reason": None,
+        "provider_error_code": None,
+        "response_format": None,
     }
-    assert seen_visualization_prompts
-    assert '"sample_row_limit": 1' in seen_visualization_prompts[0]
-    assert '"country": "TR"' in seen_visualization_prompts[0]
-    assert '"country": "US"' not in seen_visualization_prompts[0]
+    assert seen_visualization_prompts == []
 
 
 def test_run_sql_pipeline_skeleton_keeps_answer_when_llm_judge_fails(
@@ -798,6 +879,7 @@ def test_run_sql_pipeline_skeleton_keeps_answer_when_llm_judge_fails(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         llm_judge_enabled=True,
         visualization_planner_enabled=False,
     )
@@ -869,7 +951,11 @@ def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -951,6 +1037,7 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         embedding_provider_type="fake",
         embedding_dimensions=4,
     )
@@ -1120,7 +1207,11 @@ def test_run_sql_pipeline_skeleton_records_skipped_embedding_when_no_memory_exis
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", embedding_provider_type=None)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        embedding_provider_type=None,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -1200,6 +1291,7 @@ def test_run_sql_pipeline_skeleton_excludes_schema_mismatch_memory_from_prompt(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         embedding_provider_type="fake",
         embedding_dimensions=4,
     )
@@ -1327,7 +1419,11 @@ def test_run_sql_pipeline_skeleton_keeps_running_when_memory_retrieval_fails(
     session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key")
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
+        sql_generation_include_routine_context=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -1398,7 +1494,11 @@ def test_run_sql_pipeline_skeleton_uses_cached_routine_snapshot(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key")
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
+        sql_generation_include_routine_context=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -1555,7 +1655,11 @@ def test_run_sql_pipeline_retries_once_for_unknown_schema_reference(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -1660,11 +1764,117 @@ def test_run_sql_pipeline_retries_once_for_unknown_schema_reference(
     assert len(calls) == 3
 
 
+def test_run_sql_pipeline_repairs_execution_error_once(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE orders (
+                    id INTEGER PRIMARY KEY,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO orders (created_at) VALUES "
+                "('2026-01-10'), ('2026-01-12'), ('2026-02-01')"
+            )
+        )
+
+    user = create_user(session, email="repair@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Repair Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    calls: list[LLMChatRequest] = []
+
+    def fake_send_llm_chat(*_args: object) -> LLMChatResult:
+        request = _args[2]
+        assert isinstance(request, LLMChatRequest)
+        calls.append(request)
+        if request.messages[0].content.startswith("Repair one failed"):
+            assert "DATE_TRUNC" in request.messages[1].content
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT substr(created_at, 1, 7) AS order_month, '
+                    'COUNT(*) AS order_count FROM orders '
+                    'GROUP BY substr(created_at, 1, 7) ORDER BY order_month",'
+                    '"confidence":0.92,'
+                    '"explanation":"Uses SQLite string slicing for months."}'
+                )
+            )
+        if request.response_format == "json":
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT DATE_TRUNC(\'month\', created_at) AS order_month, '
+                    'COUNT(*) AS order_count FROM orders '
+                    'GROUP BY DATE_TRUNC(\'month\', created_at) ORDER BY order_month",'
+                    '"confidence":0.86,'
+                    '"explanation":"Groups orders by month."}'
+                )
+            )
+        return LLMChatResult(content="January has 2 orders and February has 1 order.")
+
+    result = run_sql_pipeline_skeleton(
+        question="Show monthly order counts",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        send_llm_chat=fake_send_llm_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["schema_retry"]["execution_repair"] == {
+        "attempted": True,
+        "status": "succeeded",
+    }
+    assert result.metadata["sql_generation"]["sql"].startswith(
+        "SELECT substr(created_at, 1, 7)"
+    )
+    assert result.metadata["sql_execution"]["rows"] == [
+        {"order_month": "2026-01", "order_count": 2},
+        {"order_month": "2026-02", "order_count": 1},
+    ]
+    assert len(calls) == 3
+
+
 def test_run_sql_pipeline_does_not_retry_readonly_validation_failure(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -1734,6 +1944,62 @@ def test_parse_sql_generation_response_accepts_json_fence() -> None:
     assert draft.sql is None
     assert draft.confidence == 0.2
     assert draft.explanation == "Missing customer table."
+
+
+def test_parse_sql_generation_response_extracts_embedded_json_object() -> None:
+    draft = parse_sql_generation_response(
+        'Here is the SQL JSON:\n{"sql":"SELECT 1","confidence":0.8,'
+        '"explanation":"Simple query."}\nDone.'
+    )
+
+    assert draft.sql == "SELECT 1"
+    assert draft.confidence == 0.8
+    assert draft.explanation == "Simple query."
+
+
+def test_looks_like_reasoning_leak_detects_chain_of_thought() -> None:
+    from sql_assistant.platform.query_pipeline_service import _looks_like_reasoning_leak
+
+    leaked = (
+        "We need answer Turkish. Need concise 1-3 sentences. The user asks about "
+        "totals. row_count 20 row_limit 20."
+    )
+    clean = "B's Beverages en çok harcama yapan müşteridir: 210 sipariş."
+
+    assert _looks_like_reasoning_leak(leaked) is True
+    assert _looks_like_reasoning_leak(clean) is False
+
+
+def test_parse_sql_generation_response_prefers_final_json_from_reasoning() -> None:
+    draft = parse_sql_generation_response(
+        "Let me think. The shape could be {sql: ...} but I will verify.\n"
+        'Final answer:\n{"sql":"SELECT 2","confidence":0.9,'
+        '"explanation":"Counts rows."}'
+    )
+
+    assert draft.sql == "SELECT 2"
+    assert draft.confidence == 0.9
+    assert draft.explanation == "Counts rows."
+
+
+def test_parse_sql_generation_response_accepts_direct_sql_text() -> None:
+    draft = parse_sql_generation_response(
+        """
+        ```sql
+        SELECT customer_id, SUM(total) AS revenue
+        FROM orders
+        GROUP BY customer_id;
+        ```
+        """
+    )
+
+    assert draft.sql == (
+        "SELECT customer_id, SUM(total) AS revenue\n"
+        "FROM orders\n"
+        "GROUP BY customer_id;"
+    )
+    assert draft.confidence is None
+    assert draft.explanation == "Provider returned SQL text instead of JSON."
 
 
 def test_render_answer_synthesis_prompt_includes_result_and_execution_context() -> None:
@@ -1868,7 +2134,10 @@ def test_serialize_schema_context_filters_question_relevant_tables() -> None:
         "total_table_count": 13,
         "selected_tables": ["film", "inventory"],
         "omitted_table_count": 11,
+        "available_table_count": 13,
+        "omitted_detailed_table_count": 11,
         "selection_confidence": 1.0,
+        "selection_sources": ["question"],
     }
     assert len(payload["available_tables"]) == 13
     assert [table["name"] for table in payload["tables"]] == ["film", "inventory"]
@@ -1895,7 +2164,10 @@ def test_serialize_schema_context_keeps_small_schema_full() -> None:
         "total_table_count": 2,
         "selected_tables": ["customer", "payment"],
         "omitted_table_count": 0,
+        "available_table_count": 2,
+        "omitted_detailed_table_count": 0,
         "selection_confidence": 1.0,
+        "selection_sources": ["full_schema"],
     }
     assert [table["name"] for table in payload["tables"]] == ["customer", "payment"]
 
@@ -1930,6 +2202,50 @@ def test_serialize_schema_context_bounds_large_schema_without_metadata_match() -
     assert payload["selection"]["omitted_table_count"] == 6
     assert payload["selection"]["selection_confidence"] == 0.0
     assert len(payload["available_tables"]) == 14
+
+
+def test_build_schema_prompt_context_prioritizes_required_tables_over_limit() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name=f"table_{index}",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="id",
+                        data_type="integer",
+                        is_nullable=False,
+                    )
+                ],
+                foreign_keys=[
+                    DatabaseForeignKeyMetadata(
+                        constrained_columns=["id"],
+                        referred_table="table_12",
+                        referred_columns=["id"],
+                    )
+                ]
+                if index == 13
+                else [],
+            )
+            for index in range(14)
+        ]
+    )
+
+    context = query_pipeline_service.build_schema_prompt_context(
+        schema,
+        question="no matching metadata",
+        required_table_sources={"table_13": ("conversation",)},
+    )
+    payload = json.loads(context.context)
+
+    assert payload["selection"]["table_count"] == 8
+    assert "table_13" in payload["selection"]["selected_tables"]
+    assert "table_12" in payload["selection"]["selected_tables"]
+    assert payload["selection"]["selection_sources"] == [
+        "conversation",
+        "fk_neighbor",
+        "question",
+    ]
+    assert payload["available_tables"][13]["columns"] == ["id:numeric"]
 
 
 def test_build_schema_prompt_context_supports_expanded_retry() -> None:
@@ -1978,6 +2294,7 @@ def test_schema_context_selector_can_drive_llm_selected_prompt_context(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         schema_context_selector_llm_enabled=True,
     )
     user = create_user(session, email="selector@example.com", password="Correct-password1!")
