@@ -18,6 +18,8 @@ def test_openai_adapter_builds_chat_completion_payload() -> None:
         ],
         response_format="json",
         max_tokens=256,
+        seed=7,
+        top_p=1.0,
     )
 
     payload = adapter.build_chat_payload(request, api_key="sk-test")
@@ -27,8 +29,26 @@ def test_openai_adapter_builds_chat_completion_payload() -> None:
     assert payload.json_body["model"] == "gpt-4.1"
     assert payload.json_body["response_format"] == {"type": "json_object"}
     assert payload.json_body["max_tokens"] == 256
+    assert payload.json_body["seed"] == 7
+    assert payload.json_body["top_p"] == 1.0
     assert payload.json_body["messages"] == [
         {"role": "system", "content": "Return JSON."},
+        {"role": "user", "content": "Write SQL."},
+    ]
+
+
+def test_openai_adapter_omits_sampling_controls_when_unset() -> None:
+    adapter = create_llm_provider_adapter(LLMProviderType.OPENAI)
+    request = LLMChatRequest(
+        model="gpt-4.1",
+        messages=[LLMMessage(role="user", content="Write SQL.")],
+    )
+
+    payload = adapter.build_chat_payload(request, api_key="sk-test")
+
+    assert "seed" not in payload.json_body
+    assert "top_p" not in payload.json_body
+    assert payload.json_body["messages"] == [
         {"role": "user", "content": "Write SQL."},
     ]
 
