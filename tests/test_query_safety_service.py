@@ -77,6 +77,43 @@ def test_evaluate_generated_sql_safety_warns_for_where_output_alias_reference() 
     ]
 
 
+def test_evaluate_generated_sql_safety_allows_aliased_cte_qualified_columns() -> None:
+    result = evaluate_generated_sql_safety(
+        sql=(
+            "WITH country_revenue AS ("
+            "SELECT o.country, SUM(o.revenue) AS total_revenue "
+            "FROM orders o GROUP BY o.country"
+            ") "
+            "SELECT cr.country, cr.total_revenue FROM country_revenue cr "
+            "ORDER BY cr.total_revenue DESC"
+        ),
+        dialect="sqlite",
+        schema=_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "passed"
+    assert result.warnings == []
+
+
+def test_evaluate_generated_sql_safety_allows_derived_table_window_alias() -> None:
+    result = evaluate_generated_sql_safety(
+        sql=(
+            "SELECT country, revenue FROM ("
+            "SELECT o.country, o.revenue, "
+            "ROW_NUMBER() OVER (PARTITION BY o.country ORDER BY o.revenue DESC) AS rn "
+            "FROM orders o"
+            ") ranked WHERE rn = 1 ORDER BY country"
+        ),
+        dialect="sqlite",
+        schema=_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "passed"
+    assert result.warnings == []
+
+
 def test_evaluate_generated_sql_safety_allows_cte_output_references() -> None:
     result = evaluate_generated_sql_safety(
         sql=(
