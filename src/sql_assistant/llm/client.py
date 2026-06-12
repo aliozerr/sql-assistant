@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import cast
@@ -35,6 +36,7 @@ def send_chat_request(
     """Send a generic chat request through a stored provider connection."""
 
     resolved_request = _resolve_request_model(connection, request)
+    resolved_request = _resolve_request_format(connection, settings, resolved_request)
     adapter = create_llm_provider_adapter(connection.provider_type)
     api_key = decrypt_llm_provider_api_key(connection, settings)
     payload = adapter.build_chat_payload(resolved_request, api_key)
@@ -82,6 +84,22 @@ def _resolve_request_model(
     if connection.default_model:
         return replace(request, model=connection.default_model)
     raise LLMClientError("LLM model is required.")
+
+
+def _resolve_request_format(
+    connection: LLMProviderConnection,
+    settings: Settings,
+    request: LLMChatRequest,
+) -> LLMChatRequest:
+    """Normalize provider request features that are not universally compatible."""
+
+    if (
+        connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE
+        and request.response_format == "json"
+        and not settings.openai_compatible_json_mode_enabled
+    ):
+        return replace(request, response_format=None)
+    return request
 
 
 def _resolve_base_url(connection: LLMProviderConnection) -> str:
@@ -188,7 +206,49 @@ def _extract_openai_content(response_json: Mapping[str, object]) -> str:
     content = message.get("content")
     if isinstance(content, str):
         return content
-    raise LLMClientError("OpenAI response did not include assistant content.")
+    if isinstance(content, list):
+        joined_content = _join_openai_content_parts(content)
+        if joined_content:
+            return joined_content
+    parsed = message.get("parsed")
+    if isinstance(parsed, dict):
+        return json.dumps(parsed)
+    text = first_choice.get("text")
+    if isinstance(text, str) and text.strip():
+        return text
+    reasoning_content = message.get("reasoning_content") or message.get("reasoning")
+    if isinstance(reasoning_content, str) and reasoning_content.strip():
+        return reasoning_content
+    refusal = message.get("refusal")
+    if isinstance(refusal, str) and refusal.strip():
+        raise LLMClientError("OpenAI-compatible response refused the request.")
+    finish_reason = first_choice.get("finish_reason")
+    detail = (
+        f" finish_reason={finish_reason}"
+        if isinstance(finish_reason, str) and finish_reason
+        else ""
+    )
+    raise LLMClientError(f"OpenAI response did not include assistant content.{detail}")
+
+
+def _join_openai_content_parts(parts: list[object]) -> str:
+    """Join text parts from newer OpenAI-compatible message content arrays."""
+
+    text_parts: list[str] = []
+    for part in parts:
+        if isinstance(part, str):
+            text_parts.append(part)
+            continue
+        if not isinstance(part, dict):
+            continue
+        text = part.get("text")
+        if isinstance(text, str):
+            text_parts.append(text)
+            continue
+        nested_text = part.get("content")
+        if isinstance(nested_text, str):
+            text_parts.append(nested_text)
+    return "".join(text_parts).strip()
 
 
 def _extract_anthropic_content(response_json: Mapping[str, object]) -> str:
