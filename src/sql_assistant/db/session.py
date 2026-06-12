@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -21,12 +22,19 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
-engine = create_database_engine()
-SessionLocal = create_session_factory(engine)
+@lru_cache(maxsize=1)
+def get_session_factory() -> sessionmaker[Session]:
+    """Return the process-wide session factory, building it on first use.
+
+    Lazy so that importing this module (or anything that transitively imports it)
+    does not construct an engine or require a valid DATABASE_URL at import time.
+    """
+
+    return create_session_factory(create_database_engine())
 
 
 def get_db_session() -> Generator[Session]:
     """Yield a database session for request-scoped FastAPI dependencies."""
 
-    with SessionLocal() as session:
+    with get_session_factory()() as session:
         yield session

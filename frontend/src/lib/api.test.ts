@@ -110,6 +110,15 @@ describe("getApiErrorMessage", () => {
       "Request failed. Please try again.",
     );
   });
+
+  it("hides Pydantic 422 field detail behind a generic message", () => {
+    const message = getApiErrorMessage(422, {
+      detail: [{ loc: ["body", "password"], msg: "String should have at most 4 characters" }],
+    });
+
+    expect(message).toBe("Please check your input and try again.");
+    expect(message).not.toContain("password");
+  });
 });
 
 describe("authHeaders", () => {

@@ -15,7 +15,11 @@ from sqlglot import expressions as exp
 from sqlglot.errors import ParseError
 
 from sql_assistant.core.config import Settings
-from sql_assistant.llm.client import LLMClientError, send_chat_request
+from sql_assistant.llm.client import (
+    LLMClientError,
+    send_chat_request,
+    supports_json_response_format,
+)
 from sql_assistant.llm.json_extraction import extract_json_object_text
 from sql_assistant.llm.providers import (
     LLMChatRequest,
@@ -2514,6 +2518,7 @@ def get_sqlglot_dialect(provider_type: DatabaseProviderType) -> str:
         return "tsql"
     if provider_type == DatabaseProviderType.SQLITE:
         return "sqlite"
+    raise ValueError(f"Unsupported database provider: {provider_type.value}")
 
 
 def hash_sql(sql: str) -> str:
@@ -2821,10 +2826,7 @@ def _json_response_format_for_connection(
 ) -> str | None:
     """Return JSON mode only when the provider should receive response_format."""
 
-    if (
-        llm_connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE
-        and not settings.openai_compatible_json_mode_enabled
-    ):
+    if not supports_json_response_format(llm_connection.provider_type, settings):
         return None
     return "json"
 

@@ -7,7 +7,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from sql_assistant.db.session import SessionLocal
+from sql_assistant.db.session import get_session_factory
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.maintenance_run_service import (
     complete_maintenance_run,
@@ -85,7 +85,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.parse_args(argv)
 
-    with SessionLocal() as session:
+    with get_session_factory()() as session:
         result = cleanup_workspace_invitations(session)
 
     print(

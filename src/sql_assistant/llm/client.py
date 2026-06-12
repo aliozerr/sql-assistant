@@ -86,6 +86,26 @@ def _resolve_request_model(
     raise LLMClientError("LLM model is required.")
 
 
+def supports_json_response_format(
+    provider_type: LLMProviderType,
+    settings: Settings,
+) -> bool:
+    """Return whether a provider should receive a JSON ``response_format`` hint.
+
+    Single source of truth shared with the query pipeline so the format the
+    pipeline decides to request and the format the client actually sends cannot
+    diverge. OpenAI-compatible endpoints vary in JSON-mode support, so it is
+    gated behind a setting; first-party providers support it.
+    """
+
+    if (
+        provider_type == LLMProviderType.OPENAI_COMPATIBLE
+        and not settings.openai_compatible_json_mode_enabled
+    ):
+        return False
+    return True
+
+
 def _resolve_request_format(
     connection: LLMProviderConnection,
     settings: Settings,
@@ -93,10 +113,8 @@ def _resolve_request_format(
 ) -> LLMChatRequest:
     """Normalize provider request features that are not universally compatible."""
 
-    if (
-        connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE
-        and request.response_format == "json"
-        and not settings.openai_compatible_json_mode_enabled
+    if request.response_format == "json" and not supports_json_response_format(
+        connection.provider_type, settings
     ):
         return replace(request, response_format=None)
     return request

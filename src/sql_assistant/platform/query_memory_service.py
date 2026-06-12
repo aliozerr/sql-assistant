@@ -230,9 +230,11 @@ def update_query_memory_candidate_review(
     reviewer: User,
     status: QueryMemoryCandidateStatus,
     review_note: str | None = None,
+    now: datetime | None = None,
 ) -> QueryMemoryCandidate:
     """Update review status and metadata for a query memory candidate."""
 
+    reviewed_at = now or datetime.now(UTC)
     candidate.status = status
     review_metadata = _metadata_dict(candidate.review_metadata_json)
     recommendation = _metadata_dict(review_metadata.get("recommendation"))
@@ -243,7 +245,7 @@ def update_query_memory_candidate_review(
         "quality_judge": quality_judge,
         "llm_judge": llm_judge,
         "reviewed_by_user_id": str(reviewer.id),
-        "reviewed_at": datetime.now(UTC).isoformat(),
+        "reviewed_at": reviewed_at.isoformat(),
         "review_note": review_note,
     }
     return candidate
