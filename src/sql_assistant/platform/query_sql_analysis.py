@@ -11,6 +11,22 @@ import sqlglot
 from sqlglot import expressions as exp
 from sqlglot.errors import ParseError
 
+from sql_assistant.platform.models import DatabaseProviderType
+
+
+def get_sqlglot_dialect(provider_type: DatabaseProviderType) -> str:
+    """Map stored database provider types to sqlglot dialect names."""
+
+    if provider_type == DatabaseProviderType.POSTGRESQL:
+        return "postgres"
+    if provider_type == DatabaseProviderType.MYSQL:
+        return "mysql"
+    if provider_type == DatabaseProviderType.MSSQL:
+        return "tsql"
+    if provider_type == DatabaseProviderType.SQLITE:
+        return "sqlite"
+    raise ValueError(f"Unsupported database provider: {provider_type.value}")
+
 
 def _referenced_table_names(sql: str, dialect: str) -> set[str]:
     try:

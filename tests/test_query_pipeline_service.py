@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+import sql_assistant.platform.answer_synthesis_service as answer_synthesis_service
 import sql_assistant.platform.query_pipeline_service as query_pipeline_service
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
@@ -2025,7 +2026,7 @@ def test_render_answer_synthesis_prompt_includes_result_and_execution_context() 
 
 def test_serialize_result_context_limits_rows_for_answer_synthesis() -> None:
     payload = json.loads(
-        query_pipeline_service.serialize_result_context(
+        answer_synthesis_service.serialize_result_context(
             {
                 "columns": ["id"],
                 "rows": [{"id": value} for value in range(25)],
@@ -2041,7 +2042,7 @@ def test_serialize_result_context_limits_rows_for_answer_synthesis() -> None:
 
 def test_serialize_result_context_truncates_large_text_cells() -> None:
     payload = json.loads(
-        query_pipeline_service.serialize_result_context(
+        answer_synthesis_service.serialize_result_context(
             {
                 "columns": ["description"],
                 "rows": [{"description": "x" * 400}],

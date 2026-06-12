@@ -24,8 +24,13 @@ from sql_assistant.llm.providers import (
     LLMMessage,
     LLMUsageMetadata,
 )
+from sql_assistant.platform.answer_synthesis_service import (
+    ANSWER_SYNTHESIS_SYSTEM_PROMPT,
+    _looks_like_reasoning_leak,
+    _with_truncation_notice,
+    render_answer_synthesis_prompt,
+)
 from sql_assistant.platform.conversation_context_service import (
-    DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT,
     build_recent_conversation_context,
     serialize_conversation_context,
 )
@@ -48,14 +53,13 @@ from sql_assistant.platform.models import (
     ChatMessage,
     ChatSession,
     DatabaseConnection,
-    DatabaseProviderType,
     LLMProviderConnection,
     LLMProviderType,
     UsageEventStatus,
     UsageOperationType,
     User,
 )
-from sql_assistant.platform.prompt_context import sanitize_prompt_rows, sanitize_prompt_value
+from sql_assistant.platform.prompt_context import sanitize_prompt_value
 from sql_assistant.platform.quality_judge_service import (
     evaluate_deterministic_quality,
     serialize_quality_judge_metadata,
@@ -65,6 +69,13 @@ from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     ReadOnlyQueryExecutionResult,
     execute_readonly_query,
+)
+from sql_assistant.platform.query_memory_context_service import (
+    _required_schema_table_sources,
+    serialize_conversation_context_metadata,
+    serialize_memory_context,
+    serialize_memory_retrieval_metadata,
+    serialize_memory_strategy_metadata,
 )
 from sql_assistant.platform.query_memory_retrieval_service import (
     QueryMemoryRetrievalResult,
@@ -76,10 +87,7 @@ from sql_assistant.platform.query_safety_service import (
     serialize_query_safety_metadata,
 )
 from sql_assistant.platform.query_sql_analysis import (
-    _join_hints,
-    _referenced_column_names,
-    _referenced_table_names,
-    _sql_equivalent_text,
+    get_sqlglot_dialect,
 )
 from sql_assistant.platform.routine_snapshot_service import (
     create_database_routine_snapshot,
@@ -107,13 +115,6 @@ SQL_GENERATION_SYSTEM_PROMPT = (
 SQL_REPAIR_SYSTEM_PROMPT = (
     "Repair one failed read-only SQL query. Return only a JSON object with sql, "
     "confidence, and explanation fields."
-)
-ANSWER_SYNTHESIS_SYSTEM_PROMPT = (
-    "Answer concisely using only the provided SQL result and execution metadata. "
-    "Output only the final answer in the user's language. Do not include any "
-    "reasoning, planning, step-by-step thinking, English meta-commentary, or "
-    "references to row_count/row_limit/metadata field names. Start directly with "
-    "the answer."
 )
 
 
@@ -179,7 +180,6 @@ LLMChatSender = LLMJudgeChatSender
 DEFAULT_QUERY_ROW_LIMIT = 20
 MAX_QUERY_ROW_LIMIT = 100
 DEFAULT_QUERY_TIMEOUT_SECONDS = 10
-ANSWER_SYNTHESIS_RESULT_ROW_LIMIT = 20
 FULL_SCHEMA_MAX_TABLES = 12
 FULL_SCHEMA_MAX_COLUMNS = 160
 MAX_SQL_GENERATION_SCHEMA_TABLES = 8
@@ -1416,251 +1416,6 @@ def resolve_query_row_limit(question: str) -> QueryRowLimitDecision:
     )
 
 
-def serialize_memory_context(memory_retrieval: QueryMemoryRetrievalResult) -> str:
-    """Serialize approved query memories for SQL generation prompt context."""
-
-    prompt_matches = [
-        match
-        for match in memory_retrieval.matches
-        if match.schema_hash_matches is not False
-    ]
-    if not prompt_matches:
-        return "none"
-    strongest_match = prompt_matches[0]
-    is_strong_schema_match = strongest_match.score >= memory_retrieval.strong_similarity
-    strategy = {
-        "action": "adapt_top_sql" if is_strong_schema_match else "example_guided_generation",
-        "top_memory_id": str(strongest_match.candidate.id),
-        "top_similarity_score": strongest_match.score,
-        "strong_similarity_threshold": memory_retrieval.strong_similarity,
-        "require_schema_compatibility": True,
-    }
-    return json.dumps(
-        {
-            "strategy": strategy,
-            "examples": [
-                {
-                    "memory_id": str(match.candidate.id),
-                    "similarity_score": match.score,
-                    "is_strong_match": match.score
-                    >= memory_retrieval.strong_similarity,
-                    "question": match.candidate.question,
-                    "approved_sql": match.candidate.sql,
-                    "tables_used": sorted(
-                        _referenced_table_names(
-                            match.candidate.sql,
-                            get_sqlglot_dialect(
-                                match.candidate.database_provider_type
-                            ),
-                        )
-                    ),
-                    "columns_used": sorted(
-                        _referenced_column_names(
-                            match.candidate.sql,
-                            get_sqlglot_dialect(
-                                match.candidate.database_provider_type
-                            ),
-                        )
-                    ),
-                    "join_hints": _join_hints(
-                        match.candidate.sql,
-                        get_sqlglot_dialect(
-                            match.candidate.database_provider_type
-                        ),
-                    ),
-                    "explanation": match.candidate.generation_metadata_json.get(
-                        "explanation"
-                    ),
-                    "schema_hash": match.candidate.schema_hash,
-                    "schema_hash_matches": match.schema_hash_matches,
-                    "dialect": match.candidate.database_provider_type.value,
-                }
-                for match in prompt_matches
-            ],
-            "instruction": (
-                "If strategy.action is adapt_top_sql, use the top approved_sql "
-                "as the primary starting point instead of generating from scratch. "
-                "Change only filters, grouping, selected columns, ordering, or "
-                "limits required by the current question and metadata. If "
-                "strategy.action is "
-                "example_guided_generation, use the examples as patterns and "
-                "generate SQL from the provided metadata."
-            ),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-
-
-def serialize_memory_strategy_metadata(
-    memory_retrieval: QueryMemoryRetrievalResult,
-    *,
-    dialect: str,
-    required_table_sources: Mapping[str, Sequence[str]],
-    generated_sql: str | None = None,
-) -> dict[str, object]:
-    """Serialize trace metadata for approved-memory SQL reuse strategy."""
-
-    prompt_matches = [
-        match
-        for match in memory_retrieval.matches
-        if match.schema_hash_matches is not False
-    ]
-    if not prompt_matches:
-        return {
-            "action": "none",
-            "adapted_from_memory_id": None,
-            "top_similarity_score": None,
-            "memory_sql_reused": False,
-            "memory_tables_added_to_schema_context": [],
-        }
-    top_match = prompt_matches[0]
-    action = (
-        "adapt_top_sql"
-        if top_match.score >= memory_retrieval.strong_similarity
-        else "example_guided_generation"
-    )
-    memory_tables = sorted(
-        table_name
-        for table_name, sources in required_table_sources.items()
-        if "memory" in sources
-    )
-    return {
-        "action": action,
-        "adapted_from_memory_id": str(top_match.candidate.id)
-        if action == "adapt_top_sql"
-        else None,
-        "top_similarity_score": top_match.score,
-        "memory_sql_reused": _sql_equivalent_text(
-            generated_sql,
-            top_match.candidate.sql,
-        ),
-        "memory_tables_added_to_schema_context": memory_tables,
-        "tables_used": sorted(_referenced_table_names(top_match.candidate.sql, dialect)),
-        "columns_used": sorted(_referenced_column_names(top_match.candidate.sql, dialect)),
-    }
-
-
-def serialize_memory_retrieval_metadata(
-    memory_retrieval: QueryMemoryRetrievalResult,
-) -> dict[str, object]:
-    """Serialize memory retrieval metadata for assistant message storage."""
-
-    return {
-        "status": memory_retrieval.status,
-        "backend": memory_retrieval.backend,
-        "top_k": memory_retrieval.top_k,
-        "min_similarity": memory_retrieval.min_similarity,
-        "strong_similarity": memory_retrieval.strong_similarity,
-        "matched_memory_ids": [
-            str(match.candidate.id) for match in memory_retrieval.matches
-        ],
-        "matches": [
-            {
-                "id": str(match.candidate.id),
-                "score": match.score,
-                "schema_hash": match.candidate.schema_hash,
-                "schema_hash_matches": match.schema_hash_matches,
-            }
-            for match in memory_retrieval.matches
-        ],
-        "fallback_reason": memory_retrieval.fallback_reason,
-    }
-
-
-def _required_schema_table_sources(
-    *,
-    conversation_messages: list[ChatMessage],
-    memory_retrieval: QueryMemoryRetrievalResult,
-    dialect: str,
-) -> dict[str, tuple[str, ...]]:
-    """Return schema tables that should be included from context or memory."""
-
-    table_sources: dict[str, set[str]] = {}
-    for table_name in _conversation_referenced_table_names(
-        conversation_messages,
-        dialect=dialect,
-    ):
-        table_sources.setdefault(table_name, set()).add("conversation")
-    for table_name in _strong_memory_referenced_table_names(
-        memory_retrieval,
-        dialect=dialect,
-    ):
-        table_sources.setdefault(table_name, set()).add("memory")
-    return {
-        table_name: tuple(sorted(sources))
-        for table_name, sources in table_sources.items()
-    }
-
-
-def _conversation_referenced_table_names(
-    messages: list[ChatMessage],
-    *,
-    dialect: str,
-) -> set[str]:
-    """Extract previous assistant SQL table references for follow-up questions."""
-
-    table_names: set[str] = set()
-    for message in messages:
-        metadata = message.metadata_json
-        sql_generation = metadata.get("sql_generation")
-        if not isinstance(sql_generation, dict):
-            continue
-        sql = sql_generation.get("sql")
-        if not isinstance(sql, str):
-            continue
-        table_names.update(_referenced_table_names(sql, dialect))
-    return table_names
-
-
-def _strong_memory_referenced_table_names(
-    memory_retrieval: QueryMemoryRetrievalResult,
-    *,
-    dialect: str,
-) -> set[str]:
-    """Extract table references from strong compatible approved memory SQL."""
-
-    table_names: set[str] = set()
-    for match in memory_retrieval.matches:
-        if match.schema_hash_matches is False:
-            continue
-        if match.score < memory_retrieval.strong_similarity:
-            continue
-        table_names.update(_referenced_table_names(match.candidate.sql, dialect))
-    return table_names
-
-
-def serialize_conversation_context_metadata(
-    conversation_context: list[dict[str, object]],
-) -> dict[str, object]:
-    """Serialize conversation-context usage metadata for assistant message storage."""
-
-    return {
-        "status": "used" if conversation_context else "empty",
-        "message_count": len(conversation_context),
-        "max_messages": DEFAULT_CONVERSATION_CONTEXT_MESSAGE_LIMIT,
-    }
-
-
-def render_answer_synthesis_prompt(
-    *,
-    question: str,
-    sql: str,
-    execution_metadata: dict[str, object],
-) -> str:
-    """Render the answer synthesis prompt from a SQL result."""
-
-    return render_prompt(
-        PromptName.ANSWER_SYNTHESIS,
-        {
-            "question": question,
-            "sql": sql,
-            "result_context": serialize_result_context(execution_metadata),
-            "execution_context": serialize_execution_context(execution_metadata),
-        },
-    )
-
-
 def parse_sql_generation_response(content: str) -> SQLGenerationDraft:
     """Parse the LLM SQL-generation JSON response."""
 
@@ -2403,52 +2158,6 @@ def _selector_name_list(value: object, field_name: str) -> list[str]:
     return names
 
 
-def serialize_result_context(execution_metadata: dict[str, object]) -> str:
-    """Serialize bounded result rows for answer synthesis."""
-
-    rows = execution_metadata.get("rows", [])
-    bounded_rows = rows[:ANSWER_SYNTHESIS_RESULT_ROW_LIMIT] if isinstance(rows, list) else []
-    safe_rows = [row for row in bounded_rows if isinstance(row, dict)]
-    return json.dumps(
-        {
-            "columns": execution_metadata.get("columns", []),
-            "sample_rows": sanitize_prompt_rows(cast(list[dict[str, object]], safe_rows)),
-            "row_count": execution_metadata.get("row_count", 0),
-            "sample_row_count": len(safe_rows),
-        },
-        sort_keys=True,
-    )
-
-
-def serialize_execution_context(execution_metadata: dict[str, object]) -> str:
-    """Serialize non-row execution metadata for answer synthesis."""
-
-    return json.dumps(
-        {
-            "row_count": execution_metadata.get("row_count", 0),
-            "row_limit": execution_metadata.get("row_limit"),
-            "duration_ms": execution_metadata.get("duration_ms"),
-            "timeout_seconds": execution_metadata.get("timeout_seconds"),
-            "timeout_enforced": execution_metadata.get("timeout_enforced"),
-        },
-        sort_keys=True,
-    )
-
-
-def get_sqlglot_dialect(provider_type: DatabaseProviderType) -> str:
-    """Map stored database provider types to sqlglot dialect names."""
-
-    if provider_type == DatabaseProviderType.POSTGRESQL:
-        return "postgres"
-    if provider_type == DatabaseProviderType.MYSQL:
-        return "mysql"
-    if provider_type == DatabaseProviderType.MSSQL:
-        return "tsql"
-    if provider_type == DatabaseProviderType.SQLITE:
-        return "sqlite"
-    raise ValueError(f"Unsupported database provider: {provider_type.value}")
-
-
 def hash_sql(sql: str) -> str:
     """Return a stable hash for audit-safe SQL references."""
 
@@ -2787,60 +2496,6 @@ def _retrieve_memory_context(
             retrieval=result,
         )
         return result
-
-
-_REASONING_LEAK_MARKERS = (
-    "we need",
-    "we should",
-    "we can",
-    "we must",
-    "the user asks",
-    "the user wants",
-    "let me",
-    "let's",
-    "i need to",
-    "i should",
-    "i will",
-    "i must",
-    "need to mention",
-    "need mention",
-    "row_limit",
-    "row_count",
-    "finish_reason",
-)
-
-
-def _with_truncation_notice(answer: str, execution: ReadOnlyQueryExecutionResult) -> str:
-    """Append a caveat when the result hit the row limit.
-
-    The default deterministic answer path returns the SQL-generation explanation
-    verbatim, which can overclaim completeness ("all customers") when the result
-    was capped at the row limit. The LLM answer path already gets this guidance
-    from the answer-synthesis prompt; this keeps the deterministic path consistent.
-    """
-
-    if execution.row_count < execution.row_limit:
-        return answer
-    notice = (
-        f"Note: only the first {execution.row_limit} rows are shown and the result "
-        "may not include all matching data, so any extremes are among the shown rows."
-    )
-    trimmed_answer = answer.strip()
-    if not trimmed_answer:
-        return notice
-    if notice in trimmed_answer:
-        return trimmed_answer
-    return f"{trimmed_answer}\n\n{notice}"
-
-
-def _looks_like_reasoning_leak(answer: str) -> bool:
-    """Detect chain-of-thought or meta-commentary leaking into the answer text."""
-
-    lowered = answer.lower()
-    if any(marker in lowered for marker in _REASONING_LEAK_MARKERS):
-        return True
-    # A synthesized answer is 1-3 sentences; anything far longer is model rambling.
-    return len(answer) > 900
 
 
 def _extract_json_object_text(content: str) -> str:
