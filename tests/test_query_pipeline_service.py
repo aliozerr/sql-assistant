@@ -83,7 +83,11 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -218,12 +222,80 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
     assert execution_metadata["timeout_enforced"] is False
 
 
+def test_run_sql_pipeline_skeleton_answers_deterministically_without_second_llm_call(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR'), ('US')"))
+
+    user = create_user(session, email="det@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Det Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    seen_requests: list[LLMChatRequest] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        return LLMChatResult(
+            content=(
+                '{"sql":"SELECT country FROM orders ORDER BY country",'
+                '"confidence":0.9,"explanation":"Lists countries by name."}'
+            )
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="List countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=create_chat_session(
+            session, workspace=workspace, user=user, title="Det"
+        ),
+        send_llm_chat=fake_send_chat,
+    )
+
+    # Only the SQL-generation call is made; the answer reuses its explanation.
+    assert len(seen_requests) == 1
+    assert result.metadata["answer_synthesis_status"] == "deterministic"
+    assert result.assistant_content == "Lists countries by name."
+    assert result.metadata["query_pipeline_status"] == "answered"
+
+
 def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
     tmp_path: Path,
     session: Session,
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         visualization_planner_enabled=True,
         visualization_planner_llm_enabled=True,
     )
@@ -304,7 +376,11 @@ def test_run_sql_pipeline_skeleton_records_sql_and_answer_usage_events(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -406,6 +482,7 @@ def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         llm_judge_enabled=True,
         visualization_planner_enabled=True,
         visualization_planner_llm_enabled=True,
@@ -608,6 +685,7 @@ def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         llm_judge_enabled=True,
         visualization_planner_enabled=False,
     )
@@ -695,6 +773,7 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         visualization_planner_enabled=True,
         visualization_planner_llm_enabled=True,
         visualization_planner_max_result_rows=1,
@@ -800,6 +879,7 @@ def test_run_sql_pipeline_skeleton_keeps_answer_when_llm_judge_fails(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         llm_judge_enabled=True,
         visualization_planner_enabled=False,
     )
@@ -871,7 +951,11 @@ def test_run_sql_pipeline_skeleton_uses_cached_schema_snapshot(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -953,6 +1037,7 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         embedding_provider_type="fake",
         embedding_dimensions=4,
     )
@@ -1122,7 +1207,11 @@ def test_run_sql_pipeline_skeleton_records_skipped_embedding_when_no_memory_exis
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", embedding_provider_type=None)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        embedding_provider_type=None,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -1202,6 +1291,7 @@ def test_run_sql_pipeline_skeleton_excludes_schema_mismatch_memory_from_prompt(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         embedding_provider_type="fake",
         embedding_dimensions=4,
     )
@@ -1331,6 +1421,7 @@ def test_run_sql_pipeline_skeleton_keeps_running_when_memory_retrieval_fails(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         sql_generation_include_routine_context=True,
     )
     target_database_path = tmp_path / "target.db"
@@ -1405,6 +1496,7 @@ def test_run_sql_pipeline_skeleton_uses_cached_routine_snapshot(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         sql_generation_include_routine_context=True,
     )
     target_database_path = tmp_path / "target.db"
@@ -1563,7 +1655,11 @@ def test_run_sql_pipeline_retries_once_for_unknown_schema_reference(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -1672,7 +1768,11 @@ def test_run_sql_pipeline_repairs_execution_error_once(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -1770,7 +1870,11 @@ def test_run_sql_pipeline_does_not_retry_readonly_validation_failure(
     tmp_path: Path,
     session: Session,
 ) -> None:
-    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        answer_synthesis_llm_enabled=True,
+    )
     target_database_path = tmp_path / "target.db"
     target_engine = create_engine(f"sqlite:///{target_database_path}")
     with target_engine.begin() as connection:
@@ -2190,6 +2294,7 @@ def test_schema_context_selector_can_drive_llm_selected_prompt_context(
 ) -> None:
     settings = Settings(
         fernet_key="test-fernet-key",
+        answer_synthesis_llm_enabled=True,
         schema_context_selector_llm_enabled=True,
     )
     user = create_user(session, email="selector@example.com", password="Correct-password1!")

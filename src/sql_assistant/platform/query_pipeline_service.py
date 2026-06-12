@@ -955,7 +955,15 @@ def run_sql_pipeline_skeleton(
         stage_cap_seconds=settings.answer_synthesis_timeout_seconds,
         reserve_seconds=0.05,
     )
-    if answer_timeout is None:
+    if answer_timeout is None or not settings.answer_synthesis_llm_enabled:
+        # Default fast path: skip the second LLM round-trip and answer from the
+        # SQL-generation explanation. Enable answer_synthesis_llm_enabled for a
+        # dedicated natural-language answer (optionally at low reasoning effort).
+        answer_status = (
+            "skipped_timeout_budget"
+            if answer_timeout is None
+            else "deterministic"
+        )
         answer_content = draft.explanation
         quality_judge = evaluate_deterministic_quality(
             question=question,
@@ -1003,7 +1011,7 @@ def run_sql_pipeline_skeleton(
                 "result_coverage": result_coverage,
                 "sql_execution_status": "succeeded",
                 "sql_execution": execution_metadata,
-                "answer_synthesis_status": "skipped_timeout_budget",
+                "answer_synthesis_status": answer_status,
             },
         )
 
@@ -1030,6 +1038,7 @@ def run_sql_pipeline_skeleton(
                 timeout_seconds=answer_timeout,
                 seed=settings.llm_request_seed,
                 top_p=settings.llm_request_top_p,
+                reasoning_effort=settings.answer_synthesis_reasoning_effort,
             ),
         )
     except LLMClientError as error:

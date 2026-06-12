@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     sql_generation_include_routine_context: bool = False
     query_execution_timeout_seconds: int = Field(default=15, ge=1, le=120)
     answer_synthesis_timeout_seconds: float = Field(default=35.0, gt=0, le=180)
+    answer_synthesis_llm_enabled: bool = False
+    answer_synthesis_reasoning_effort: str | None = None
     llm_request_seed: int | None = Field(default=7, ge=0)
     llm_request_top_p: float = Field(default=1.0, ge=0.0, le=1.0)
     schema_context_selector_llm_enabled: bool = False

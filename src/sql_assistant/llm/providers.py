@@ -49,6 +49,7 @@ class LLMChatRequest:
     timeout_seconds: float | None = None
     seed: int | None = None
     top_p: float | None = None
+    reasoning_effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,8 @@ class OpenAIChatAdapter:
             body["top_p"] = request.top_p
         if request.seed is not None:
             body["seed"] = request.seed
+        if request.reasoning_effort is not None:
+            body["reasoning_effort"] = request.reasoning_effort
         if request.response_format == "json":
             body["response_format"] = {"type": "json_object"}
 
