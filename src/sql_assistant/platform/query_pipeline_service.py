@@ -9,10 +9,7 @@ from textwrap import dedent
 from time import perf_counter
 from typing import cast
 
-import sqlglot
 from sqlalchemy.orm import Session
-from sqlglot import expressions as exp
-from sqlglot.errors import ParseError
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import (
@@ -63,10 +60,10 @@ from sql_assistant.platform.quality_judge_service import (
     evaluate_deterministic_quality,
     serialize_quality_judge_metadata,
 )
+from sql_assistant.platform.query_coverage_service import evaluate_result_coverage
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     ReadOnlyQueryExecutionResult,
-    count_readonly_rows,
     execute_readonly_query,
 )
 from sql_assistant.platform.query_memory_retrieval_service import (
@@ -77,6 +74,12 @@ from sql_assistant.platform.query_safety_service import (
     QuerySafetyCheckResult,
     evaluate_generated_sql_safety,
     serialize_query_safety_metadata,
+)
+from sql_assistant.platform.query_sql_analysis import (
+    _join_hints,
+    _referenced_column_names,
+    _referenced_table_names,
+    _sql_equivalent_text,
 )
 from sql_assistant.platform.routine_snapshot_service import (
     create_database_routine_snapshot,
@@ -1413,81 +1416,6 @@ def resolve_query_row_limit(question: str) -> QueryRowLimitDecision:
     )
 
 
-COVERAGE_MAX_CANDIDATE_TABLES = 5
-
-
-def evaluate_result_coverage(
-    *,
-    question: str,
-    sql: str,
-    schema: DatabaseSchemaMetadata,
-    database_connection: DatabaseConnection,
-    settings: Settings,
-    dialect: str,
-    execution_metadata: dict[str, object],
-) -> dict[str, object]:
-    """Return deterministic metadata for broad-scope result coverage checks."""
-
-    row_count = _integer_execution_metadata(execution_metadata, "row_count")
-    row_limit = _integer_execution_metadata(execution_metadata, "row_limit")
-    if not _has_broad_scope_intent(question):
-        return _result_coverage_metadata("not_run", row_count=row_count, row_limit=row_limit)
-    if row_count is None or row_limit is None:
-        return _result_coverage_metadata(
-            "not_run",
-            row_count=row_count,
-            row_limit=row_limit,
-            warnings=["Result coverage could not be evaluated without execution counts."],
-        )
-    if row_count >= row_limit:
-        return _result_coverage_metadata(
-            "passed",
-            row_count=row_count,
-            row_limit=row_limit,
-            warnings=["Result reached the configured row limit and may be capped."],
-        )
-
-    candidate_tables = _coverage_candidate_tables(
-        sql=sql,
-        schema=schema,
-        dialect=dialect,
-        result_columns=_string_list_execution_metadata(execution_metadata, "columns"),
-    )[:COVERAGE_MAX_CANDIDATE_TABLES]
-    # Count all candidate tables over a single shared engine rather than opening
-    # and disposing one engine per table inside the latency-sensitive path.
-    table_counts = count_readonly_rows(
-        database_connection,
-        settings,
-        count_sql_by_table={
-            table_name: (
-                f"SELECT COUNT(*) AS row_count FROM {_quote_identifier(table_name, dialect)}"
-            )
-            for table_name in candidate_tables
-        },
-        timeout_seconds=settings.query_execution_timeout_seconds,
-    )
-    warnings: list[str] = []
-    for table_name in candidate_tables:
-        total_rows = table_counts.get(table_name)
-        if total_rows is None:
-            continue
-        if total_rows > row_count:
-            warnings.append(
-                f"Result may not cover every {table_name} row; "
-                f"{table_name} has {total_rows} rows but the query returned {row_count} rows."
-            )
-
-    status = "warning" if warnings else "passed"
-    return _result_coverage_metadata(
-        status,
-        row_count=row_count,
-        row_limit=row_limit,
-        candidate_tables=candidate_tables,
-        table_counts=table_counts,
-        warnings=warnings,
-    )
-
-
 def serialize_memory_context(memory_retrieval: QueryMemoryRetrievalResult) -> str:
     """Serialize approved query memories for SQL generation prompt context."""
 
@@ -2557,146 +2485,6 @@ def _extract_requested_row_limit(question: str) -> int | None:
         if match:
             return int(match.group(1))
     return None
-
-
-def _has_broad_scope_intent(question: str) -> bool:
-    normalized_question = question.casefold()
-    ranking_terms = (
-        "top",
-        "highest",
-        "lowest",
-        "most",
-        "least",
-        "best",
-        "en çok",
-        "en fazla",
-        "en yüksek",
-        "en düşük",
-        "en az",
-    )
-    if any(term in normalized_question for term in ranking_terms):
-        return False
-    broad_terms = ("all", "each", "every", "her", "tüm", "bütün", "tamamı")
-    return any(term in normalized_question for term in broad_terms)
-
-
-def _coverage_candidate_tables(
-    *,
-    sql: str,
-    schema: DatabaseSchemaMetadata,
-    dialect: str,
-    result_columns: list[str],
-) -> list[str]:
-    referenced_tables = _referenced_table_names(sql, dialect)
-    if not referenced_tables or not result_columns:
-        return []
-
-    result_column_names = {_normalize_identifier(column) for column in result_columns}
-    schema_tables = {table.name: table for table in schema.tables}
-    candidates: set[str] = set()
-    for table_name in referenced_tables:
-        table = schema_tables.get(table_name)
-        if table is None:
-            continue
-        if any(
-            _normalize_identifier(column) in result_column_names
-            for column in table.primary_key_columns
-        ):
-            candidates.add(table.name)
-        for foreign_key in table.foreign_keys:
-            if all(
-                _normalize_identifier(column) in result_column_names
-                for column in foreign_key.constrained_columns
-            ):
-                referred_table = foreign_key.referred_table
-                if referred_table is not None and referred_table in schema_tables:
-                    candidates.add(referred_table)
-
-    return sorted(candidates)
-
-
-def _referenced_table_names(sql: str, dialect: str) -> set[str]:
-    try:
-        expression = sqlglot.parse_one(sql, read=dialect)
-    except ParseError:
-        return set()
-    return {
-        str(table.name)
-        for table in expression.find_all(exp.Table)
-        if table.name
-    }
-
-
-def _referenced_column_names(sql: str, dialect: str) -> set[str]:
-    try:
-        expression = sqlglot.parse_one(sql, read=dialect)
-    except ParseError:
-        return set()
-    return {
-        str(column.name)
-        for column in expression.find_all(exp.Column)
-        if column.name
-    }
-
-
-def _join_hints(sql: str, dialect: str) -> list[str]:
-    """Return compact join/table hints from a SQL statement."""
-
-    table_names = sorted(_referenced_table_names(sql, dialect))
-    if len(table_names) < 2:
-        return []
-    return [" -> ".join(table_names)]
-
-
-def _sql_equivalent_text(left: str | None, right: str | None) -> bool:
-    if not left or not right:
-        return False
-    return " ".join(left.casefold().split()) == " ".join(right.casefold().split())
-
-
-def _quote_identifier(identifier: str, dialect: str) -> str:
-    escaped_identifier = identifier.replace('"', '""')
-    if dialect == "mysql":
-        return f"`{identifier.replace('`', '``')}`"
-    if dialect == "tsql":
-        return f"[{identifier.replace(']', ']]')}]"
-    return f'"{escaped_identifier}"'
-
-
-def _normalize_identifier(identifier: str) -> str:
-    return identifier.casefold().strip('"`[]')
-
-
-def _result_coverage_metadata(
-    status: str,
-    *,
-    row_count: int | None,
-    row_limit: int | None,
-    candidate_tables: list[str] | None = None,
-    table_counts: dict[str, int] | None = None,
-    warnings: list[str] | None = None,
-) -> dict[str, object]:
-    return {
-        "status": status,
-        "mode": "deterministic",
-        "row_count": row_count,
-        "row_limit": row_limit,
-        "candidate_tables": candidate_tables or [],
-        "table_counts": table_counts or {},
-        "warnings": warnings or [],
-    }
-
-
-def _integer_execution_metadata(metadata: dict[str, object], key: str) -> int | None:
-    value = metadata.get(key)
-    return value if isinstance(value, int) else None
-
-
-def _string_list_execution_metadata(metadata: dict[str, object], key: str) -> list[str]:
-    value = metadata.get(key)
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str)]
 
 
 def _schema_reference_retry_warnings(warnings: list[str]) -> list[str]:
