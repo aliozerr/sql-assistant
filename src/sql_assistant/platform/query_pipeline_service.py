@@ -1296,7 +1296,10 @@ def _attempt_execution_repair(
     """Try one bounded repair when SQL validates but fails in the database."""
 
     response_format = _json_response_format_for_connection(llm_connection, settings)
-    timeout_seconds = min(settings.sql_generation_timeout_seconds, 1.0)
+    # Repair is one more bounded generation attempt, so give it the same per-call
+    # budget as initial SQL generation. The previous 1s ceiling timed out before
+    # any real model could respond, leaving the repair path effectively dead.
+    timeout_seconds = settings.sql_generation_timeout_seconds
     request_metadata = _llm_request_usage_metadata(
         llm_connection,
         response_format=response_format,
