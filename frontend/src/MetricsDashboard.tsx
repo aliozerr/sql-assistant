@@ -1,3 +1,4 @@
+import { RotateCcw } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -20,12 +21,20 @@ const METRIC_COLORS = ["#e85d3a", "#0f766e", "#2563eb", "#a16207", "#7c3aed", "#
 type MetricsDashboardProps = {
   error: string | null;
   isLoading: boolean;
+  isResetting?: boolean;
+  onReset?: () => void;
   summary: WorkspaceMetricsSummary | null;
 };
 
 type MetricsDashboardViewState = "empty" | "error" | "loading" | "ready";
 
-export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboardProps) {
+export function MetricsDashboard({
+  error,
+  isLoading,
+  isResetting = false,
+  onReset,
+  summary,
+}: MetricsDashboardProps) {
   const viewState = getMetricsDashboardViewState({ error, isLoading, summary });
   const totals = summary?.totals;
   const dailyUsage = summary?.daily_usage ?? [];
@@ -40,13 +49,35 @@ export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboard
           <p className="eyebrow">Metrics</p>
           <h3>Workspace usage and latency</h3>
         </div>
-        <span>
-          {viewState === "error"
-            ? "Error"
-            : isLoading
-              ? "Loading"
-              : `${totals?.event_count ?? 0} events`}
-        </span>
+        <div className="metrics-heading-actions">
+          <span>
+            {viewState === "error"
+              ? "Error"
+              : isLoading
+                ? "Loading"
+                : `${totals?.event_count ?? 0} events`}
+          </span>
+          {onReset ? (
+            <button
+              className="ghost-button compact danger"
+              disabled={isResetting || isLoading || (totals?.event_count ?? 0) === 0}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Reset all usage metrics for this workspace? This permanently " +
+                      "deletes recorded usage events and cannot be undone.",
+                  )
+                ) {
+                  onReset();
+                }
+              }}
+              type="button"
+            >
+              <RotateCcw size={15} />
+              {isResetting ? "Resetting" : "Reset metrics"}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {viewState === "error" ? <p className="form-error">{error}</p> : null}
@@ -99,12 +130,17 @@ export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboard
               </div>
               <div className="metrics-chart-frame">
                 <ResponsiveContainer height={250} width="100%">
-                  <BarChart data={operationSummaries}>
+                  <BarChart barCategoryGap="28%" data={operationSummaries}>
                     <CartesianGrid strokeDasharray="3 3" />
                     <XAxis dataKey="operation_type" tickLine={false} />
                     <YAxis allowDecimals={false} tickLine={false} width={58} />
                     <Tooltip formatter={(value) => formatTooltipValue(value)} />
-                    <Bar dataKey="event_count" fill={METRIC_COLORS[0]} radius={[4, 4, 0, 0]} />
+                    <Bar
+                      dataKey="event_count"
+                      fill={METRIC_COLORS[0]}
+                      maxBarSize={56}
+                      radius={[4, 4, 0, 0]}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -169,7 +205,7 @@ export function MetricsDashboard({ error, isLoading, summary }: MetricsDashboard
                 <strong>Provider and model comparison</strong>
                 <small>{modelSummaries.length} models</small>
               </div>
-              <div className="metrics-model-list">
+              <div className="metrics-model-list metrics-model-list-scroll">
                 {modelSummaries.length === 0 ? (
                   <p className="empty-state">No model usage yet.</p>
                 ) : null}

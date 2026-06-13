@@ -22,6 +22,7 @@ import type {
   User,
   Workspace,
   WorkspaceMember,
+  WorkspaceMetricsResetResponse,
   WorkspaceMetricsSummary,
   WorkspaceOperationalStatus,
   WorkspaceInvitation,
@@ -223,6 +224,16 @@ export function getWorkspaceOperationalStatus(
   });
 }
 
+export function resetWorkspaceMetrics(
+  accessToken: string,
+  workspaceId: string,
+): Promise<WorkspaceMetricsResetResponse> {
+  return request<WorkspaceMetricsResetResponse>(`/workspaces/${workspaceId}/metrics/reset`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+  });
+}
+
 export function listChatSessions(
   accessToken: string,
   workspaceId: string,
@@ -323,6 +334,102 @@ export function askChatQuestion(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export async function askChatQuestionStream(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+  payload: {
+    question: string;
+    llm_provider_connection_id: string;
+    database_connection_id: string;
+  },
+  onPhase: (phase: string) => void,
+): Promise<ChatQuestionResponse> {
+  const response = await fetch(
+    buildApiUrl(`/workspaces/${workspaceId}/sessions/${chatSessionId}/ask/stream`),
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders(accessToken),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) {
+    const errorBody: unknown = await response.json().catch(() => null);
+    throw new ApiError(response.status, getApiErrorMessage(response.status, errorBody));
+  }
+  if (response.body === null) {
+    throw new ApiError(response.status, "Streaming is not supported in this browser.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const state: { result: ChatQuestionResponse | null } = { result: null };
+  let buffer = "";
+
+  const processLine = (line: string): void => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return;
+    }
+    let event: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed !== "object" || parsed === null) {
+        return;
+      }
+      event = parsed as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (event.type === "phase" && typeof event.phase === "string") {
+      onPhase(event.phase);
+    } else if (event.type === "done") {
+      state.result = {
+        user_message: event.user_message,
+        assistant_message: event.assistant_message,
+      } as ChatQuestionResponse;
+    } else if (event.type === "error") {
+      throw new ApiError(
+        500,
+        typeof event.message === "string"
+          ? event.message
+          : "The assistant could not complete the request.",
+      );
+    }
+  };
+
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIndex = buffer.indexOf("\n");
+      while (newlineIndex !== -1) {
+        processLine(buffer.slice(0, newlineIndex));
+        buffer = buffer.slice(newlineIndex + 1);
+        newlineIndex = buffer.indexOf("\n");
+      }
+    }
+    if (buffer.trim()) {
+      processLine(buffer);
+    }
+  } finally {
+    // Release the stream on any exit (a thrown error event, early return, or
+    // normal completion) so the underlying connection isn't left dangling.
+    void reader.cancel().catch(() => {});
+  }
+
+  if (state.result === null) {
+    throw new ApiError(500, "The assistant did not return a result.");
+  }
+  return state.result;
 }
 
 export function upsertChatMessageFeedback(

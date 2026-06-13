@@ -404,7 +404,10 @@ def _build_feedback_summary(candidate: QueryMemoryCandidate) -> dict[str, object
     if not feedback_entries:
         return _empty_feedback_summary()
 
-    latest_feedback = max(feedback_entries, key=lambda feedback: feedback.updated_at)
+    latest_feedback = max(
+        feedback_entries,
+        key=lambda feedback: (feedback.updated_at, feedback.id),
+    )
     counts = _count_feedback_ratings(feedback_entries)
     return {
         "total": len(feedback_entries),

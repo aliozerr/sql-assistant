@@ -2125,6 +2125,12 @@ h3 {
   overflow: hidden;
 }
 
+/* The chat-preview header already names the active session, so the page
+   heading is redundant here; hiding it gives the conversation more height. */
+.chat-section > .section-heading {
+  display: none;
+}
+
 .chat-shell {
   display: grid;
   height: 100%;
@@ -2294,7 +2300,7 @@ h3 {
   min-height: 0;
   flex-direction: column;
   gap: 12px;
-  padding: 18px;
+  padding: 14px 16px;
   overflow: hidden;
 }
 
@@ -2428,6 +2434,93 @@ h3 {
   justify-self: center;
   align-self: center;
   background: var(--surface);
+}
+
+.chat-thinking {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 10px;
+  max-width: 100%;
+  padding: 8px 16px 8px 10px;
+  border-radius: 999px;
+  background: var(--surface-strong);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  font-weight: 750;
+  animation: chat-thinking-in 0.28s ease both;
+}
+
+@keyframes chat-thinking-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chat-morph-loader {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.chat-morph-fill {
+  fill: var(--morph-color, var(--accent));
+}
+
+.chat-morph-line {
+  fill: none;
+  stroke: rgb(255 255 255 / 62%);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+.chat-thinking-word {
+  display: inline-block;
+  letter-spacing: 0.01em;
+  animation: chat-thinking-word-in 0.34s ease both;
+}
+
+.chat-thinking-ellipsis {
+  display: inline-block;
+  margin-left: 1px;
+  animation: chat-thinking-ellipsis 1.4s ease-in-out infinite;
+}
+
+@keyframes chat-thinking-word-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-thinking-ellipsis {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-thinking,
+  .chat-thinking-word,
+  .chat-thinking-ellipsis {
+    animation: none;
+  }
 }
 
 .chat-message span,
@@ -3019,6 +3112,12 @@ h3 {
   white-space: nowrap;
 }
 
+.metrics-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .metrics-chart-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3080,6 +3179,15 @@ h3 {
   display: grid;
   gap: 8px;
   min-width: 0;
+}
+
+/* Keep the provider/model comparison panel the same height as the status-split
+   panel beside it: cap the list to the chart-frame height and scroll inside. */
+.metrics-model-list-scroll {
+  align-content: start;
+  max-height: 276px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .metrics-model-row {
@@ -3263,7 +3371,7 @@ h3 {
 
 .chat-chart-frame {
   min-width: 0;
-  height: 308px;
+  height: 300px;
   padding: 14px 8px 8px 4px;
   border: 1px solid var(--border);
   border-radius: 4px;

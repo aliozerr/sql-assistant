@@ -39,6 +39,7 @@ import {
   ApiError,
   acceptWorkspaceInvitation,
   askChatQuestion,
+  askChatQuestionStream,
   clearChatMessages,
   createChatSession,
   createDatabaseConnection,
@@ -55,6 +56,7 @@ import {
   getProviderCapabilities,
   getWorkspaceMetricsSummary,
   getWorkspaceOperationalStatus,
+  resetWorkspaceMetrics,
   listChatMessages,
   listChatSessions,
   listDatabaseConnections,
@@ -116,6 +118,12 @@ const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: n
 };
 
 type ThemeMode = "light" | "dark";
+
+// A chat's remembered LLM/database choice, tracked per chat session.
+type ChatConnectionSelection = {
+  llmConnectionId: string;
+  databaseConnectionId: string;
+};
 
 function getInvitationTokenFromHash(): string | null {
   const hash = window.location.hash.replace(/^#/, "");
@@ -490,6 +498,7 @@ function Dashboard({
   const [metricsSummary, setMetricsSummary] = useState<WorkspaceMetricsSummary | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
+  const [isResettingMetrics, setIsResettingMetrics] = useState(false);
   const [operationalStatus, setOperationalStatus] =
     useState<WorkspaceOperationalStatus | null>(null);
   const [operationalStatusError, setOperationalStatusError] = useState<string | null>(null);
@@ -534,11 +543,21 @@ function Dashboard({
   const [chatMessageDraft, setChatMessageDraft] = useState("");
   const [chatMessageError, setChatMessageError] = useState<string | null>(null);
   const [isLoadingChatMessages, setIsLoadingChatMessages] = useState(false);
-  const [isCreatingChatMessage, setIsCreatingChatMessage] = useState(false);
+  // In-flight chat requests keyed by chat session id → current pipeline phase
+  // (null until the first phase arrives). Tracking this per session lets the user
+  // run questions in several chats at once without one request blocking — or
+  // bleeding its "thinking" state into — the others.
+  const [chatThinkingPhaseBySession, setChatThinkingPhaseBySession] = useState<
+    Record<string, string | null>
+  >({});
   const [isClearingChatMessages, setIsClearingChatMessages] = useState(false);
   const [feedbackingChatMessageIds, setFeedbackingChatMessageIds] = useState<string[]>([]);
-  const [selectedChatLlmConnectionId, setSelectedChatLlmConnectionId] = useState("");
-  const [selectedChatDatabaseConnectionId, setSelectedChatDatabaseConnectionId] = useState("");
+  // Each chat keeps its own LLM/database choice so switching chats doesn't carry
+  // (or overwrite) another chat's selection. Sessions without an entry fall back
+  // to the first available connection.
+  const [chatConnectionSelectionBySession, setChatConnectionSelectionBySession] = useState<
+    Record<string, ChatConnectionSelection>
+  >({});
   const [activeSection, setActiveSection] = useState<DashboardSectionId>(
     getInitialDashboardSection,
   );
@@ -561,14 +580,70 @@ function Dashboard({
     },
   ];
   const isChatReady = chatSetupRequirements.every((requirement) => requirement.isComplete);
+  const currentChatConnectionSelection =
+    selectedChatSession !== null
+      ? chatConnectionSelectionBySession[selectedChatSession.id]
+      : undefined;
   const selectedChatLlmConnection =
-    llmConnections.find((connection) => connection.id === selectedChatLlmConnectionId) ??
+    llmConnections.find(
+      (connection) => connection.id === currentChatConnectionSelection?.llmConnectionId,
+    ) ??
     llmConnections[0] ??
     null;
   const selectedChatDatabaseConnection =
-    databaseConnections.find((connection) => connection.id === selectedChatDatabaseConnectionId) ??
+    databaseConnections.find(
+      (connection) => connection.id === currentChatConnectionSelection?.databaseConnectionId,
+    ) ??
     databaseConnections[0] ??
     null;
+
+  function updateCurrentChatConnectionSelection(partial: Partial<ChatConnectionSelection>): void {
+    const chatSessionId = selectedChatSession?.id;
+    if (chatSessionId === undefined) {
+      return;
+    }
+    setChatConnectionSelectionBySession((current) => {
+      const existing = current[chatSessionId] ?? {
+        llmConnectionId: selectedChatLlmConnection?.id ?? "",
+        databaseConnectionId: selectedChatDatabaseConnection?.id ?? "",
+      };
+      return { ...current, [chatSessionId]: { ...existing, ...partial } };
+    });
+  }
+
+  // Restore a chat's selection from the connections its messages last used, so an
+  // existing chat shows its own model/database (e.g. after a reload) instead of
+  // the default — unless the user already picked connections for it this session.
+  function seedChatConnectionSelectionFromHistory(
+    chatSessionId: string,
+    messages: ChatMessage[],
+  ): void {
+    setChatConnectionSelectionBySession((current) => {
+      if (chatSessionId in current) {
+        return current;
+      }
+      const lastUsed = [...messages]
+        .reverse()
+        .find(
+          (message) =>
+            typeof message.metadata.llm_provider_connection_id === "string" ||
+            typeof message.metadata.database_connection_id === "string",
+        );
+      if (lastUsed === undefined) {
+        return current;
+      }
+      const llmId = lastUsed.metadata.llm_provider_connection_id;
+      const databaseId = lastUsed.metadata.database_connection_id;
+      return {
+        ...current,
+        [chatSessionId]: {
+          llmConnectionId: typeof llmId === "string" ? llmId : "",
+          databaseConnectionId: typeof databaseId === "string" ? databaseId : "",
+        },
+      };
+    });
+  }
+
   const selectedMetadataConnection =
     databaseConnections.find((connection) => connection.id === metadataConnectionId) ?? null;
   const selectedMetadataCapability = selectedMetadataConnection
@@ -607,6 +682,15 @@ function Dashboard({
   const canManageSelectedWorkspace = canManageWorkspace(selectedWorkspace);
   const selectedWorkspaceId = selectedWorkspace?.id ?? null;
   const selectedChatSessionId = selectedChatSession?.id ?? null;
+  // Derive the current chat's in-flight state from the per-session map so the
+  // thinking indicator and the disabled "Sending" state only apply to the chat
+  // actually being viewed.
+  const isCreatingChatMessage =
+    selectedChatSessionId !== null && selectedChatSessionId in chatThinkingPhaseBySession;
+  const chatThinkingPhase =
+    selectedChatSessionId !== null
+      ? (chatThinkingPhaseBySession[selectedChatSessionId] ?? null)
+      : null;
 
   function resetLlmConnectionForm(): void {
     const firstProvider = capabilities?.llm_providers[0];
@@ -641,6 +725,7 @@ function Dashboard({
     setMetricsSummary(null);
     setMetricsError(null);
     setIsLoadingMetrics(false);
+    setIsResettingMetrics(false);
     setOperationalStatus(null);
     setOperationalStatusError(null);
     setIsLoadingOperationalStatus(false);
@@ -673,8 +758,7 @@ function Dashboard({
     setChatMessageError(null);
     setIsLoadingChatMessages(false);
     setFeedbackingChatMessageIds([]);
-    setSelectedChatLlmConnectionId("");
-    setSelectedChatDatabaseConnectionId("");
+    setChatConnectionSelectionBySession({});
     resetLlmConnectionForm();
     resetDatabaseConnectionForm();
   }
@@ -996,24 +1080,6 @@ function Dashboard({
   }, [authState.accessToken, selectedWorkspace]);
 
   useEffect(() => {
-    setSelectedChatLlmConnectionId((currentId) => {
-      if (llmConnections.some((connection) => connection.id === currentId)) {
-        return currentId;
-      }
-      return llmConnections[0]?.id ?? "";
-    });
-  }, [llmConnections]);
-
-  useEffect(() => {
-    setSelectedChatDatabaseConnectionId((currentId) => {
-      if (databaseConnections.some((connection) => connection.id === currentId)) {
-        return currentId;
-      }
-      return databaseConnections[0]?.id ?? "";
-    });
-  }, [databaseConnections]);
-
-  useEffect(() => {
     setQueryMemoryDatabaseConnectionId((currentId) => {
       if (!currentId || databaseConnections.some((connection) => connection.id === currentId)) {
         return currentId;
@@ -1039,6 +1105,7 @@ function Dashboard({
           return;
         }
         setChatMessages(messages);
+        seedChatConnectionSelectionFromHistory(chatSession.id, messages);
       } catch (error) {
         if (!isMounted) {
           return;
@@ -1124,6 +1191,42 @@ function Dashboard({
     } finally {
       if (isCurrentWorkspace(workspaceId)) {
         setIsLoadingMetrics(false);
+      }
+    }
+  }
+
+  async function handleResetMetrics(): Promise<void> {
+    if (selectedWorkspace === null || !canManageWorkspace(selectedWorkspace)) {
+      return;
+    }
+    const workspace = selectedWorkspace;
+    const workspaceId = workspace.id;
+    setIsResettingMetrics(true);
+
+    try {
+      await withAuthenticatedSession((accessToken) =>
+        resetWorkspaceMetrics(accessToken, workspaceId),
+      );
+      if (!isCurrentWorkspace(workspaceId)) {
+        return;
+      }
+      await refreshMetrics(workspace);
+      const status = await withAuthenticatedSession((accessToken) =>
+        getWorkspaceOperationalStatus(accessToken, workspaceId),
+      );
+      if (isCurrentWorkspace(workspaceId)) {
+        setOperationalStatus(status);
+        setOperationalStatusError(null);
+      }
+    } catch (error) {
+      if (isCurrentWorkspace(workspaceId)) {
+        setMetricsError(
+          error instanceof ApiError ? error.message : "Could not reset metrics.",
+        );
+      }
+    } finally {
+      if (isCurrentWorkspace(workspaceId)) {
+        setIsResettingMetrics(false);
       }
     }
   }
@@ -2088,6 +2191,23 @@ function Dashboard({
         return nextSessions;
       });
       setChatMessages([]);
+      // Drop this chat's per-session state so the maps don't grow unbounded.
+      setChatConnectionSelectionBySession((current) => {
+        if (!(chatSession.id in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[chatSession.id];
+        return next;
+      });
+      setChatThinkingPhaseBySession((current) => {
+        if (!(chatSession.id in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[chatSession.id];
+        return next;
+      });
       await refreshAuditLogs(selectedWorkspace);
     } catch (error) {
       setChatSessionError(
@@ -2147,17 +2267,35 @@ function Dashboard({
     }
     const workspaceAtSubmit = selectedWorkspace;
     const chatSessionAtSubmit = selectedChatSession;
+    const chatSessionIdAtSubmit = chatSessionAtSubmit.id;
 
     setChatMessageError(null);
-    setIsCreatingChatMessage(true);
+    // Register this chat as in-flight (phase null until the first event). Other
+    // chats keep their own state, so concurrent questions don't block each other.
+    setChatThinkingPhaseBySession((current) => ({
+      ...current,
+      [chatSessionIdAtSubmit]: null,
+    }));
 
     try {
       const response = await withAuthenticatedSession((accessToken) =>
-        askChatQuestion(accessToken, workspaceAtSubmit.id, chatSessionAtSubmit.id, {
-          question: content,
-          llm_provider_connection_id: selectedChatLlmConnection.id,
-          database_connection_id: selectedChatDatabaseConnection.id,
-        }),
+        askChatQuestionStream(
+          accessToken,
+          workspaceAtSubmit.id,
+          chatSessionAtSubmit.id,
+          {
+            question: content,
+            llm_provider_connection_id: selectedChatLlmConnection.id,
+            database_connection_id: selectedChatDatabaseConnection.id,
+          },
+          (phase) => {
+            setChatThinkingPhaseBySession((current) =>
+              chatSessionIdAtSubmit in current
+                ? { ...current, [chatSessionIdAtSubmit]: phase }
+                : current,
+            );
+          },
+        ),
       );
       if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
         return;
@@ -2181,7 +2319,14 @@ function Dashboard({
         error instanceof ApiError ? error.message : "Could not ask the assistant.",
       );
     } finally {
-      setIsCreatingChatMessage(false);
+      setChatThinkingPhaseBySession((current) => {
+        if (!(chatSessionIdAtSubmit in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[chatSessionIdAtSubmit];
+        return next;
+      });
     }
   }
 
@@ -2941,6 +3086,8 @@ function Dashboard({
               <MetricsDashboard
                 error={metricsError}
                 isLoading={isLoadingMetrics}
+                isResetting={isResettingMetrics}
+                onReset={handleResetMetrics}
                 summary={metricsSummary}
               />
               <OperationalStatusPanel
@@ -2968,6 +3115,7 @@ function Dashboard({
               isChatReady={isChatReady}
               isClearingChatMessages={isClearingChatMessages}
               isCreatingChatMessage={isCreatingChatMessage}
+              chatThinkingPhase={chatThinkingPhase}
               isCreatingChatSession={isCreatingChatSession}
               isLoadingChatMessages={isLoadingChatMessages}
               isLoadingChatSessions={isLoadingChatSessions}
@@ -2982,8 +3130,12 @@ function Dashboard({
               onChatSessionTitleChange={setChatSessionTitle}
               onCreateChatSession={handleCreateChatSession}
               onDeleteChatSession={(session) => void handleDeleteChatSession(session)}
-              onSelectChatDatabaseConnection={setSelectedChatDatabaseConnectionId}
-              onSelectChatLlmConnection={setSelectedChatLlmConnectionId}
+              onSelectChatDatabaseConnection={(connectionId) =>
+                updateCurrentChatConnectionSelection({ databaseConnectionId: connectionId })
+              }
+              onSelectChatLlmConnection={(connectionId) =>
+                updateCurrentChatConnectionSelection({ llmConnectionId: connectionId })
+              }
               onSelectChatSession={setSelectedChatSession}
               selectedChatDatabaseConnectionId={selectedChatDatabaseConnection?.id ?? ""}
               selectedChatLlmConnectionId={selectedChatLlmConnection?.id ?? ""}

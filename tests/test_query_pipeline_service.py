@@ -1971,6 +1971,14 @@ def test_looks_like_reasoning_leak_detects_chain_of_thought() -> None:
     assert _looks_like_reasoning_leak(leaked) is True
     assert _looks_like_reasoning_leak(clean) is False
 
+    # Turkish chain-of-thought must be caught too, while the bare word "kullanıcı"
+    # in a legitimate answer must not trip the high-precision markers.
+    turkish_leak = "Önce kullanıcı istiyor toplam geliri; adım adım düşünelim ve gruplayalım."
+    turkish_clean = "En çok sipariş veren kullanıcı Ahmet, 42 siparişle başta."
+
+    assert _looks_like_reasoning_leak(turkish_leak) is True
+    assert _looks_like_reasoning_leak(turkish_clean) is False
+
 
 def test_parse_sql_generation_response_prefers_final_json_from_reasoning() -> None:
     draft = parse_sql_generation_response(

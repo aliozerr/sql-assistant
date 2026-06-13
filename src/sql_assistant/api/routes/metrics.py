@@ -13,6 +13,7 @@ from sql_assistant.api.routes.workspace_common import (
 )
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
+from sql_assistant.maintenance.usage_metrics import reset_workspace_usage_metrics
 from sql_assistant.platform.metrics_service import (
     WorkspaceMetricsSummary,
     get_workspace_metrics_summary,
@@ -24,6 +25,7 @@ from sql_assistant.platform.schemas import (
     MetricsModelSummaryResponse,
     MetricsOperationSummaryResponse,
     MetricsTotalsResponse,
+    WorkspaceMetricsResetResponse,
     WorkspaceMetricsSummaryResponse,
 )
 from sql_assistant.platform.session_service import (
@@ -83,3 +85,27 @@ def get_workspace_metrics_summary_endpoint(
 
     summary = get_workspace_metrics_summary(session, workspace)
     return to_workspace_metrics_summary_response(workspace, summary)
+
+
+@router.post("/{workspace_id}/metrics/reset", response_model=WorkspaceMetricsResetResponse)
+def reset_workspace_metrics_endpoint(
+    workspace_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> WorkspaceMetricsResetResponse:
+    """Clear a workspace's usage metrics, recording the work as a maintenance run."""
+
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    maintenance_run = reset_workspace_usage_metrics(session, workspace, user=current_user)
+    deleted_count = maintenance_run.summary_json.get("deleted_event_count", 0)
+    return WorkspaceMetricsResetResponse(
+        workspace_id=workspace.id,
+        deleted_event_count=deleted_count if isinstance(deleted_count, int) else 0,
+    )

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from textwrap import dedent
@@ -190,6 +190,13 @@ def _llm_request_messages(
     ]
 
 
+def _emit_phase(on_phase: Callable[[str], None] | None, phase: str) -> None:
+    """Notify the optional progress callback that a pipeline phase has started."""
+
+    if on_phase is not None:
+        on_phase(phase)
+
+
 def run_sql_pipeline_skeleton(
     *,
     question: str,
@@ -201,10 +208,12 @@ def run_sql_pipeline_skeleton(
     chat_session: ChatSession | None = None,
     conversation_messages: list[ChatMessage] | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
+    on_phase: Callable[[str], None] | None = None,
 ) -> QueryPipelineSkeletonResult:
     """Generate, validate, and safely execute bounded read-only SQL."""
 
     pipeline_started_at = perf_counter()
+    _emit_phase(on_phase, "schema")
     schema_source = "live"
     routine_source = "live"
     schema_hash: str | None = None
@@ -286,6 +295,7 @@ def run_sql_pipeline_skeleton(
     base_metadata["schema_context_selector"] = serialize_schema_context_selector_metadata(
         selector_result
     )
+    _emit_phase(on_phase, "memory")
     memory_retrieval = _retrieve_memory_context(
         platform_session,
         database_connection,
@@ -365,6 +375,7 @@ def run_sql_pipeline_skeleton(
         max_tokens=settings.sql_generation_max_tokens,
         timeout_seconds=sql_generation_timeout,
     )
+    _emit_phase(on_phase, "sql_generation")
     sql_generation_started_at = perf_counter()
     try:
         llm_result = send_llm_chat(
@@ -808,6 +819,7 @@ def run_sql_pipeline_skeleton(
             )
     row_limit_decision = resolve_query_row_limit(question)
     validated_sql = cast(str, draft.sql)
+    _emit_phase(on_phase, "executing")
     try:
         execution = execute_readonly_query(
             database_connection,
@@ -967,6 +979,7 @@ def run_sql_pipeline_skeleton(
         )
         serialized_query_safety = serialize_query_safety_metadata(query_safety)
         serialized_quality_judge = serialize_quality_judge_metadata(quality_judge)
+        _emit_phase(on_phase, "visualization")
         visualization_plan = run_visualization_planner(
             context=VisualizationPlannerContext(
                 question=question,
@@ -1011,6 +1024,7 @@ def run_sql_pipeline_skeleton(
         max_tokens=500,
         timeout_seconds=answer_timeout,
     )
+    _emit_phase(on_phase, "answer")
     answer_synthesis_started_at = perf_counter()
     try:
         answer_result = send_llm_chat(
@@ -1099,7 +1113,11 @@ def run_sql_pipeline_skeleton(
 
     answer_content = answer_result.content.strip()
     if not answer_content or _looks_like_reasoning_leak(answer_content):
-        answer_content = _with_truncation_notice(draft.explanation, execution)
+        answer_content = draft.explanation
+    # Guarantee the row-limit caveat deterministically rather than relying on the
+    # synthesis prompt: the notice is idempotent and only appends when the result
+    # actually hit the row limit.
+    answer_content = _with_truncation_notice(answer_content, execution)
     quality_judge = evaluate_deterministic_quality(
         question=question,
         sql=generated_sql,
@@ -1156,6 +1174,7 @@ def run_sql_pipeline_skeleton(
             ),
         )
 
+    _emit_phase(on_phase, "visualization")
     visualization_planner_started_at = perf_counter()
     visualization_plan = run_visualization_planner(
         context=VisualizationPlannerContext(
@@ -1277,7 +1296,10 @@ def _attempt_execution_repair(
     """Try one bounded repair when SQL validates but fails in the database."""
 
     response_format = _json_response_format_for_connection(llm_connection, settings)
-    timeout_seconds = min(settings.sql_generation_timeout_seconds, 1.0)
+    # Repair is one more bounded generation attempt, so give it the same per-call
+    # budget as initial SQL generation. The previous 1s ceiling timed out before
+    # any real model could respond, leaving the repair path effectively dead.
+    timeout_seconds = settings.sql_generation_timeout_seconds
     request_metadata = _llm_request_usage_metadata(
         llm_connection,
         response_format=response_format,

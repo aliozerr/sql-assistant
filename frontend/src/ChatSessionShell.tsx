@@ -12,6 +12,7 @@ import {
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
+import { MorphingLoader } from "./MorphingLoader";
 import type {
   ChatMessage,
   ChatMessageFeedbackRating,
@@ -31,6 +32,17 @@ type PipelineBadge = {
 };
 
 const MAX_DECIMAL_DISPLAY_DIGITS = 4;
+
+// Labels for the real pipeline phases streamed from the backend (see the
+// /ask/stream endpoint). The indicator shows the actual current stage.
+const ASSISTANT_PHASE_LABELS: Record<string, string> = {
+  schema: "Reading schema",
+  memory: "Recalling similar queries",
+  sql_generation: "Writing SQL",
+  executing: "Running the query",
+  answer: "Writing the answer",
+  visualization: "Designing the chart",
+};
 
 const LazyVisualizationChart = lazy(() =>
   import("./ChatVisualizationChart").then((module) => ({
@@ -86,6 +98,7 @@ type ChatSessionShellProps = {
   feedbackingChatMessageIds: string[];
   isChatReady: boolean;
   isCreatingChatSession: boolean;
+  chatThinkingPhase: string | null;
   isCreatingChatMessage: boolean;
   isLoadingChatMessages: boolean;
   isLoadingChatSessions: boolean;
@@ -112,6 +125,7 @@ export function ChatSessionShell({
   chatMessageDraft,
   chatMessages,
   chatSessionTitle,
+  chatThinkingPhase,
   chatSessions,
   chatSetupRequirements,
   databaseConnections,
@@ -310,6 +324,9 @@ export function ChatSessionShell({
                         <small>{new Date(message.created_at).toLocaleString()}</small>
                       </article>
                     ))}
+                    {isCreatingChatMessage ? (
+                      <AssistantThinkingIndicator phase={chatThinkingPhase} />
+                    ) : null}
                   </div>
                   <form className="chat-message-form" onSubmit={onCreateChatMessage}>
                     <textarea
@@ -367,6 +384,76 @@ export function ChatSessionShell({
         </article>
       </div>
     </section>
+  );
+}
+
+function usePrefersReducedMotion(): boolean {
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setPrefersReducedMotion(mediaQuery.matches);
+    const handleChange = (event: MediaQueryListEvent): void => {
+      setPrefersReducedMotion(event.matches);
+    };
+    mediaQuery.addEventListener("change", handleChange);
+    return () => mediaQuery.removeEventListener("change", handleChange);
+  }, []);
+
+  return prefersReducedMotion;
+}
+
+// Real phases stream at the pipeline's own pace, so the quick stages
+// (schema/memory/executing) can flash by faster than they can be read. We replay
+// the *sequence* at a minimum readable cadence without ever delaying the answer:
+// long phases (writing SQL) still linger for their real duration, while a burst
+// of fast phases each gets a brief turn. When the request finishes the indicator
+// simply unmounts, so any still-queued phases are dropped — never stalled.
+const MIN_PHASE_DISPLAY_MS = 700;
+
+function usePacedPhase(phase: string | null): string | null {
+  const [seenPhases, setSeenPhases] = useState<string[]>([]);
+  const [displayIndex, setDisplayIndex] = useState(0);
+
+  useEffect(() => {
+    if (phase === null) {
+      return;
+    }
+    setSeenPhases((current) =>
+      current[current.length - 1] === phase ? current : [...current, phase],
+    );
+  }, [phase]);
+
+  useEffect(() => {
+    if (displayIndex >= seenPhases.length - 1) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDisplayIndex((index) => Math.min(index + 1, seenPhases.length - 1));
+    }, MIN_PHASE_DISPLAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [displayIndex, seenPhases]);
+
+  if (seenPhases.length === 0) {
+    return phase;
+  }
+  return seenPhases[Math.min(displayIndex, seenPhases.length - 1)] ?? phase;
+}
+
+function AssistantThinkingIndicator({ phase }: { phase: string | null }): ReactNode {
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const displayedPhase = usePacedPhase(phase);
+  const label =
+    displayedPhase !== null ? (ASSISTANT_PHASE_LABELS[displayedPhase] ?? "Working") : "Working";
+
+  return (
+    <div className="chat-thinking" aria-label="Assistant is working">
+      <MorphingLoader animate={!prefersReducedMotion} size={36} />
+      <span aria-hidden className="chat-thinking-word" key={label}>
+        {label}
+        <span className="chat-thinking-ellipsis">…</span>
+      </span>
+    </div>
   );
 }
 
