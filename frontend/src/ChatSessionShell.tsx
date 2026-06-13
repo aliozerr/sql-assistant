@@ -1,7 +1,6 @@
 import {
   CheckCircle2,
   Copy,
-  Loader2,
   MessageSquareText,
   MinusCircle,
   Plus,
@@ -13,6 +12,7 @@ import {
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
+import { MorphingLoader } from "./MorphingLoader";
 import type {
   ChatMessage,
   ChatMessageFeedbackRating,
@@ -33,18 +33,19 @@ type PipelineBadge = {
 
 const MAX_DECIMAL_DISPLAY_DIGITS = 4;
 
-const ASSISTANT_THINKING_WORDS = [
-  "Thinking",
-  "Reading schema",
-  "Drafting SQL",
-  "Validating",
-  "Executing",
-  "Composing answer",
-  "Mulling",
-  "Whirring",
+// Sequential pipeline phases (schema -> memory -> SQL -> validation ->
+// execution -> answer). Durations are weighted by typical stage latency; the
+// indicator walks them once and holds the final phase until the reply arrives,
+// approximating the real work instead of cycling unrelated words.
+const ASSISTANT_THINKING_PHASES: { label: string; durationMs: number }[] = [
+  { label: "Reading schema", durationMs: 700 },
+  { label: "Recalling similar queries", durationMs: 600 },
+  { label: "Writing SQL", durationMs: 2600 },
+  { label: "Checking the query", durationMs: 500 },
+  { label: "Running the query", durationMs: 900 },
+  { label: "Reading results", durationMs: 700 },
+  { label: "Writing the answer", durationMs: 0 },
 ];
-
-const ASSISTANT_THINKING_INTERVAL_MS = 1800;
 
 const LazyVisualizationChart = lazy(() =>
   import("./ChatVisualizationChart").then((module) => ({
@@ -403,28 +404,33 @@ function usePrefersReducedMotion(): boolean {
 
 function AssistantThinkingIndicator(): ReactNode {
   const prefersReducedMotion = usePrefersReducedMotion();
-  const [wordIndex, setWordIndex] = useState(0);
+  const [phaseIndex, setPhaseIndex] = useState(0);
 
   useEffect(() => {
     if (prefersReducedMotion) {
       return;
     }
-    const interval = window.setInterval(() => {
-      setWordIndex((index) => (index + 1) % ASSISTANT_THINKING_WORDS.length);
-    }, ASSISTANT_THINKING_INTERVAL_MS);
-    return () => window.clearInterval(interval);
+    const timers: number[] = [];
+    let cumulativeMs = 0;
+    for (let index = 1; index < ASSISTANT_THINKING_PHASES.length; index += 1) {
+      cumulativeMs += ASSISTANT_THINKING_PHASES[index - 1].durationMs;
+      timers.push(window.setTimeout(() => setPhaseIndex(index), cumulativeMs));
+    }
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [prefersReducedMotion]);
 
-  const word = prefersReducedMotion ? "Working" : ASSISTANT_THINKING_WORDS[wordIndex];
+  const label = prefersReducedMotion
+    ? "Working"
+    : ASSISTANT_THINKING_PHASES[phaseIndex].label;
 
   return (
-    <article className="chat-message assistant chat-thinking" aria-label="Assistant is thinking">
-      <span>assistant</span>
-      <div className="chat-thinking-body" aria-hidden>
-        <Loader2 className="chat-thinking-spinner" size={16} />
-        <span className="chat-thinking-word">{word}…</span>
-      </div>
-    </article>
+    <div className="chat-thinking" aria-label="Assistant is working">
+      <MorphingLoader animate={!prefersReducedMotion} size={36} />
+      <span aria-hidden className="chat-thinking-word" key={label}>
+        {label}
+        <span className="chat-thinking-ellipsis">…</span>
+      </span>
+    </div>
   );
 }
 

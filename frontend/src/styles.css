@@ -2436,38 +2436,89 @@ h3 {
   background: var(--surface);
 }
 
-.chat-message.chat-thinking {
-  gap: 8px;
-}
-
-.chat-thinking-body {
-  display: flex;
+.chat-thinking {
+  display: inline-flex;
   align-items: center;
-  gap: 9px;
+  align-self: flex-start;
+  gap: 10px;
+  max-width: 100%;
+  padding: 8px 16px 8px 10px;
+  border-radius: 999px;
+  background: var(--surface-strong);
   color: var(--muted);
   font-family: var(--mono);
   font-size: 0.84rem;
   font-weight: 750;
+  animation: chat-thinking-in 0.28s ease both;
 }
 
-.chat-thinking-spinner {
+@keyframes chat-thinking-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chat-morph-loader {
   flex: 0 0 auto;
-  color: var(--accent);
-  animation: chat-spin 0.9s linear infinite;
+  overflow: visible;
+}
+
+.chat-morph-fill {
+  fill: var(--morph-color, var(--accent));
+}
+
+.chat-morph-line {
+  fill: none;
+  stroke: rgb(255 255 255 / 62%);
+  stroke-width: 2.4;
+  stroke-linecap: round;
 }
 
 .chat-thinking-word {
+  display: inline-block;
   letter-spacing: 0.01em;
+  animation: chat-thinking-word-in 0.34s ease both;
 }
 
-@keyframes chat-spin {
+.chat-thinking-ellipsis {
+  display: inline-block;
+  margin-left: 1px;
+  animation: chat-thinking-ellipsis 1.4s ease-in-out infinite;
+}
+
+@keyframes chat-thinking-word-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+
   to {
-    transform: rotate(360deg);
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-thinking-ellipsis {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-thinking-spinner {
+  .chat-thinking,
+  .chat-thinking-word,
+  .chat-thinking-ellipsis {
     animation: none;
   }
 }
