@@ -33,19 +33,16 @@ type PipelineBadge = {
 
 const MAX_DECIMAL_DISPLAY_DIGITS = 4;
 
-// Sequential pipeline phases (schema -> memory -> SQL -> validation ->
-// execution -> answer). Durations are weighted by typical stage latency; the
-// indicator walks them once and holds the final phase until the reply arrives,
-// approximating the real work instead of cycling unrelated words.
-const ASSISTANT_THINKING_PHASES: { label: string; durationMs: number }[] = [
-  { label: "Reading schema", durationMs: 700 },
-  { label: "Recalling similar queries", durationMs: 600 },
-  { label: "Writing SQL", durationMs: 2600 },
-  { label: "Checking the query", durationMs: 500 },
-  { label: "Running the query", durationMs: 900 },
-  { label: "Reading results", durationMs: 700 },
-  { label: "Writing the answer", durationMs: 0 },
-];
+// Labels for the real pipeline phases streamed from the backend (see the
+// /ask/stream endpoint). The indicator shows the actual current stage.
+const ASSISTANT_PHASE_LABELS: Record<string, string> = {
+  schema: "Reading schema",
+  memory: "Recalling similar queries",
+  sql_generation: "Writing SQL",
+  executing: "Running the query",
+  answer: "Writing the answer",
+  visualization: "Designing the chart",
+};
 
 const LazyVisualizationChart = lazy(() =>
   import("./ChatVisualizationChart").then((module) => ({
@@ -101,6 +98,7 @@ type ChatSessionShellProps = {
   feedbackingChatMessageIds: string[];
   isChatReady: boolean;
   isCreatingChatSession: boolean;
+  chatThinkingPhase: string | null;
   isCreatingChatMessage: boolean;
   isLoadingChatMessages: boolean;
   isLoadingChatSessions: boolean;
@@ -127,6 +125,7 @@ export function ChatSessionShell({
   chatMessageDraft,
   chatMessages,
   chatSessionTitle,
+  chatThinkingPhase,
   chatSessions,
   chatSetupRequirements,
   databaseConnections,
@@ -325,7 +324,9 @@ export function ChatSessionShell({
                         <small>{new Date(message.created_at).toLocaleString()}</small>
                       </article>
                     ))}
-                    {isCreatingChatMessage ? <AssistantThinkingIndicator /> : null}
+                    {isCreatingChatMessage ? (
+                      <AssistantThinkingIndicator phase={chatThinkingPhase} />
+                    ) : null}
                   </div>
                   <form className="chat-message-form" onSubmit={onCreateChatMessage}>
                     <textarea
@@ -402,26 +403,48 @@ function usePrefersReducedMotion(): boolean {
   return prefersReducedMotion;
 }
 
-function AssistantThinkingIndicator(): ReactNode {
-  const prefersReducedMotion = usePrefersReducedMotion();
-  const [phaseIndex, setPhaseIndex] = useState(0);
+// Real phases stream at the pipeline's own pace, so the quick stages
+// (schema/memory/executing) can flash by faster than they can be read. We replay
+// the *sequence* at a minimum readable cadence without ever delaying the answer:
+// long phases (writing SQL) still linger for their real duration, while a burst
+// of fast phases each gets a brief turn. When the request finishes the indicator
+// simply unmounts, so any still-queued phases are dropped — never stalled.
+const MIN_PHASE_DISPLAY_MS = 700;
+
+function usePacedPhase(phase: string | null): string | null {
+  const [seenPhases, setSeenPhases] = useState<string[]>([]);
+  const [displayIndex, setDisplayIndex] = useState(0);
 
   useEffect(() => {
-    if (prefersReducedMotion) {
+    if (phase === null) {
       return;
     }
-    const timers: number[] = [];
-    let cumulativeMs = 0;
-    for (let index = 1; index < ASSISTANT_THINKING_PHASES.length; index += 1) {
-      cumulativeMs += ASSISTANT_THINKING_PHASES[index - 1].durationMs;
-      timers.push(window.setTimeout(() => setPhaseIndex(index), cumulativeMs));
-    }
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [prefersReducedMotion]);
+    setSeenPhases((current) =>
+      current[current.length - 1] === phase ? current : [...current, phase],
+    );
+  }, [phase]);
 
-  const label = prefersReducedMotion
-    ? "Working"
-    : ASSISTANT_THINKING_PHASES[phaseIndex].label;
+  useEffect(() => {
+    if (displayIndex >= seenPhases.length - 1) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDisplayIndex((index) => Math.min(index + 1, seenPhases.length - 1));
+    }, MIN_PHASE_DISPLAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [displayIndex, seenPhases]);
+
+  if (seenPhases.length === 0) {
+    return phase;
+  }
+  return seenPhases[Math.min(displayIndex, seenPhases.length - 1)] ?? phase;
+}
+
+function AssistantThinkingIndicator({ phase }: { phase: string | null }): ReactNode {
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const displayedPhase = usePacedPhase(phase);
+  const label =
+    displayedPhase !== null ? (ASSISTANT_PHASE_LABELS[displayedPhase] ?? "Working") : "Working";
 
   return (
     <div className="chat-thinking" aria-label="Assistant is working">

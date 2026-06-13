@@ -39,6 +39,7 @@ import {
   ApiError,
   acceptWorkspaceInvitation,
   askChatQuestion,
+  askChatQuestionStream,
   clearChatMessages,
   createChatSession,
   createDatabaseConnection,
@@ -536,7 +537,13 @@ function Dashboard({
   const [chatMessageDraft, setChatMessageDraft] = useState("");
   const [chatMessageError, setChatMessageError] = useState<string | null>(null);
   const [isLoadingChatMessages, setIsLoadingChatMessages] = useState(false);
-  const [isCreatingChatMessage, setIsCreatingChatMessage] = useState(false);
+  // In-flight chat requests keyed by chat session id → current pipeline phase
+  // (null until the first phase arrives). Tracking this per session lets the user
+  // run questions in several chats at once without one request blocking — or
+  // bleeding its "thinking" state into — the others.
+  const [chatThinkingPhaseBySession, setChatThinkingPhaseBySession] = useState<
+    Record<string, string | null>
+  >({});
   const [isClearingChatMessages, setIsClearingChatMessages] = useState(false);
   const [feedbackingChatMessageIds, setFeedbackingChatMessageIds] = useState<string[]>([]);
   const [selectedChatLlmConnectionId, setSelectedChatLlmConnectionId] = useState("");
@@ -609,6 +616,15 @@ function Dashboard({
   const canManageSelectedWorkspace = canManageWorkspace(selectedWorkspace);
   const selectedWorkspaceId = selectedWorkspace?.id ?? null;
   const selectedChatSessionId = selectedChatSession?.id ?? null;
+  // Derive the current chat's in-flight state from the per-session map so the
+  // thinking indicator and the disabled "Sending" state only apply to the chat
+  // actually being viewed.
+  const isCreatingChatMessage =
+    selectedChatSessionId !== null && selectedChatSessionId in chatThinkingPhaseBySession;
+  const chatThinkingPhase =
+    selectedChatSessionId !== null
+      ? (chatThinkingPhaseBySession[selectedChatSessionId] ?? null)
+      : null;
 
   function resetLlmConnectionForm(): void {
     const firstProvider = capabilities?.llm_providers[0];
@@ -2186,17 +2202,35 @@ function Dashboard({
     }
     const workspaceAtSubmit = selectedWorkspace;
     const chatSessionAtSubmit = selectedChatSession;
+    const chatSessionIdAtSubmit = chatSessionAtSubmit.id;
 
     setChatMessageError(null);
-    setIsCreatingChatMessage(true);
+    // Register this chat as in-flight (phase null until the first event). Other
+    // chats keep their own state, so concurrent questions don't block each other.
+    setChatThinkingPhaseBySession((current) => ({
+      ...current,
+      [chatSessionIdAtSubmit]: null,
+    }));
 
     try {
       const response = await withAuthenticatedSession((accessToken) =>
-        askChatQuestion(accessToken, workspaceAtSubmit.id, chatSessionAtSubmit.id, {
-          question: content,
-          llm_provider_connection_id: selectedChatLlmConnection.id,
-          database_connection_id: selectedChatDatabaseConnection.id,
-        }),
+        askChatQuestionStream(
+          accessToken,
+          workspaceAtSubmit.id,
+          chatSessionAtSubmit.id,
+          {
+            question: content,
+            llm_provider_connection_id: selectedChatLlmConnection.id,
+            database_connection_id: selectedChatDatabaseConnection.id,
+          },
+          (phase) => {
+            setChatThinkingPhaseBySession((current) =>
+              chatSessionIdAtSubmit in current
+                ? { ...current, [chatSessionIdAtSubmit]: phase }
+                : current,
+            );
+          },
+        ),
       );
       if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
         return;
@@ -2220,7 +2254,14 @@ function Dashboard({
         error instanceof ApiError ? error.message : "Could not ask the assistant.",
       );
     } finally {
-      setIsCreatingChatMessage(false);
+      setChatThinkingPhaseBySession((current) => {
+        if (!(chatSessionIdAtSubmit in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[chatSessionIdAtSubmit];
+        return next;
+      });
     }
   }
 
@@ -3009,6 +3050,7 @@ function Dashboard({
               isChatReady={isChatReady}
               isClearingChatMessages={isClearingChatMessages}
               isCreatingChatMessage={isCreatingChatMessage}
+              chatThinkingPhase={chatThinkingPhase}
               isCreatingChatSession={isCreatingChatSession}
               isLoadingChatMessages={isLoadingChatMessages}
               isLoadingChatSessions={isLoadingChatSessions}
