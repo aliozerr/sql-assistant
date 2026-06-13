@@ -135,6 +135,8 @@ def _optional_string(value: object) -> str | None:
 
 
 def _optional_float(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
     return float(value) if isinstance(value, int | float) else None
 
 
