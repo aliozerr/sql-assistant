@@ -110,6 +110,15 @@ describe("getApiErrorMessage", () => {
       "Request failed. Please try again.",
     );
   });
+
+  it("hides Pydantic 422 field detail behind a generic message", () => {
+    const message = getApiErrorMessage(422, {
+      detail: [{ loc: ["body", "password"], msg: "String should have at most 4 characters" }],
+    });
+
+    expect(message).toBe("Please check your input and try again.");
+    expect(message).not.toContain("password");
+  });
 });
 
 describe("authHeaders", () => {
@@ -130,14 +139,14 @@ describe("auth requests", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await refreshAuth("refresh-token");
+    await refreshAuth();
 
     expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/auth/refresh", {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ refresh_token: "refresh-token" }),
     });
   });
 
@@ -154,6 +163,7 @@ describe("auth requests", () => {
 
     expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/auth/verify-email", {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
       },

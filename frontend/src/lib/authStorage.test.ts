@@ -4,7 +4,6 @@ import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./a
 
 const authSession = {
   accessToken: "access-token",
-  refreshToken: "refresh-token",
   user: {
     id: "user-1",
     email: "ada@example.com",

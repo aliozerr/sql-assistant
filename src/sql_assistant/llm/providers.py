@@ -111,16 +111,22 @@ class OpenAIChatAdapter:
         body: dict[str, object] = {
             "model": request.model,
             "messages": [_message_to_openai(message) for message in request.messages],
-            "temperature": request.temperature,
         }
-        if request.max_tokens is not None:
-            body["max_tokens"] = request.max_tokens
-        if request.top_p is not None:
-            body["top_p"] = request.top_p
+        if request.reasoning_effort is not None:
+            # Reasoning models (o-series / gpt-5-class) require
+            # `max_completion_tokens` and reject a non-default `temperature` /
+            # `top_p`, so omit the sampling controls and translate the token cap.
+            body["reasoning_effort"] = request.reasoning_effort
+            if request.max_tokens is not None:
+                body["max_completion_tokens"] = request.max_tokens
+        else:
+            body["temperature"] = request.temperature
+            if request.max_tokens is not None:
+                body["max_tokens"] = request.max_tokens
+            if request.top_p is not None:
+                body["top_p"] = request.top_p
         if request.seed is not None:
             body["seed"] = request.seed
-        if request.reasoning_effort is not None:
-            body["reasoning_effort"] = request.reasoning_effort
         if request.response_format == "json":
             body["response_format"] = {"type": "json_object"}
 

@@ -116,3 +116,44 @@ def test_postgres_side_effecting_admin_functions_are_rejected() -> None:
     assert not result.is_valid
     assert "pg_logical_emit_message" in result.errors[0]
     assert "pg_notify" in result.errors[0]
+
+
+def test_query_to_xml_arbitrary_statement_execution_is_rejected() -> None:
+    result = validate_readonly_sql(
+        "select query_to_xml('DELETE FROM users', true, false, '')",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "query_to_xml" in result.errors[0]
+
+
+def test_dblink_exec_is_rejected() -> None:
+    result = validate_readonly_sql(
+        "select dblink_exec('dbname=app', 'DELETE FROM users')",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "dblink_exec" in result.errors[0]
+
+
+def test_large_object_and_file_access_functions_are_rejected() -> None:
+    result = validate_readonly_sql(
+        "select lo_get(1), pg_file_write('/tmp/x', 'data', false)",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "lo_get" in result.errors[0]
+    assert "pg_file_write" in result.errors[0]
+
+
+def test_schema_qualified_forbidden_function_is_rejected() -> None:
+    result = validate_readonly_sql(
+        "select pg_catalog.lo_get(1)",
+        dialect="postgres",
+    )
+
+    assert not result.is_valid
+    assert "lo_get" in result.errors[0]

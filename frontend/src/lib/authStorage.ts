@@ -16,8 +16,6 @@ function isAuthSession(value: unknown): value is AuthSession {
   return (
     "accessToken" in value &&
     typeof value.accessToken === "string" &&
-    "refreshToken" in value &&
-    typeof value.refreshToken === "string" &&
     "user" in value &&
     typeof value.user === "object" &&
     value.user !== null

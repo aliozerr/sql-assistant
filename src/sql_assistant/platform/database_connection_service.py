@@ -14,6 +14,28 @@ class DuplicateDatabaseConnectionNameError(ValueError):
     """Raised when a database connection name already exists in a workspace."""
 
 
+class UnsupportedDatabaseProviderError(ValueError):
+    """Raised when a database provider cannot be used for connections."""
+
+
+# Providers that have a SQLAlchemy URL/driver mapping and a read-only session
+# configuration in query_execution_service. MSSQL is intentionally excluded.
+SUPPORTED_DATABASE_PROVIDERS = frozenset(
+    {
+        DatabaseProviderType.POSTGRESQL,
+        DatabaseProviderType.MYSQL,
+        DatabaseProviderType.SQLITE,
+    }
+)
+
+
+def _ensure_supported_provider(provider_type: DatabaseProviderType) -> None:
+    if provider_type not in SUPPORTED_DATABASE_PROVIDERS:
+        raise UnsupportedDatabaseProviderError(
+            f"Database provider '{provider_type.value}' is not supported."
+        )
+
+
 def normalize_database_connection_name(name: str) -> str:
     """Normalize a user-facing database connection name for storage."""
 
@@ -65,6 +87,7 @@ def create_database_connection(
 ) -> DatabaseConnection:
     """Create an encrypted database connection in a workspace."""
 
+    _ensure_supported_provider(provider_type)
     normalized_name = normalize_database_connection_name(name)
     if get_database_connection_by_name(session, workspace, normalized_name) is not None:
         raise DuplicateDatabaseConnectionNameError(
@@ -105,6 +128,7 @@ def update_database_connection(
 ) -> DatabaseConnection:
     """Update an encrypted database connection in a workspace."""
 
+    _ensure_supported_provider(provider_type)
     normalized_name = normalize_database_connection_name(name)
     existing_connection = get_database_connection_by_name(session, workspace, normalized_name)
     if existing_connection is not None and existing_connection.id != connection.id:

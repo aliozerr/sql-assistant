@@ -11,7 +11,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings, get_settings
-from sql_assistant.db.session import SessionLocal
+from sql_assistant.db.session import get_session_factory
 from sql_assistant.evaluation.llm_judge import (
     evaluate_llm_judge_examples,
     serialize_llm_judge_evaluation_report,
@@ -189,7 +189,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         strong_similarity=args.strong_similarity,
     )
     if args.workspace_id is not None:
-        with SessionLocal() as session:
+        with get_session_factory()() as session:
             stored_report = store_local_benchmark_report(
                 session,
                 workspace_id=args.workspace_id,

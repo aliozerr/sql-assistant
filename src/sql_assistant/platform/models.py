@@ -138,6 +138,16 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
+    failed_login_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+        nullable=False,
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     memberships: Mapped[list[WorkspaceMember]] = relationship(
         back_populates="user",
@@ -474,6 +484,12 @@ class EmailVerificationCode(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     code_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+        nullable=False,
+    )
 
     user: Mapped[User] = relationship(back_populates="email_verification_codes")
 
@@ -811,10 +827,10 @@ class QueryMemoryCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     question: Mapped[str] = mapped_column(String(12000), nullable=False)
-    question_hash: Mapped[str | None] = mapped_column(
+    question_hash: Mapped[str] = mapped_column(
         String(64),
         index=True,
-        nullable=True,
+        nullable=False,
     )
     sql: Mapped[str] = mapped_column(String(12000), nullable=False)
     sql_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
@@ -828,16 +844,19 @@ class QueryMemoryCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     generation_metadata_json: Mapped[dict[str, object]] = mapped_column(
         JSON,
         default=dict,
+        server_default=text("'{}'"),
         nullable=False,
     )
     execution_metadata_json: Mapped[dict[str, object]] = mapped_column(
         JSON,
         default=dict,
+        server_default=text("'{}'"),
         nullable=False,
     )
     review_metadata_json: Mapped[dict[str, object]] = mapped_column(
         JSON,
         default=dict,
+        server_default=text("'{}'"),
         nullable=False,
     )
 
@@ -888,7 +907,12 @@ class QueryMemoryEmbedding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     embedding_text: Mapped[str] = mapped_column(String(12000), nullable=False)
-    embedding_json: Mapped[list[float]] = mapped_column(JSON, default=list, nullable=False)
+    embedding_json: Mapped[list[float]] = mapped_column(
+        JSON,
+        default=list,
+        server_default=text("'[]'"),
+        nullable=False,
+    )
     embedding_provider_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
     embedding_dimensions: Mapped[int | None] = mapped_column(Integer, nullable=True)

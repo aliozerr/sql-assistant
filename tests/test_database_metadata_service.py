@@ -17,7 +17,7 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_routines,
     try_discover_database_schema,
 )
-from sql_assistant.platform.models import DatabaseProviderType
+from sql_assistant.platform.models import DatabaseConnection, DatabaseProviderType
 from sql_assistant.platform.service import create_workspace
 
 
@@ -105,14 +105,16 @@ def test_try_discover_database_schema_returns_failure_for_unsupported_provider(
 ) -> None:
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
-    database_connection = create_database_connection(
-        session,
+    # MSSQL is rejected by the connection service now, so build the model
+    # directly to assert discovery still fails closed for an unsupported row.
+    database_connection = DatabaseConnection(
         workspace=workspace,
-        settings=settings,
         name="Reporting MSSQL",
         provider_type=DatabaseProviderType.MSSQL,
         database_name="reporting",
     )
+    session.add(database_connection)
+    session.flush()
 
     schema, error_message = try_discover_database_schema(database_connection, settings)
 
@@ -152,14 +154,16 @@ def test_try_discover_database_routines_returns_failure_for_unsupported_provider
 ) -> None:
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
-    database_connection = create_database_connection(
-        session,
+    # MSSQL is rejected by the connection service now, so build the model
+    # directly to assert discovery still fails closed for an unsupported row.
+    database_connection = DatabaseConnection(
         workspace=workspace,
-        settings=settings,
         name="Reporting MSSQL",
         provider_type=DatabaseProviderType.MSSQL,
         database_name="reporting",
     )
+    session.add(database_connection)
+    session.flush()
 
     routines, error_message = try_discover_database_routines(database_connection, settings)
 

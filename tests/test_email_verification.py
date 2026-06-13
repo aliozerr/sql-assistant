@@ -121,3 +121,33 @@ def test_verify_user_email_code_marks_user_verified(session: Session) -> None:
     assert result is True
     assert user.email_verified_at == now + timedelta(minutes=2)
     assert get_valid_email_verification_code(session, user, "123456", now=now) is None
+
+
+def test_verify_user_email_code_counts_failed_attempts(session: Session) -> None:
+    settings = Settings()
+    now = datetime(2026, 5, 27, 12, 0, tzinfo=UTC)
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    _raw_code, verification_code = create_email_verification_code(
+        session, user, settings, now=now, code="123456"
+    )
+
+    assert verify_user_email_code(session, user, "000000", now=now, max_attempts=5) is False
+    assert verification_code.attempt_count == 1
+    assert verification_code.consumed_at is None
+
+
+def test_verify_user_email_code_burns_code_after_max_attempts(session: Session) -> None:
+    settings = Settings()
+    now = datetime(2026, 5, 27, 12, 0, tzinfo=UTC)
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    _raw_code, verification_code = create_email_verification_code(
+        session, user, settings, now=now, code="123456"
+    )
+
+    for _ in range(3):
+        assert verify_user_email_code(session, user, "000000", now=now, max_attempts=3) is False
+
+    # The code is now burned: even the correct code can no longer verify.
+    assert verification_code.consumed_at == now
+    assert verify_user_email_code(session, user, "123456", now=now, max_attempts=3) is False
+    assert user.email_verified_at is None

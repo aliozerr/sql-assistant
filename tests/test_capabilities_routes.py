@@ -21,7 +21,6 @@ def test_provider_capabilities_returns_supported_provider_options() -> None:
         "postgresql",
         "mysql",
         "sqlite",
-        "mssql",
     ]
     assert body["llm_providers"][0]["fields"][0] == {
         "key": "api_key",
@@ -34,16 +33,13 @@ def test_provider_capabilities_returns_supported_provider_options() -> None:
     assert body["database_providers"][0]["default_port"] == 5432
 
 
-def test_provider_capabilities_marks_unsupported_mssql_discovery() -> None:
+def test_provider_capabilities_omits_unsupported_mssql() -> None:
     client = TestClient(create_app())
 
     response = client.get("/capabilities/providers")
 
     assert response.status_code == 200
-    mssql = next(
-        provider
-        for provider in response.json()["database_providers"]
-        if provider["provider_type"] == "mssql"
-    )
-    assert mssql["supports_schema_discovery"] is False
-    assert mssql["supports_routine_discovery"] is False
+    provider_types = {
+        provider["provider_type"] for provider in response.json()["database_providers"]
+    }
+    assert "mssql" not in provider_types

@@ -18,6 +18,7 @@ import type {
   QueryMemoryCandidate,
   QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
+  RegistrationResponse,
   User,
   Workspace,
   WorkspaceMember,
@@ -85,6 +86,12 @@ export function extractApiErrorMessage(body: unknown): string {
 }
 
 export function getApiErrorMessage(status: number, body: unknown): string {
+  if (status === 422) {
+    // FastAPI/Pydantic 422 detail exposes internal field paths and constraint
+    // text. Keep that out of the UI; log it to the console for debugging.
+    console.warn("Request validation failed", body);
+    return "Please check your input and try again.";
+  }
   const extractedMessage = extractApiErrorMessage(body);
   if (extractedMessage !== "Request failed. Please try again.") {
     return extractedMessage;
@@ -124,6 +131,8 @@ export function authHeaders(accessToken: string): Record<string, string> {
 export function login(email: string, password: string): Promise<AuthResponse> {
   return request<AuthResponse>("/auth/login", {
     method: "POST",
+    // Needed so the browser stores the httpOnly refresh-token cookie.
+    credentials: "include",
     body: JSON.stringify({ email, password }),
   });
 }
@@ -132,8 +141,8 @@ export function register(
   email: string,
   password: string,
   fullName: string | null,
-): Promise<AuthResponse> {
-  return request<AuthResponse>("/auth/register", {
+): Promise<RegistrationResponse> {
+  return request<RegistrationResponse>("/auth/register", {
     method: "POST",
     body: JSON.stringify({
       email,
@@ -143,16 +152,27 @@ export function register(
   });
 }
 
-export function refreshAuth(refreshToken: string): Promise<AuthResponse> {
+export function refreshAuth(): Promise<AuthResponse> {
+  // The refresh token travels in the httpOnly cookie, not the request body.
   return request<AuthResponse>("/auth/refresh", {
     method: "POST",
-    body: JSON.stringify({ refresh_token: refreshToken }),
+    credentials: "include",
+  });
+}
+
+export function logout(): Promise<{ revoked: boolean }> {
+  // Revokes the refresh token server-side and clears the httpOnly cookie.
+  return request<{ revoked: boolean }>("/auth/logout", {
+    method: "POST",
+    credentials: "include",
   });
 }
 
 export function verifyEmail(email: string, code: string): Promise<AuthResponse> {
   return request<AuthResponse>("/auth/verify-email", {
     method: "POST",
+    // Needed so the browser stores the httpOnly refresh-token cookie.
+    credentials: "include",
     body: JSON.stringify({ email, code }),
   });
 }

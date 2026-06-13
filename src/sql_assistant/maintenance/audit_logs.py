@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import get_settings
-from sql_assistant.db.session import SessionLocal
+from sql_assistant.db.session import get_session_factory
 from sql_assistant.platform.audit_service import prune_old_audit_logs
 from sql_assistant.platform.maintenance_run_service import (
     complete_maintenance_run,
@@ -92,7 +92,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    with SessionLocal() as session:
+    with get_session_factory()() as session:
         result = prune_audit_logs(session, retention_days=args.retention_days)
 
     print(

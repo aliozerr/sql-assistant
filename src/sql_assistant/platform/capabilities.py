@@ -234,17 +234,7 @@ def get_database_provider_capabilities() -> list[DatabaseProviderCapabilityRespo
                 ),
             ],
         ),
-        DatabaseProviderCapabilityResponse(
-            provider_type=DatabaseProviderType.MSSQL,
-            label="Microsoft SQL Server",
-            default_port=1433,
-            supports_schema_discovery=False,
-            supports_routine_discovery=False,
-            fields=[
-                field.model_copy(update={"default_value": "1433"})
-                if field.key == "port"
-                else field
-                for field in shared_network_fields
-            ],
-        ),
+        # MSSQL is intentionally not offered: it has no SQLAlchemy URL/driver
+        # mapping and no read-only session enforcement, so it cannot be queried
+        # safely. Connection creation rejects it as well.
     ]

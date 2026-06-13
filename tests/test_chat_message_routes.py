@@ -75,14 +75,19 @@ def client(session: Session, settings: Settings) -> Generator[TestClient]:
 
 
 def register_and_get_token(client: TestClient, email: str) -> str:
-    """Register a user and return its access token."""
+    """Register a user, verify the email, and return its access token."""
 
-    response = client.post(
+    register_response = client.post(
         "/auth/register",
         json={"email": email, "password": "Correct-password1!"},
     )
-    assert response.status_code == 201, response.text
-    return str(response.json()["access_token"])
+    assert register_response.status_code == 201, register_response.text
+    verification_code = register_response.json()["email_verification_code"]
+    verify_response = client.post(
+        "/auth/verify-email",
+        json={"email": email, "code": verification_code},
+    )
+    return str(verify_response.json()["access_token"])
 
 
 def auth_headers(token: str) -> dict[str, str]:

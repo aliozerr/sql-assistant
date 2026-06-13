@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings, get_settings
-from sql_assistant.db.session import SessionLocal
+from sql_assistant.db.session import get_session_factory
 from sql_assistant.platform.abuse_guard_service import normalize_bounded_limit
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.database_connection_service import get_database_connection
@@ -285,7 +285,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     settings = get_settings()
 
-    with SessionLocal() as session:
+    with get_session_factory()() as session:
         workspace = _resolve_workspace(
             session,
             workspace_id=args.workspace_id,
@@ -326,7 +326,7 @@ def recalculate_main(argv: Sequence[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    with SessionLocal() as session:
+    with get_session_factory()() as session:
         workspace = _resolve_workspace(
             session,
             workspace_id=args.workspace_id,

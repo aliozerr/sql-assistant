@@ -36,5 +36,4 @@ def test_get_database_provider_capabilities_marks_discovery_support() -> None:
         DatabaseProviderType.POSTGRESQL: (True, True),
         DatabaseProviderType.MYSQL: (True, True),
         DatabaseProviderType.SQLITE: (True, True),
-        DatabaseProviderType.MSSQL: (False, False),
     }

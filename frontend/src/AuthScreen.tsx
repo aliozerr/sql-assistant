@@ -79,11 +79,19 @@ export function AuthScreen({
     setIsSubmitting(true);
 
     try {
-      const response =
-        mode === "login"
-          ? await login(email, password)
-          : await register(email, password, fullName.trim() || null);
+      if (mode === "register") {
+        const registration = await register(email, password, fullName.trim() || null);
+        // Registration is token-less and always requires email verification
+        // before sign-in, so route straight to the verification step.
+        setPendingVerification({
+          email,
+          localCode: registration.email_verification_code,
+        });
+        setVerificationCode("");
+        return;
+      }
 
+      const response = await login(email, password);
       if (response.email_verification_required) {
         setPendingVerification({
           email,
@@ -93,13 +101,10 @@ export function AuthScreen({
         return;
       }
 
-      onAuthenticated(
-        {
-          accessToken: response.access_token,
-          refreshToken: response.refresh_token,
-          user: response.user,
-        },
-      );
+      onAuthenticated({
+        accessToken: response.access_token,
+        user: response.user,
+      });
     } catch (error) {
       setErrorMessage(
         error instanceof ApiError ? error.message : "Authentication failed. Please try again.",
@@ -120,13 +125,10 @@ export function AuthScreen({
 
     try {
       const response = await verifyEmail(pendingVerification.email, verificationCode);
-      onAuthenticated(
-        {
-          accessToken: response.access_token,
-          refreshToken: response.refresh_token,
-          user: response.user,
-        },
-      );
+      onAuthenticated({
+        accessToken: response.access_token,
+        user: response.user,
+      });
     } catch (error) {
       setErrorMessage(
         error instanceof ApiError ? error.message : "Could not verify email. Please try again.",
