@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -847,3 +849,104 @@ def test_ask_chat_question_rejects_database_from_another_workspace(client: TestC
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Database connection was not found."
+
+
+def test_ask_chat_question_stream_emits_phases_and_persists_messages(
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A file-based engine lets the streaming worker thread open its own
+    # connection (StaticPool would force one shared in-memory connection and
+    # deadlock against the still-open request session).
+    database_path = tmp_path / "stream-routes.db"
+    engine = create_engine(
+        f"sqlite:///{database_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+
+    emitted_phases = ["schema", "memory", "sql_generation", "executing", "answer"]
+
+    def fake_run_sql_pipeline_skeleton(**kwargs: object) -> QueryPipelineSkeletonResult:
+        on_phase = kwargs["on_phase"]
+        assert callable(on_phase)
+        for phase in emitted_phases:
+            on_phase(phase)
+        return QueryPipelineSkeletonResult(
+            assistant_content="Streamed revenue answer.",
+            metadata={"query_pipeline_status": "answered"},
+        )
+
+    monkeypatch.setattr(
+        "sql_assistant.api.routes.chat_messages.run_sql_pipeline_skeleton",
+        fake_run_sql_pipeline_skeleton,
+    )
+
+    app = create_app()
+
+    def override_db_session() -> Generator[Session]:
+        with session_factory() as db_session:
+            yield db_session
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    try:
+        with TestClient(app) as client:
+            token = register_and_get_token(client, "stream@example.com")
+            workspace = create_workspace(client, token, "Stream Analytics")
+            chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+            llm_connection = create_llm_provider_connection(
+                client, token, workspace["id"], "OpenAI"
+            )
+            database_connection = create_database_connection(
+                client, token, workspace["id"], "SQLite"
+            )
+
+            phases: list[str] = []
+            done_event: dict[str, object] | None = None
+            with client.stream(
+                "POST",
+                f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask/stream",
+                json={
+                    "question": "  Show revenue by country  ",
+                    "llm_provider_connection_id": llm_connection["id"],
+                    "database_connection_id": database_connection["id"],
+                },
+                headers=auth_headers(token),
+            ) as response:
+                assert response.status_code == 200
+                assert response.headers["content-type"].startswith("application/x-ndjson")
+                for line in response.iter_lines():
+                    if not line:
+                        continue
+                    event = json.loads(line)
+                    if event["type"] == "phase":
+                        phases.append(event["phase"])
+                    elif event["type"] == "done":
+                        done_event = event
+
+            assert phases == emitted_phases
+            assert done_event is not None
+            assert done_event["user_message"]["role"] == "user"  # type: ignore[index]
+            assert done_event["user_message"]["content"] == "Show revenue by country"  # type: ignore[index]
+            assert done_event["assistant_message"]["role"] == "assistant"  # type: ignore[index]
+            assert (
+                done_event["assistant_message"]["content"]  # type: ignore[index]
+                == "Streamed revenue answer."
+            )
+
+            list_response = client.get(
+                f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/messages",
+                headers=auth_headers(token),
+            )
+            assert list_response.status_code == 200
+            messages = list_response.json()
+            assert [message["role"] for message in messages] == ["user", "assistant"]
+            assert messages[1]["content"] == "Streamed revenue answer."
+            assert messages[1]["metadata"]["query_pipeline_status"] == "answered"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

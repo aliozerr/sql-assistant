@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from typing import Annotated
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from typing import Annotated, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from sql_assistant.api.routes.workspace_common import (
@@ -36,6 +40,8 @@ from sql_assistant.platform.models import (
     ChatMessageFeedback,
     ChatMessageRole,
     ChatSession,
+    DatabaseConnection,
+    LLMProviderConnection,
     User,
     Workspace,
 )
@@ -567,3 +573,211 @@ def ask_chat_question_endpoint(
         user_message=to_chat_message_response(user_message),
         assistant_message=to_chat_message_response(assistant_message),
     )
+
+
+def _ndjson_line(event: dict[str, object]) -> bytes:
+    """Serialize a single newline-delimited JSON streaming event."""
+
+    return (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+@router.post("/{workspace_id}/sessions/{chat_session_id}/ask/stream")
+async def ask_chat_question_stream_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    payload: ChatQuestionRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> StreamingResponse:
+    """Stream pipeline phase progress, then persist and return both messages.
+
+    Phases are emitted as ``{"type": "phase", ...}`` events while the synchronous
+    pipeline runs in a worker thread (with its own session); the final
+    ``{"type": "done", ...}`` event carries the persisted user and assistant
+    messages in the same shape as the non-streaming ``/ask`` endpoint.
+    """
+
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    try:
+        require_text_within_limit(
+            payload.question,
+            field_name="question",
+            max_chars=settings.chat_question_max_chars,
+        )
+    except AbuseGuardError as error:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(error),
+        ) from error
+
+    llm_connection = get_llm_provider_connection(
+        session,
+        workspace,
+        payload.llm_provider_connection_id,
+    )
+    if llm_connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="LLM provider connection was not found.",
+        )
+    database_connection = get_database_connection(
+        session,
+        workspace,
+        payload.database_connection_id,
+    )
+    if database_connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection was not found.",
+        )
+
+    question = payload.question
+    workspace_id_value = workspace.id
+    chat_session_id_value = chat_session.id
+    user_id_value = current_user.id
+    llm_connection_id_value = llm_connection.id
+    database_connection_id_value = database_connection.id
+    # Bind the worker session to the same engine as the request so the pipeline
+    # thread persists to the same database (and honors test overrides).
+    worker_engine = session.get_bind()
+
+    async def event_stream() -> AsyncIterator[bytes]:
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
+
+        def on_phase(phase: str) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, ("phase", phase))
+
+        def run_and_persist() -> dict[str, object]:
+            with Session(bind=worker_engine) as worker_session:
+                workspace_obj = worker_session.get(Workspace, workspace_id_value)
+                chat_session_obj = worker_session.get(ChatSession, chat_session_id_value)
+                user_obj = worker_session.get(User, user_id_value)
+                llm_obj = worker_session.get(LLMProviderConnection, llm_connection_id_value)
+                database_obj = worker_session.get(
+                    DatabaseConnection, database_connection_id_value
+                )
+                if (
+                    workspace_obj is None
+                    or chat_session_obj is None
+                    or user_obj is None
+                    or llm_obj is None
+                    or database_obj is None
+                ):
+                    raise RuntimeError("Chat context is no longer available.")
+
+                conversation_messages = list_chat_messages(
+                    worker_session,
+                    user_obj,
+                    workspace_obj,
+                    chat_session_obj,
+                )
+                request_metadata: dict[str, object] = {
+                    "llm_provider_connection_id": str(llm_obj.id),
+                    "database_connection_id": str(database_obj.id),
+                    "query_pipeline_status": "pending",
+                }
+                user_message = create_chat_message(
+                    worker_session,
+                    user_obj,
+                    workspace_obj,
+                    chat_session_obj,
+                    question,
+                    metadata=request_metadata,
+                )
+                pipeline_result = run_sql_pipeline_skeleton(
+                    question=question,
+                    llm_connection=llm_obj,
+                    database_connection=database_obj,
+                    settings=settings,
+                    platform_session=worker_session,
+                    user=user_obj,
+                    chat_session=chat_session_obj,
+                    conversation_messages=conversation_messages,
+                    on_phase=on_phase,
+                )
+                assistant_message = create_chat_message(
+                    worker_session,
+                    user_obj,
+                    workspace_obj,
+                    chat_session_obj,
+                    pipeline_result.assistant_content,
+                    role=ChatMessageRole.ASSISTANT,
+                    metadata={
+                        **request_metadata,
+                        **build_public_chat_query_metadata(pipeline_result.metadata),
+                    },
+                )
+                query_memory_candidate = maybe_create_query_memory_candidate(
+                    worker_session,
+                    user=user_obj,
+                    workspace=workspace_obj,
+                    database_connection=database_obj,
+                    user_message=user_message,
+                    assistant_message=assistant_message,
+                    pipeline_metadata=pipeline_result.metadata,
+                )
+                create_audit_log(
+                    worker_session,
+                    event_type="chat_query.completed",
+                    user=user_obj,
+                    workspace=workspace_obj,
+                    metadata=build_chat_query_audit_metadata(
+                        user_message=user_message,
+                        assistant_message=assistant_message,
+                        llm_provider_connection_id=llm_obj.id,
+                        database_connection_id=database_obj.id,
+                        pipeline_metadata=pipeline_result.metadata,
+                        query_memory_candidate_id=(
+                            query_memory_candidate.id
+                            if query_memory_candidate is not None
+                            else None
+                        ),
+                    ),
+                )
+                worker_session.commit()
+                worker_session.refresh(user_message)
+                worker_session.refresh(assistant_message)
+                return {
+                    "user_message": to_chat_message_response(user_message).model_dump(
+                        mode="json"
+                    ),
+                    "assistant_message": to_chat_message_response(
+                        assistant_message
+                    ).model_dump(mode="json"),
+                }
+
+        async def runner() -> None:
+            try:
+                result = await asyncio.to_thread(run_and_persist)
+                loop.call_soon_threadsafe(queue.put_nowait, ("done", result))
+            except Exception as error:  # noqa: BLE001
+                loop.call_soon_threadsafe(queue.put_nowait, ("error", error))
+
+        task = asyncio.create_task(runner())
+        try:
+            while True:
+                kind, value = await queue.get()
+                if kind == "phase":
+                    yield _ndjson_line({"type": "phase", "phase": cast(str, value)})
+                elif kind == "done":
+                    yield _ndjson_line({"type": "done", **cast("dict[str, object]", value)})
+                    return
+                else:
+                    yield _ndjson_line(
+                        {
+                            "type": "error",
+                            "message": "The assistant could not complete the request.",
+                        }
+                    )
+                    return
+        finally:
+            await task
+
+    return StreamingResponse(event_stream(), media_type="application/x-ndjson")
