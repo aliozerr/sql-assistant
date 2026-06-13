@@ -26,6 +26,9 @@ These rules apply to Codex-assisted work in this repository.
   - `docs/...`
 - Push the task branch and merge through a pull request.
 - Do not push to GitHub unless the user explicitly asks.
+- Attribute commits to the repository owner only. Do not add `Co-Authored-By:`
+  trailers for AI assistants (e.g. Claude/Codex) to commit messages or PR
+  descriptions, and keep those assistants out of the contributor list.
 
 ## Dependency Workflow
 
@@ -38,6 +41,12 @@ These rules apply to Codex-assisted work in this repository.
 - Alembic revision IDs must fit the default `alembic_version.version_num` column.
 - Keep each `revision` string at 32 characters or fewer. Prefer compact IDs such as `0017_query_memory_hash` over long descriptive IDs.
 - After creating or renaming a migration, run `uv run alembic heads` and `uv run alembic upgrade head` locally before treating the migration as ready.
+- After any model/schema change, chain the new migration onto the current head:
+  set its `down_revision` to the existing single head so the head advances
+  linearly. `uv run alembic heads` must report exactly one head — never leave
+  branching or multiple heads (this has broken upgrades before). When in doubt,
+  generate the revision with `uv run alembic revision --autogenerate` so the
+  `down_revision` is wired to the current head automatically, then review it.
 
 ## Suggested Defaults
 
