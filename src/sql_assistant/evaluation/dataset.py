@@ -1,0 +1,152 @@
+"""Loading and validation of text-to-SQL evaluation datasets.
+
+A dataset is a JSON file of labelled cases. Each case pairs a natural-language
+question with a ``canonical_sql`` whose execution against the connected database
+defines the ground-truth result; the model's answer is graded against that
+result (see :mod:`sql_assistant.evaluation.result_comparison`).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+
+from sql_assistant.evaluation.result_comparison import ComparisonMode
+
+DATASETS_DIR = Path(__file__).resolve().parent / "datasets"
+DEFAULT_DATASET_FILE = "northwind_text2sql.json"
+
+
+class Difficulty(StrEnum):
+    """Difficulty tier for an evaluation case."""
+
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+@dataclass(frozen=True)
+class Text2SqlCase:
+    """A single labelled text-to-SQL evaluation case."""
+
+    id: str
+    difficulty: Difficulty
+    question: str
+    canonical_sql: str
+    comparison_mode: ComparisonMode
+    ordered: bool
+    tags: tuple[str, ...]
+    notes: str | None
+
+
+@dataclass(frozen=True)
+class Text2SqlDataset:
+    """A named collection of evaluation cases for one schema/dialect."""
+
+    schema: str
+    dialect: str
+    cases: tuple[Text2SqlCase, ...]
+
+    def by_difficulty(self, difficulty: Difficulty) -> tuple[Text2SqlCase, ...]:
+        return tuple(case for case in self.cases if case.difficulty is difficulty)
+
+
+class DatasetError(ValueError):
+    """Raised when an evaluation dataset is malformed."""
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise DatasetError(message)
+
+
+def _parse_case(raw: Mapping[str, object]) -> Text2SqlCase:
+    case_id = raw.get("id")
+    _require(isinstance(case_id, str) and bool(case_id), "case is missing a non-empty 'id'")
+    assert isinstance(case_id, str)
+
+    question = raw.get("question")
+    canonical_sql = raw.get("canonical_sql")
+    _require(
+        isinstance(question, str) and bool(question),
+        f"case '{case_id}' is missing 'question'",
+    )
+    _require(
+        isinstance(canonical_sql, str) and bool(canonical_sql),
+        f"case '{case_id}' is missing 'canonical_sql'",
+    )
+    assert isinstance(question, str)
+    assert isinstance(canonical_sql, str)
+
+    raw_difficulty = raw.get("difficulty")
+    raw_mode = raw.get("comparison_mode", ComparisonMode.SUBSET.value)
+    _require(isinstance(raw_difficulty, str), f"case '{case_id}' has invalid 'difficulty'")
+    _require(isinstance(raw_mode, str), f"case '{case_id}' has invalid 'comparison_mode'")
+    assert isinstance(raw_difficulty, str)
+    assert isinstance(raw_mode, str)
+    try:
+        difficulty = Difficulty(raw_difficulty)
+        comparison_mode = ComparisonMode(raw_mode)
+    except ValueError as error:
+        raise DatasetError(f"case '{case_id}' has an invalid difficulty/mode: {error}") from error
+
+    raw_tags = raw.get("tags", [])
+    _require(
+        isinstance(raw_tags, Sequence) and not isinstance(raw_tags, str | bytes),
+        f"case '{case_id}' has invalid 'tags'",
+    )
+    assert isinstance(raw_tags, Sequence)
+    notes = raw.get("notes")
+    _require(notes is None or isinstance(notes, str), f"case '{case_id}' has invalid 'notes'")
+
+    return Text2SqlCase(
+        id=case_id,
+        difficulty=difficulty,
+        question=question,
+        canonical_sql=canonical_sql,
+        comparison_mode=comparison_mode,
+        ordered=bool(raw.get("ordered", False)),
+        tags=tuple(str(tag) for tag in raw_tags),
+        notes=notes if isinstance(notes, str) else None,
+    )
+
+
+@lru_cache
+def load_text2sql_dataset(filename: str = DEFAULT_DATASET_FILE) -> Text2SqlDataset:
+    """Load and validate a bundled text-to-SQL dataset."""
+
+    path = DATASETS_DIR / filename
+    _require(path.is_file(), f"dataset file not found: {filename}")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    _require(isinstance(payload, Mapping), "dataset must be a JSON object")
+    assert isinstance(payload, Mapping)
+
+    schema = payload.get("schema")
+    dialect = payload.get("dialect")
+    raw_cases = payload.get("cases")
+    _require(isinstance(schema, str) and bool(schema), "dataset is missing 'schema'")
+    _require(isinstance(dialect, str) and bool(dialect), "dataset is missing 'dialect'")
+    _require(
+        isinstance(raw_cases, Sequence) and not isinstance(raw_cases, str | bytes),
+        "dataset is missing a 'cases' list",
+    )
+    assert isinstance(schema, str)
+    assert isinstance(dialect, str)
+    assert isinstance(raw_cases, Sequence)
+
+    cases: list[Text2SqlCase] = []
+    seen_ids: set[str] = set()
+    for raw_case in raw_cases:
+        _require(isinstance(raw_case, Mapping), "each case must be a JSON object")
+        assert isinstance(raw_case, Mapping)
+        case = _parse_case(raw_case)
+        _require(case.id not in seen_ids, f"duplicate case id: {case.id}")
+        seen_ids.add(case.id)
+        cases.append(case)
+
+    _require(bool(cases), "dataset has no cases")
+    return Text2SqlDataset(schema=schema, dialect=dialect, cases=tuple(cases))
