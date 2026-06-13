@@ -226,6 +226,11 @@ def build_public_chat_query_metadata(
             "timeout_enforced": sql_execution.get("timeout_enforced"),
         }
 
+    # Never surface the raw parse-exception text. The UI only needs the presence
+    # of a parse failure (it renders a fixed public message), so redact the detail.
+    if "parse_error" in public_metadata:
+        public_metadata["parse_error"] = "parse_failed"
+
     return public_metadata
 
 

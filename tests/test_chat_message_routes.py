@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from sql_assistant.api.app import create_app
+from sql_assistant.api.routes.chat_messages import build_public_chat_query_metadata
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
@@ -849,6 +850,21 @@ def test_ask_chat_question_rejects_database_from_another_workspace(client: TestC
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Database connection was not found."
+
+
+def test_build_public_chat_query_metadata_redacts_raw_parse_error() -> None:
+    public_metadata = build_public_chat_query_metadata(
+        {
+            "query_pipeline_status": "parse_failed",
+            "parse_error": "ValueError: unexpected token at 0xfeed in provider payload",
+        }
+    )
+
+    # The raw exception text must not reach the client; only the presence of a
+    # parse failure is kept so the UI can still render its fixed badge.
+    assert public_metadata["parse_error"] == "parse_failed"
+    assert "unexpected token" not in str(public_metadata)
+    assert public_metadata["query_pipeline_status"] == "parse_failed"
 
 
 def test_ask_chat_question_stream_emits_phases_and_persists_messages(
