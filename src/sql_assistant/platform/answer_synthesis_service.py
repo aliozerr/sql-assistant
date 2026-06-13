@@ -41,6 +41,15 @@ _REASONING_LEAK_MARKERS = (
     "row_limit",
     "row_count",
     "finish_reason",
+    # Turkish meta-commentary (answers are produced in the user's language). Kept
+    # to high-precision phrases that should not appear in a final data answer.
+    "kullanıcı soruyor",
+    "kullanıcı istiyor",
+    "yapmam gerek",
+    "yapmamız gerek",
+    "hesaplamamız gerek",
+    "adım adım",
+    "düşünelim",
 )
 
 
