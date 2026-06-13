@@ -1113,7 +1113,11 @@ def run_sql_pipeline_skeleton(
 
     answer_content = answer_result.content.strip()
     if not answer_content or _looks_like_reasoning_leak(answer_content):
-        answer_content = _with_truncation_notice(draft.explanation, execution)
+        answer_content = draft.explanation
+    # Guarantee the row-limit caveat deterministically rather than relying on the
+    # synthesis prompt: the notice is idempotent and only appends when the result
+    # actually hit the row limit.
+    answer_content = _with_truncation_notice(answer_content, execution)
     quality_judge = evaluate_deterministic_quality(
         question=question,
         sql=generated_sql,
