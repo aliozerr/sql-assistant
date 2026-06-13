@@ -122,16 +122,22 @@ def test_list_workspace_audit_logs_returns_secretless_workspace_events(
 
     assert response.status_code == 200
     events = response.json()
-    assert [event["event_type"] for event in events] == [
+    workspace_events = [event for event in events if event["workspace_id"] is not None]
+    assert [event["event_type"] for event in workspace_events] == [
         "database_connection.created",
         "workspace.created",
     ]
-    assert events[0]["metadata"] == {
+    # The viewer's own account-level auth events are surfaced alongside them.
+    account_event_types = {event["event_type"] for event in events if event["workspace_id"] is None}
+    assert "auth.registered" in account_event_types
+
+    connection_event = workspace_events[0]
+    assert connection_event["metadata"] == {
         "database_connection_id": connection_response.json()["id"],
         "provider_type": "postgresql",
     }
-    assert "password" not in events[0]["metadata"]
-    assert "encrypted_password" not in events[0]["metadata"]
+    assert "password" not in connection_event["metadata"]
+    assert "encrypted_password" not in connection_event["metadata"]
 
 
 def test_list_workspace_audit_logs_rejects_workspace_non_member(client: TestClient) -> None:
@@ -165,8 +171,35 @@ def test_list_workspace_audit_logs_does_not_prune_expired_logs_on_read(
     )
 
     assert response.status_code == 200
-    assert [event["event_type"] for event in response.json()] == [
+    workspace_event_types = [
+        event["event_type"] for event in response.json() if event["workspace_id"] is not None
+    ]
+    assert workspace_event_types == [
         "workspace.created",
         "old.event",
     ]
     assert session.query(AuditLog).filter_by(event_type="old.event").one_or_none() is not None
+
+
+def test_list_workspace_audit_logs_surfaces_only_the_viewer_own_auth_events(
+    client: TestClient,
+) -> None:
+    viewer_token = register_and_get_token(client, "ada@example.com")
+    # A second user's account-level auth events must not leak into the view.
+    register_and_get_token(client, "grace@example.com")
+    workspace_body = create_workspace(client, viewer_token, "Ada Analytics")
+
+    response = client.get(
+        f"/workspaces/{workspace_body['id']}/audit-logs",
+        headers=auth_headers(viewer_token),
+    )
+
+    assert response.status_code == 200
+    account_events = [event for event in response.json() if event["workspace_id"] is None]
+    assert {event["event_type"] for event in account_events} == {
+        "auth.registered",
+        "auth.email_verification_code_created",
+        "auth.email_verified",
+    }
+    # Exactly the viewer's three account events — none of the other user's leak in.
+    assert len(account_events) == 3

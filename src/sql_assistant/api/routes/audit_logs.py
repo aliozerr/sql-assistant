@@ -12,7 +12,10 @@ from sql_assistant.api.routes.workspace_common import (
 )
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import list_audit_logs_for_workspace
+from sql_assistant.platform.audit_service import (
+    list_account_audit_logs_for_user,
+    list_audit_logs_for_workspace,
+)
 from sql_assistant.platform.models import AuditLog, User, WorkspaceRole
 from sql_assistant.platform.schemas import AuditLogResponse
 from sql_assistant.platform.session_service import (
@@ -53,5 +56,14 @@ def list_workspace_audit_logs_endpoint(
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
 
-    audit_logs = list_audit_logs_for_workspace(session, workspace)
+    # Workspace events plus the viewer's own account-level auth events (login,
+    # registration, etc.), which carry no workspace_id and would otherwise never
+    # surface in the workspace audit view.
+    workspace_logs = list_audit_logs_for_workspace(session, workspace)
+    account_logs = list_account_audit_logs_for_user(session, current_user)
+    audit_logs = sorted(
+        [*workspace_logs, *account_logs],
+        key=lambda audit_log: (audit_log.created_at, audit_log.id),
+        reverse=True,
+    )
     return [to_audit_log_response(audit_log) for audit_log in audit_logs]
