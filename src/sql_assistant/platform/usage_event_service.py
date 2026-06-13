@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from sql_assistant.platform.metadata_sanitizer import sanitize_metadata
@@ -68,3 +68,15 @@ def list_usage_events_for_workspace(
         .order_by(UsageEvent.created_at.desc(), UsageEvent.id.desc())
     )
     return list(session.scalars(statement).all())
+
+
+def delete_usage_events_for_workspace(session: Session, workspace: Workspace) -> int:
+    """Delete every usage event for a workspace and return how many were removed."""
+
+    deleted_count = session.scalar(
+        select(func.count())
+        .select_from(UsageEvent)
+        .where(UsageEvent.workspace_id == workspace.id)
+    )
+    session.execute(delete(UsageEvent).where(UsageEvent.workspace_id == workspace.id))
+    return int(deleted_count or 0)

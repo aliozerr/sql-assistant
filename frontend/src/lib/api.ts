@@ -22,6 +22,7 @@ import type {
   User,
   Workspace,
   WorkspaceMember,
+  WorkspaceMetricsResetResponse,
   WorkspaceMetricsSummary,
   WorkspaceOperationalStatus,
   WorkspaceInvitation,
@@ -219,6 +220,16 @@ export function getWorkspaceOperationalStatus(
   workspaceId: string,
 ): Promise<WorkspaceOperationalStatus> {
   return request<WorkspaceOperationalStatus>(`/workspaces/${workspaceId}/operations/status`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function resetWorkspaceMetrics(
+  accessToken: string,
+  workspaceId: string,
+): Promise<WorkspaceMetricsResetResponse> {
+  return request<WorkspaceMetricsResetResponse>(`/workspaces/${workspaceId}/metrics/reset`, {
+    method: "POST",
     headers: authHeaders(accessToken),
   });
 }

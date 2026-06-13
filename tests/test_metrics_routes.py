@@ -159,3 +159,65 @@ def test_get_workspace_metrics_summary_rejects_workspace_non_member(
     )
 
     assert response.status_code == 404
+
+
+def test_reset_workspace_metrics_clears_usage_and_records_maintenance_run(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace_body = create_workspace(client, token, "Ada Analytics")
+    workspace = get_workspace_by_id(session, UUID(workspace_body["id"]))
+    assert workspace is not None
+    create_usage_event(
+        session,
+        workspace=workspace,
+        model="llama-3.3-70b",
+        operation_type=UsageOperationType.SQL_GENERATION,
+        total_tokens=125,
+        duration_ms=100,
+        status=UsageEventStatus.SUCCEEDED,
+    )
+    session.commit()
+
+    reset_response = client.post(
+        f"/workspaces/{workspace_body['id']}/metrics/reset",
+        headers=auth_headers(token),
+    )
+
+    assert reset_response.status_code == 200, reset_response.text
+    assert reset_response.json() == {
+        "workspace_id": workspace_body["id"],
+        "deleted_event_count": 1,
+    }
+
+    summary_response = client.get(
+        f"/workspaces/{workspace_body['id']}/metrics/summary",
+        headers=auth_headers(token),
+    )
+    assert summary_response.json()["totals"]["event_count"] == 0
+
+    operations_response = client.get(
+        f"/workspaces/{workspace_body['id']}/operations/status",
+        headers=auth_headers(token),
+    )
+    maintenance_runs = operations_response.json()["maintenance_runs"]
+    assert any(
+        run["task_name"] == "reset_usage_metrics"
+        and run["status"] == "succeeded"
+        and run["summary"]["deleted_event_count"] == 1
+        for run in maintenance_runs
+    )
+
+
+def test_reset_workspace_metrics_rejects_workspace_non_member(client: TestClient) -> None:
+    first_token = register_and_get_token(client, "ada@example.com")
+    second_token = register_and_get_token(client, "grace@example.com")
+    workspace = create_workspace(client, first_token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/metrics/reset",
+        headers=auth_headers(second_token),
+    )
+
+    assert response.status_code == 404

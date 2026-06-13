@@ -2125,6 +2125,12 @@ h3 {
   overflow: hidden;
 }
 
+/* The chat-preview header already names the active session, so the page
+   heading is redundant here; hiding it gives the conversation more height. */
+.chat-section > .section-heading {
+  display: none;
+}
+
 .chat-shell {
   display: grid;
   height: 100%;
@@ -2294,7 +2300,7 @@ h3 {
   min-height: 0;
   flex-direction: column;
   gap: 12px;
-  padding: 18px;
+  padding: 14px 16px;
   overflow: hidden;
 }
 
@@ -2428,6 +2434,42 @@ h3 {
   justify-self: center;
   align-self: center;
   background: var(--surface);
+}
+
+.chat-message.chat-thinking {
+  gap: 8px;
+}
+
+.chat-thinking-body {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  font-weight: 750;
+}
+
+.chat-thinking-spinner {
+  flex: 0 0 auto;
+  color: var(--accent);
+  animation: chat-spin 0.9s linear infinite;
+}
+
+.chat-thinking-word {
+  letter-spacing: 0.01em;
+}
+
+@keyframes chat-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-thinking-spinner {
+    animation: none;
+  }
 }
 
 .chat-message span,
@@ -3019,6 +3061,12 @@ h3 {
   white-space: nowrap;
 }
 
+.metrics-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .metrics-chart-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3080,6 +3128,15 @@ h3 {
   display: grid;
   gap: 8px;
   min-width: 0;
+}
+
+/* Keep the provider/model comparison panel the same height as the status-split
+   panel beside it: cap the list to the chart-frame height and scroll inside. */
+.metrics-model-list-scroll {
+  align-content: start;
+  max-height: 276px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .metrics-model-row {
@@ -3263,7 +3320,7 @@ h3 {
 
 .chat-chart-frame {
   min-width: 0;
-  height: 308px;
+  height: 300px;
   padding: 14px 8px 8px 4px;
   border: 1px solid var(--border);
   border-radius: 4px;

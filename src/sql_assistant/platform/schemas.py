@@ -304,6 +304,13 @@ class WorkspaceMetricsSummaryResponse(BaseModel):
     daily_usage: list[MetricsDailyUsageResponse]
 
 
+class WorkspaceMetricsResetResponse(BaseModel):
+    """Result of clearing a workspace's usage metrics."""
+
+    workspace_id: UUID
+    deleted_event_count: int
+
+
 class QueryMemoryCandidateReviewRequest(BaseModel):
     """Payload for reviewing a query memory candidate."""
 

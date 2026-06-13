@@ -84,7 +84,7 @@ export function VisualizationChart({
     const pieRows = chartRows(result, visualization, [categoryField, valueField]);
     return (
       <div className="chat-chart-frame">
-        <ResponsiveContainer height={280} width="100%">
+        <ResponsiveContainer height={276} width="100%">
           <PieChart>
             <Tooltip formatter={(value) => formatChartValue(value)} />
             <Pie
@@ -117,7 +117,7 @@ export function VisualizationChart({
     const seriesKeys = seriesField === null ? [valueField] : chartSeriesKeys(lineRows, categoryField);
     return (
       <div className="chat-chart-frame">
-        <ResponsiveContainer height={280} width="100%">
+        <ResponsiveContainer height={276} width="100%">
           <LineChart data={lineRows}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey={categoryField} tickLine={false} />
@@ -141,8 +141,11 @@ export function VisualizationChart({
 
   return (
     <div className="chat-chart-frame">
-      <ResponsiveContainer height={280} width="100%">
-        <BarChart data={chartRows(result, visualization, [categoryField, valueField], seriesField)}>
+      <ResponsiveContainer height={276} width="100%">
+        <BarChart
+          barCategoryGap="28%"
+          data={chartRows(result, visualization, [categoryField, valueField], seriesField)}
+        >
           <CartesianGrid strokeDasharray="3 3" />
           <XAxis dataKey={categoryField} tickLine={false} />
           <YAxis tickLine={false} width={58} />
@@ -158,6 +161,7 @@ export function VisualizationChart({
               dataKey={seriesKey}
               fill={CHART_COLORS[index % CHART_COLORS.length]}
               key={seriesKey}
+              maxBarSize={56}
               radius={[4, 4, 0, 0]}
             />
           ))}
@@ -224,13 +228,13 @@ function HistogramChart({
 
   return (
     <div className="chat-chart-frame">
-      <ResponsiveContainer height={280} width="100%">
-        <BarChart data={bins}>
+      <ResponsiveContainer height={276} width="100%">
+        <BarChart barCategoryGap="28%" data={bins}>
           <CartesianGrid strokeDasharray="3 3" />
           <XAxis dataKey="label" tickLine={false} />
           <YAxis allowDecimals={false} tickLine={false} width={58} />
           <Tooltip formatter={(value) => formatChartValue(value)} />
-          <Bar dataKey="count" fill={CHART_COLORS[1]} radius={[4, 4, 0, 0]} />
+          <Bar dataKey="count" fill={CHART_COLORS[1]} maxBarSize={56} radius={[4, 4, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>

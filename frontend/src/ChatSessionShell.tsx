@@ -1,6 +1,7 @@
 import {
   CheckCircle2,
   Copy,
+  Loader2,
   MessageSquareText,
   MinusCircle,
   Plus,
@@ -31,6 +32,19 @@ type PipelineBadge = {
 };
 
 const MAX_DECIMAL_DISPLAY_DIGITS = 4;
+
+const ASSISTANT_THINKING_WORDS = [
+  "Thinking",
+  "Reading schema",
+  "Drafting SQL",
+  "Validating",
+  "Executing",
+  "Composing answer",
+  "Mulling",
+  "Whirring",
+];
+
+const ASSISTANT_THINKING_INTERVAL_MS = 1800;
 
 const LazyVisualizationChart = lazy(() =>
   import("./ChatVisualizationChart").then((module) => ({
@@ -310,6 +324,7 @@ export function ChatSessionShell({
                         <small>{new Date(message.created_at).toLocaleString()}</small>
                       </article>
                     ))}
+                    {isCreatingChatMessage ? <AssistantThinkingIndicator /> : null}
                   </div>
                   <form className="chat-message-form" onSubmit={onCreateChatMessage}>
                     <textarea
@@ -367,6 +382,49 @@ export function ChatSessionShell({
         </article>
       </div>
     </section>
+  );
+}
+
+function usePrefersReducedMotion(): boolean {
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setPrefersReducedMotion(mediaQuery.matches);
+    const handleChange = (event: MediaQueryListEvent): void => {
+      setPrefersReducedMotion(event.matches);
+    };
+    mediaQuery.addEventListener("change", handleChange);
+    return () => mediaQuery.removeEventListener("change", handleChange);
+  }, []);
+
+  return prefersReducedMotion;
+}
+
+function AssistantThinkingIndicator(): ReactNode {
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const [wordIndex, setWordIndex] = useState(0);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      setWordIndex((index) => (index + 1) % ASSISTANT_THINKING_WORDS.length);
+    }, ASSISTANT_THINKING_INTERVAL_MS);
+    return () => window.clearInterval(interval);
+  }, [prefersReducedMotion]);
+
+  const word = prefersReducedMotion ? "Working" : ASSISTANT_THINKING_WORDS[wordIndex];
+
+  return (
+    <article className="chat-message assistant chat-thinking" aria-label="Assistant is thinking">
+      <span>assistant</span>
+      <div className="chat-thinking-body" aria-hidden>
+        <Loader2 className="chat-thinking-spinner" size={16} />
+        <span className="chat-thinking-word">{word}…</span>
+      </div>
+    </article>
   );
 }
 

@@ -153,6 +153,11 @@ export type WorkspaceMetricsSummary = {
   daily_usage: MetricsDailyUsage[];
 };
 
+export type WorkspaceMetricsResetResponse = {
+  workspace_id: string;
+  deleted_event_count: number;
+};
+
 export type MaintenanceRunStatus = {
   id: string;
   task_name: string;

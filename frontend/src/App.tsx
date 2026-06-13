@@ -55,6 +55,7 @@ import {
   getProviderCapabilities,
   getWorkspaceMetricsSummary,
   getWorkspaceOperationalStatus,
+  resetWorkspaceMetrics,
   listChatMessages,
   listChatSessions,
   listDatabaseConnections,
@@ -490,6 +491,7 @@ function Dashboard({
   const [metricsSummary, setMetricsSummary] = useState<WorkspaceMetricsSummary | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
+  const [isResettingMetrics, setIsResettingMetrics] = useState(false);
   const [operationalStatus, setOperationalStatus] =
     useState<WorkspaceOperationalStatus | null>(null);
   const [operationalStatusError, setOperationalStatusError] = useState<string | null>(null);
@@ -641,6 +643,7 @@ function Dashboard({
     setMetricsSummary(null);
     setMetricsError(null);
     setIsLoadingMetrics(false);
+    setIsResettingMetrics(false);
     setOperationalStatus(null);
     setOperationalStatusError(null);
     setIsLoadingOperationalStatus(false);
@@ -1124,6 +1127,42 @@ function Dashboard({
     } finally {
       if (isCurrentWorkspace(workspaceId)) {
         setIsLoadingMetrics(false);
+      }
+    }
+  }
+
+  async function handleResetMetrics(): Promise<void> {
+    if (selectedWorkspace === null || !canManageWorkspace(selectedWorkspace)) {
+      return;
+    }
+    const workspace = selectedWorkspace;
+    const workspaceId = workspace.id;
+    setIsResettingMetrics(true);
+
+    try {
+      await withAuthenticatedSession((accessToken) =>
+        resetWorkspaceMetrics(accessToken, workspaceId),
+      );
+      if (!isCurrentWorkspace(workspaceId)) {
+        return;
+      }
+      await refreshMetrics(workspace);
+      const status = await withAuthenticatedSession((accessToken) =>
+        getWorkspaceOperationalStatus(accessToken, workspaceId),
+      );
+      if (isCurrentWorkspace(workspaceId)) {
+        setOperationalStatus(status);
+        setOperationalStatusError(null);
+      }
+    } catch (error) {
+      if (isCurrentWorkspace(workspaceId)) {
+        setMetricsError(
+          error instanceof ApiError ? error.message : "Could not reset metrics.",
+        );
+      }
+    } finally {
+      if (isCurrentWorkspace(workspaceId)) {
+        setIsResettingMetrics(false);
       }
     }
   }
@@ -2941,6 +2980,8 @@ function Dashboard({
               <MetricsDashboard
                 error={metricsError}
                 isLoading={isLoadingMetrics}
+                isResetting={isResettingMetrics}
+                onReset={handleResetMetrics}
                 summary={metricsSummary}
               />
               <OperationalStatusPanel
