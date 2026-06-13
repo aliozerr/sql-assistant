@@ -403,21 +403,27 @@ export async function askChatQuestionStream(
     }
   };
 
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) {
-      break;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIndex = buffer.indexOf("\n");
+      while (newlineIndex !== -1) {
+        processLine(buffer.slice(0, newlineIndex));
+        buffer = buffer.slice(newlineIndex + 1);
+        newlineIndex = buffer.indexOf("\n");
+      }
     }
-    buffer += decoder.decode(value, { stream: true });
-    let newlineIndex = buffer.indexOf("\n");
-    while (newlineIndex !== -1) {
-      processLine(buffer.slice(0, newlineIndex));
-      buffer = buffer.slice(newlineIndex + 1);
-      newlineIndex = buffer.indexOf("\n");
+    if (buffer.trim()) {
+      processLine(buffer);
     }
-  }
-  if (buffer.trim()) {
-    processLine(buffer);
+  } finally {
+    // Release the stream on any exit (a thrown error event, early return, or
+    // normal completion) so the underlying connection isn't left dangling.
+    void reader.cancel().catch(() => {});
   }
 
   if (state.result === null) {

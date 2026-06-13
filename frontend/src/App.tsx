@@ -2191,6 +2191,23 @@ function Dashboard({
         return nextSessions;
       });
       setChatMessages([]);
+      // Drop this chat's per-session state so the maps don't grow unbounded.
+      setChatConnectionSelectionBySession((current) => {
+        if (!(chatSession.id in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[chatSession.id];
+        return next;
+      });
+      setChatThinkingPhaseBySession((current) => {
+        if (!(chatSession.id in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[chatSession.id];
+        return next;
+      });
       await refreshAuditLogs(selectedWorkspace);
     } catch (error) {
       setChatSessionError(
