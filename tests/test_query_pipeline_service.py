@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import sql_assistant.platform.answer_synthesis_service as answer_synthesis_service
 import sql_assistant.platform.query_pipeline_service as query_pipeline_service
+import sql_assistant.platform.query_schema_context_service as query_schema_context_service
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
@@ -2123,7 +2124,7 @@ def test_serialize_schema_context_filters_question_relevant_tables() -> None:
     )
 
     payload = json.loads(
-        query_pipeline_service.serialize_schema_context(
+        query_schema_context_service.serialize_schema_context(
             schema,
             question="2018 yılında yayınlanan filmler hangileri",
         )
@@ -2153,7 +2154,7 @@ def test_serialize_schema_context_keeps_small_schema_full() -> None:
     )
 
     payload = json.loads(
-        query_pipeline_service.serialize_schema_context(
+        query_schema_context_service.serialize_schema_context(
             schema,
             question="müşterileri listele",
         )
@@ -2191,7 +2192,7 @@ def test_serialize_schema_context_bounds_large_schema_without_metadata_match() -
     )
 
     payload = json.loads(
-        query_pipeline_service.serialize_schema_context(
+        query_schema_context_service.serialize_schema_context(
             schema,
             question="müşterileri listele",
         )
@@ -2283,7 +2284,7 @@ def test_parse_schema_context_selector_response_rejects_unknown_tables() -> None
     schema = DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")])
 
     with pytest.raises(ValueError, match="unknown table names"):
-        query_pipeline_service.parse_schema_context_selector_response(
+        query_schema_context_service.parse_schema_context_selector_response(
             '{"table_names":["missing_orders"],"routine_names":[],"confidence":0.5,"reason":"x"}',
             schema=schema,
             routines=None,
@@ -2374,7 +2375,7 @@ def test_serialize_schema_context_truncates_prompt_metadata_values() -> None:
         ]
     )
 
-    payload = json.loads(query_pipeline_service.serialize_schema_context(schema))
+    payload = json.loads(query_schema_context_service.serialize_schema_context(schema))
     table = payload["tables"][0]
 
     assert table["name"] == f"{'x' * 237}..."
