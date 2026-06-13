@@ -130,12 +130,17 @@ export function MetricsDashboard({
               </div>
               <div className="metrics-chart-frame">
                 <ResponsiveContainer height={250} width="100%">
-                  <BarChart data={operationSummaries}>
+                  <BarChart barCategoryGap="28%" data={operationSummaries}>
                     <CartesianGrid strokeDasharray="3 3" />
                     <XAxis dataKey="operation_type" tickLine={false} />
                     <YAxis allowDecimals={false} tickLine={false} width={58} />
                     <Tooltip formatter={(value) => formatTooltipValue(value)} />
-                    <Bar dataKey="event_count" fill={METRIC_COLORS[0]} radius={[4, 4, 0, 0]} />
+                    <Bar
+                      dataKey="event_count"
+                      fill={METRIC_COLORS[0]}
+                      maxBarSize={56}
+                      radius={[4, 4, 0, 0]}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
