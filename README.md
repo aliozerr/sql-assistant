@@ -270,6 +270,12 @@ uv run sql-assistant-evaluate-judge                          # LLM-judge contrac
 uv run sql-assistant-benchmark                               # cross-database benchmark
 ```
 
+The **text-to-SQL accuracy harness** grades generated SQL by its **execution
+result** (not string match) against a bundled dataset — `--dataset northwind`
+(SQLite, 90 cases) or `--dataset pagila` (PostgreSQL, 120 cases). Run it with
+`python -m sql_assistant.evaluation.text2sql_benchmark …`; full instructions are
+in [`docs/text2sql_evaluation.md`](docs/text2sql_evaluation.md).
+
 Migrations are managed with Alembic (`uv run alembic upgrade head`). Migration `0015_embedding_vectors`
 runs `CREATE EXTENSION IF NOT EXISTS vector` — make sure the migration role can create extensions, or
 have a DBA enable `pgvector` first.
