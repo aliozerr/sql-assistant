@@ -143,6 +143,7 @@ function normalizeEmail(email: string): string {
 
 function App() {
   const [authState, setAuthState] = useState<AuthSession | null>(() => loadRememberedAuth());
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [invitationToken, setInvitationToken] = useState<string | null>(() =>
     getInvitationTokenFromHash(),
   );
@@ -268,16 +269,20 @@ function App() {
 
   function handleAuthenticated(authSession: AuthSession): void {
     window.history.replaceState(null, "", `${window.location.pathname}#overview`);
+    setSessionExpired(false);
     setAuthState(authSession);
     saveRememberedAuth(authSession);
   }
 
-  function handleLogout(): void {
+  function handleLogout(options?: { expired?: boolean }): void {
     // Best-effort server-side revocation + httpOnly cookie clear; never block
     // sign-out on the network call.
     void logout().catch(() => undefined);
     clearRememberedAuth();
     setAuthState(null);
+    // Surface a gentle notice when the session expired, rather than dropping the
+    // user to the landing page with no explanation.
+    setSessionExpired(options?.expired === true);
   }
 
   function handleDismissInvitationError(): void {
@@ -340,6 +345,7 @@ function App() {
       invitationError={invitationError}
       onAuthenticated={handleAuthenticated}
       onToggleTheme={toggleThemeMode}
+      sessionExpired={sessionExpired}
       themeMode={themeMode}
     />
   );
@@ -462,10 +468,11 @@ function Dashboard({
   authState: AuthSession;
   onToggleTheme: () => void;
   onAuthSessionRefreshed: (authSession: AuthSession) => void;
-  onLogout: () => void;
+  onLogout: (options?: { expired?: boolean }) => void;
   themeMode: ThemeMode;
 }) {
   const refreshPromiseRef = useRef<Promise<AuthSession> | null>(null);
+  const lastProactiveRefreshRef = useRef(0);
   const selectedWorkspaceIdRef = useRef<string | null>(null);
   const selectedChatSessionIdRef = useRef<string | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -861,15 +868,57 @@ function Dashboard({
         throw error;
       }
 
+      // The access token expired. Refresh once; only a genuine auth failure —
+      // the refresh itself failing, or the retry still returning 401 — should
+      // sign the user out. A transient error on the retry (a network blip, a 500
+      // from a reloading dev server) must not, or it kicks the user out for no
+      // reason.
+      let refreshedAuthSession: AuthSession;
       try {
-        const refreshedAuthSession = await refreshDashboardAuth();
-        return await operation(refreshedAuthSession.accessToken);
+        refreshedAuthSession = await refreshDashboardAuth();
       } catch (refreshError) {
-        onLogout();
+        onLogout({ expired: true });
         throw refreshError;
+      }
+
+      try {
+        return await operation(refreshedAuthSession.accessToken);
+      } catch (retryError) {
+        if (retryError instanceof ApiError && retryError.status === 401) {
+          onLogout({ expired: true });
+        }
+        throw retryError;
       }
     }
   }
+
+  // Proactively keep the session fresh: refresh the access token when the tab
+  // regains focus (e.g. after the app sat in the background for a while) and on
+  // a periodic timer, throttled so the rotating refresh token is not spun too
+  // often. This keeps the access token from being expired when the user acts,
+  // avoiding the 401 storm — and the forced logout — on resume. Genuine expiry
+  // is still handled reactively by withAuthenticatedSession.
+  useEffect(() => {
+    function maybeRefresh(): void {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastProactiveRefreshRef.current < 5 * 60 * 1000) {
+        return;
+      }
+      lastProactiveRefreshRef.current = now;
+      void refreshDashboardAuth().catch(() => undefined);
+    }
+    document.addEventListener("visibilitychange", maybeRefresh);
+    window.addEventListener("focus", maybeRefresh);
+    const interval = window.setInterval(maybeRefresh, 5 * 60 * 1000);
+    return () => {
+      document.removeEventListener("visibilitychange", maybeRefresh);
+      window.removeEventListener("focus", maybeRefresh);
+      window.clearInterval(interval);
+    };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -2538,7 +2587,7 @@ function Dashboard({
               <strong>{authState.user.full_name || authState.user.email}</strong>
               <small>{authState.user.email}</small>
             </div>
-            <button aria-label="Logout" onClick={onLogout} type="button">
+            <button aria-label="Logout" onClick={() => onLogout()} type="button">
               <LogOut size={15} />
             </button>
           </div>
