@@ -1,0 +1,199 @@
+# Text-to-SQL Evaluation
+
+This guide explains how the SQL Assistant text-to-SQL benchmark works: what it
+measures, how it grades answers, which metrics it reports, how to run it, and how
+to read and extend it.
+
+## What it measures
+
+The benchmark measures **execution accuracy**: for a natural-language question,
+does the assistant produce SQL whose **result** matches the expected result?
+
+It deliberately does **not** compare SQL strings. Two very different queries can
+be equally correct, and a model should not be penalised for valid stylistic
+choices (different joins, aliases, column order, helper columns). What matters is
+whether the rows it returns are right.
+
+Because the answer depends on the connected model's quality, the dataset is
+organised into **easy / medium / hard** tiers so you can see where a given model
+starts to struggle.
+
+## How a case is graded
+
+For every case the runner ([text2sql_runner.py](../src/sql_assistant/evaluation/text2sql_runner.py)):
+
+1. Runs the **real pipeline** (`run_sql_pipeline_skeleton`) for the question, so
+   the measured latency, tokens, memory match and repair reflect the actual
+   product — not a stripped-down path.
+2. Takes the model's generated SQL from the pipeline metadata.
+3. Re-executes **both** the model's SQL and the case's `canonical_sql` against the
+   **connected database**, read-only, with a high and equal row limit (so neither
+   side is truncated by the chat display cap).
+4. Compares the two result sets
+   ([result_comparison.py](../src/sql_assistant/evaluation/result_comparison.py)).
+
+The `canonical_sql` is the **ground truth**: its result, computed live against
+your database, is what the model is graded against. There are no hand-written
+expected rows to keep in sync.
+
+Each case is run **k times** (default 3) to surface model non-determinism. A
+single run is graded `pass` only if the result matches; the case as a whole
+"passes" when it succeeds on a **majority** of its runs (`pass_rate >= 0.5`).
+
+> The runner records LLM usage events while it runs, but the benchmark **rolls
+> the session back**, so an evaluation does not pollute the workspace's real
+> usage metrics. The report is then stored in a separate, committed transaction.
+
+## Result comparison semantics
+
+Comparison is **column-name and column-order agnostic** — only values matter.
+Per-row matching has two strictness modes and an order flag:
+
+| Knob | Values | Meaning |
+| --- | --- | --- |
+| `comparison_mode` | `subset` (default) | Every ground-truth value must appear in the model's row. Extra helper columns are tolerated. |
+| `comparison_mode` | `exact` | The row's values must match exactly — no extra columns. |
+| `ordered` | `false` (default) | Rows are matched as an unordered bag (one-to-one, via bipartite matching). |
+| `ordered` | `true` | Rows are compared position-by-position — for ranking questions ("top 5", "highest first"). |
+
+Additional rules:
+
+- **Row count must match.** A model cannot pass by returning extra or missing
+  rows, even in `subset` mode.
+- **Numeric tolerance.** Numbers are rounded to 4 decimal places before
+  comparison, and integers/floats/decimals of equal value compare equal
+  (`120 == 120.0 == 120.00004`).
+- **Strings** are trimmed but case-sensitive.
+- **Types are tagged**, so the string `"1"` never equals the number `1`.
+
+## Metrics
+
+### Per attempt (one run of one case)
+
+- **outcome** — one of:
+  `pass`, `wrong_result`, `no_sql` (model produced none), `invalid_sql` (failed
+  read-only validation), `exec_error` (generated SQL failed to run),
+  `ground_truth_error` (the canonical SQL failed — usually a schema/dialect
+  mismatch, see caveats), `pipeline_error`.
+- **latency_ms** — end-to-end pipeline wall time.
+- **execution_ms** — time to execute the model's SQL.
+- **total_tokens** — LLM tokens consumed by the attempt.
+- **memory_matched / memory_top_score** — whether approved query-memory examples
+  were retrieved for the prompt, and the best similarity.
+- **repaired** — whether the pipeline had to repair the SQL after an execution
+  error.
+- **validation_passed** — whether the generated SQL passed read-only validation.
+
+### Aggregate (in the report)
+
+Reported overall, **per difficulty**, and **per tag** (join, cte, window, …):
+
+- **execution_accuracy** — fraction of cases that passed (majority over k runs).
+- **mean_pass_rate** — average per-case pass rate (a finer-grained view that
+  rewards partial consistency).
+- **median_latency_ms / p95_latency_ms** — latency distribution across attempts.
+- **avg_total_tokens** — average tokens per case.
+- **memory_match_rate**, **repair_rate**, **validation_rate**.
+- **outcome_counts** — histogram of attempt outcomes (where failures concentrate).
+
+The run also records the **provider and model**, so running the same dataset
+across different connected models gives a direct comparison.
+
+## Running it
+
+The benchmark runs against a workspace's existing **LLM** and **database**
+connections (it uses the real, decrypted connections through the normal
+read-only path):
+
+```bash
+python -m sql_assistant.evaluation.text2sql_benchmark \
+  --workspace-id <WORKSPACE_UUID> \
+  --llm-connection-id <LLM_CONNECTION_UUID> \
+  --database-connection-id <DATABASE_CONNECTION_UUID> \
+  --repeats 3 \
+  --store
+```
+
+- It prints the full report as JSON.
+- With `--store`, the report is persisted as an **evaluation run** (plus a
+  maintenance run) for the workspace, so it shows up alongside other runs.
+- To compare models, run it once per LLM connection with a descriptive
+  `--name`.
+
+## Interpreting results
+
+- **execution_accuracy** is the headline number; read it together with the
+  **by_difficulty** breakdown — a model can be near-perfect on easy aggregates
+  and weak on hard CTE/window questions.
+- **by_tag** tells you *what kind* of SQL trips the model up (joins, window
+  functions, date logic, …).
+- A high **repair_rate** or **wrong_result** count with low **invalid_sql**
+  means the model writes runnable-but-wrong SQL — a different problem than
+  syntactically broken output.
+- **mean_pass_rate** below **execution_accuracy** signals flakiness: the model
+  is right sometimes and wrong other times for the same question.
+
+## The dataset
+
+The bundled dataset is
+[northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json)
+(90 cases: 30 easy, 30 medium, 30 hard). Each case:
+
+```json
+{
+  "id": "medium_revenue_per_category",
+  "difficulty": "medium",
+  "question": "What is the total revenue per product category? ...",
+  "canonical_sql": "SELECT cat.CategoryName, SUM(...) AS revenue FROM ...",
+  "comparison_mode": "subset",
+  "ordered": false,
+  "tags": ["join", "aggregation", "group_by"],
+  "notes": null
+}
+```
+
+Difficulty tiers:
+
+- **easy** — single table; simple filter / aggregate / distinct / count.
+- **medium** — 2–3 table joins, `GROUP BY` / `HAVING`, top-N ordering, date
+  ranges.
+- **hard** — CTEs, window functions, subqueries (scalar/correlated),
+  multi-join, conditional/percentage logic, anti-joins.
+
+### Adding cases
+
+1. Add an object to the `cases` array with a unique `id`.
+2. Write a **correct** `canonical_sql` for the **target schema/dialect** — this
+   is the ground truth, so its correctness is what makes the case meaningful.
+3. Set `ordered: true` only for ranking questions; use `exact` mode only when
+   extra columns should be rejected.
+4. The loader ([dataset.py](../src/sql_assistant/evaluation/dataset.py)) validates
+   structure and rejects duplicate ids; `tests/test_eval_dataset.py` confirms the
+   bundled dataset stays well-formed.
+
+## Caveats and limitations
+
+- **Schema/dialect must match.** The bundled `canonical_sql` targets the classic
+  **Northwind on SQLite** (PascalCase identifiers, `` `Order Details` `` with a
+  space, SQLite functions like `strftime`/`julianday`, window functions). If your
+  connected database differs, some canonical queries may fail — that surfaces as
+  the `ground_truth_error` outcome, which flags a dataset/DB mismatch rather than
+  a model mistake.
+- **Ground truth is only as good as the canonical SQL.** A wrong canonical query
+  poisons that case; spot-check new cases against the real database.
+- **Window-function ties.** A few "top per group" cases assume no exact ties at
+  the maximum; genuine ties can make the comparison ambiguous.
+- **Non-determinism.** Cloud models vary run-to-run even at temperature 0; that
+  is exactly why cases are repeated and `pass_rate` is reported.
+- **Cost is not yet reported.** Token counts are captured; a monetary estimate
+  (tokens × model price) is a natural future addition.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| [result_comparison.py](../src/sql_assistant/evaluation/result_comparison.py) | Result-set equivalence (the grading core). |
+| [dataset.py](../src/sql_assistant/evaluation/dataset.py) | Dataset loading and validation. |
+| [datasets/northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json) | The 90-case Northwind dataset. |
+| [text2sql_runner.py](../src/sql_assistant/evaluation/text2sql_runner.py) | Runs the pipeline per case and grades it. |
+| [text2sql_benchmark.py](../src/sql_assistant/evaluation/text2sql_benchmark.py) | Aggregation, report, storage and CLI. |
