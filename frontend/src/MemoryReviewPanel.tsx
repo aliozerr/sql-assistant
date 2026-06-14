@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { Check, Copy, X } from "lucide-react";
 
+import { formatSqlForDisplay } from "./lib/sqlFormat";
 import type {
   DatabaseConnection,
   QueryMemoryCandidate,
@@ -47,7 +48,7 @@ export function MemoryReviewPanel({
     if (!navigator.clipboard) {
       return;
     }
-    void navigator.clipboard.writeText(candidate.sql).then(() => {
+    void navigator.clipboard.writeText(formatSqlForDisplay(candidate.sql)).then(() => {
       setCopiedCandidateId(candidate.id);
       window.setTimeout(() => setCopiedCandidateId(null), 1600);
     });
@@ -148,7 +149,7 @@ export function MemoryReviewPanel({
                     {copiedCandidateId === candidate.id ? "Copied" : "Copy"}
                   </button>
                 </div>
-                <pre>{candidate.sql}</pre>
+                <pre>{formatSqlForDisplay(candidate.sql)}</pre>
               </div>
               <div>
                 <strong>Answer</strong>
