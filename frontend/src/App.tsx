@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   BarChart3,
+  BookOpen,
   Brain,
   Cable,
   Check,
@@ -30,6 +31,7 @@ import {
 import { AuditLogList } from "./AuditLogList";
 import { ChatSessionShell } from "./ChatSessionShell";
 import { ConnectionList } from "./ConnectionList";
+import { DocsSection } from "./DocsSection";
 import { MemoryReviewPanel } from "./MemoryReviewPanel";
 import { MetricsDashboard } from "./MetricsDashboard";
 import { OperationalStatusPanel } from "./OperationalStatusPanel";
@@ -116,6 +118,7 @@ const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: n
   memory: Brain,
   workspace: Users,
   metrics: BarChart3,
+  docs: BookOpen,
 };
 
 type ThemeMode = "light" | "dark";
@@ -3130,6 +3133,8 @@ function Dashboard({
             </>
           )
         ) : null}
+
+        {activeSection === "docs" ? <DocsSection onNavigate={setActiveSection} /> : null}
 
         {activeSection === "chat" ? (
           <>
