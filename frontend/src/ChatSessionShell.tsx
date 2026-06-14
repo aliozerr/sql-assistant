@@ -615,6 +615,10 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
   const pipelineErrors = getPipelineErrors(message.metadata);
   const execution = getQueryResultPreview(message.metadata);
   const traceInsights = getPhaseFourTraceInsights(message.metadata);
+  // Total end-to-end response time (LLM generation + execution + answer), which
+  // is what the user actually waited for — distinct from the SQL query's own
+  // execution time below.
+  const totalLatencyMs = numberMetadata(message.metadata, "pipeline_latency_ms");
 
   function copyGeneratedSql(): void {
     if (!formattedSql || !navigator.clipboard) {
@@ -644,11 +648,18 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
         {execution ? (
           <small>
             {execution.rowCount ?? execution.rows.length} rows
-            {execution.durationMs !== null ? ` · ${execution.durationMs} ms` : ""}
+            {totalLatencyMs !== null ? ` · ${formatLatency(totalLatencyMs)}` : ""}
           </small>
         ) : null}
       </summary>
       <div className="chat-query-trace-body">
+        {execution && (execution.durationMs !== null || totalLatencyMs !== null) ? (
+          <p className="chat-query-trace-timing">
+            {totalLatencyMs !== null ? `Total response ${formatLatency(totalLatencyMs)}` : null}
+            {totalLatencyMs !== null && execution.durationMs !== null ? " · " : ""}
+            {execution.durationMs !== null ? `SQL executed in ${execution.durationMs} ms` : null}
+          </p>
+        ) : null}
         {generatedSql || hasSqlSummary ? (
           <section>
             <div className="chat-query-trace-heading">
@@ -1141,6 +1152,16 @@ export function numericValue(value: unknown): number | null {
     return Number.isFinite(parsedValue) ? parsedValue : null;
   }
   return null;
+}
+
+// Render a latency in whole milliseconds under a second, switching to seconds
+// (e.g. "9.2 s") once the wait is long enough that "9200 ms" reads awkwardly.
+function formatLatency(ms: number): string {
+  if (ms < 1000) {
+    return `${Math.round(ms)} ms`;
+  }
+  const seconds = ms / 1000;
+  return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`;
 }
 
 function getQueryResultPreview(metadata: Record<string, unknown>): QueryResultPreview | null {
