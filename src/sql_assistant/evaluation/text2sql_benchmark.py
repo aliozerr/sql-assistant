@@ -20,7 +20,11 @@ from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_session_factory
-from sql_assistant.evaluation.dataset import Difficulty, load_text2sql_dataset
+from sql_assistant.evaluation.dataset import (
+    DEFAULT_DATASET_FILE,
+    Difficulty,
+    load_text2sql_dataset,
+)
 from sql_assistant.evaluation.text2sql_runner import (
     DEFAULT_REPEATS,
     CaseResult,
@@ -153,6 +157,7 @@ def run_text2sql_benchmark(
     settings: Settings,
     repeats: int = DEFAULT_REPEATS,
     limit: int | None = None,
+    dataset_file: str = DEFAULT_DATASET_FILE,
     on_progress: Callable[[int, int, CaseResult], None] | None = None,
 ) -> dict[str, object]:
     """Run the benchmark against a workspace's connections and return a report.
@@ -173,7 +178,7 @@ def run_text2sql_benchmark(
 
     results = run_text2sql_evaluation(
         session,
-        dataset=load_text2sql_dataset(),
+        dataset=load_text2sql_dataset(dataset_file),
         llm_connection=llm_connection,
         database_connection=database_connection,
         settings=settings,
@@ -267,11 +272,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--limit", type=int, default=None, help="Only run the first N cases (quick check)."
     )
+    parser.add_argument(
+        "--dataset",
+        default="northwind",
+        help="Dataset to run: a bundled name (e.g. northwind, pagila) or a *.json filename.",
+    )
     parser.add_argument("--name", default="Text-to-SQL benchmark")
     parser.add_argument(
         "--store", action="store_true", help="Persist the report as an evaluation run."
     )
     args = parser.parse_args(argv)
+    dataset_file = (
+        args.dataset if args.dataset.endswith(".json") else f"{args.dataset}_text2sql.json"
+    )
 
     def _print_progress(index: int, total: int, result: CaseResult) -> None:
         status = "pass" if result.passed else result.attempts[-1].outcome.value
@@ -292,6 +305,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             settings=settings,
             repeats=args.repeats,
             limit=args.limit,
+            dataset_file=dataset_file,
             on_progress=_print_progress,
         )
         if args.store:
