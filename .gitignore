@@ -24,3 +24,6 @@ frontend/.vite/
 
 # OS / editor cruft
 .DS_Store
+
+# Local benchmark output
+report.json

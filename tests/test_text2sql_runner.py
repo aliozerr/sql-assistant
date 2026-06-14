@@ -246,3 +246,31 @@ def test_run_text2sql_evaluation_smoke(
     assert results.model == "gpt-test"
     assert len(results.cases) == 1
     assert results.cases[0].passed is True
+
+
+def test_run_text2sql_evaluation_limit_and_progress(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "get_sqlglot_dialect", lambda _provider: "sqlite")
+    monkeypatch.setattr(
+        runner, "run_sql_pipeline_skeleton", _pipeline_returning({"sql_generation": {"sql": "M"}})
+    )
+    monkeypatch.setattr(runner, "execute_readonly_query", _exec_returning(lambda _sql: [{"n": 1}]))
+    dataset = Text2SqlDataset(
+        schema="northwind",
+        dialect="sqlite",
+        cases=(_case(id="a"), _case(id="b"), _case(id="c")),
+    )
+    progress: list[tuple[int, int, str]] = []
+    results = run_text2sql_evaluation(
+        session,
+        dataset=dataset,
+        llm_connection=DUMMY,  # type: ignore[arg-type]
+        database_connection=DUMMY,  # type: ignore[arg-type]
+        settings=DUMMY_SETTINGS,  # type: ignore[arg-type]
+        repeats=1,
+        limit=2,
+        on_progress=lambda index, total, result: progress.append((index, total, result.case_id)),
+    )
+    assert [case.case_id for case in results.cases] == ["a", "b"]
+    assert progress == [(1, 2, "a"), (2, 2, "b")]

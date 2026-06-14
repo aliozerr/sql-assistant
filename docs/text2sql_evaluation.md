@@ -103,22 +103,73 @@ across different connected models gives a direct comparison.
 
 The benchmark runs against a workspace's existing **LLM** and **database**
 connections (it uses the real, decrypted connections through the normal
-read-only path):
+read-only path).
+
+### Prerequisites
+
+- Run it from the project root with the same environment as the server (the
+  venv active and `.env` configured) — it reads `.env` to reach the platform
+  database and decrypt your connections. The API **server does not need to be
+  running**; the CLI talks to the database and the model directly.
+- The target workspace must already have an **LLM provider connection** and a
+  **database connection** (create them in the app's Connections tab).
+
+### What one run does
+
+Each case makes a **real model call** (the API generates the SQL) and runs
+**two read-only queries** on your database — the model's SQL and the case's
+`canonical_sql` — then compares the two result sets (see *How a case is
+graded*). So a run costs real tokens and takes real time:
+
+> The dataset has **90 cases**, so `--repeats 3` is **270 model calls**. Start
+> with `--repeats 1` (90 calls) to confirm everything works before a full run.
+
+### Command
 
 ```bash
 python -m sql_assistant.evaluation.text2sql_benchmark \
   --workspace-id <WORKSPACE_UUID> \
   --llm-connection-id <LLM_CONNECTION_UUID> \
   --database-connection-id <DATABASE_CONNECTION_UUID> \
-  --repeats 3 \
-  --store
+  --repeats 1
 ```
 
-- It prints the full report as JSON.
-- With `--store`, the report is persisted as an **evaluation run** (plus a
-  maintenance run) for the workspace, so it shows up alongside other runs.
-- To compare models, run it once per LLM connection with a descriptive
-  `--name`.
+- **`--limit N`** runs only the first N cases — use it for a quick check (e.g.
+  `--limit 3`) before committing to the full ~90-case run.
+- Progress is printed to **stderr** as each case finishes (e.g.
+  `[12/90] medium_revenue_per_category: pass (pass 100%, 4200ms)`), so a long run
+  isn't silent — and it stays out of the JSON report on stdout.
+- To compare models, run it once per LLM connection with a descriptive `--name`.
+
+### Finding the connection IDs
+
+The three IDs live in the platform database. The easiest way to read them is
+from the app's API responses — open the app, then in the browser dev tools
+(F12) **Network** tab look at:
+
+- `GET /workspaces` → the workspace `id`
+- `GET /workspaces/{id}/llm-providers` → the LLM connection `id`
+- `GET /workspaces/{id}/database-connections` → the database connection `id`
+
+(Or query the platform database directly, e.g. `SELECT id, name FROM workspaces;`.)
+
+### Where the output goes
+
+- **Standard output** — the full report is always printed as JSON. Redirect it
+  to keep a copy:
+
+  ```bash
+  python -m sql_assistant.evaluation.text2sql_benchmark ... > report.json
+  ```
+
+- **The database** — only with `--store`. The report is committed as an
+  **`EvaluationRun`** row (plus a maintenance run, which appears under *Recent
+  maintenance jobs* in the app); the printed JSON then also includes the
+  `evaluation_run_id`.
+
+The runner's LLM usage events are **rolled back**, so an evaluation does not
+pollute the workspace's real usage metrics — the only persisted records are the
+evaluation/maintenance run when you pass `--store`.
 
 ## Interpreting results
 
