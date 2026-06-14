@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Iterable, Sequence
+import sys
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from statistics import median
 from uuid import UUID
@@ -151,6 +152,8 @@ def run_text2sql_benchmark(
     database_connection_id: UUID,
     settings: Settings,
     repeats: int = DEFAULT_REPEATS,
+    limit: int | None = None,
+    on_progress: Callable[[int, int, CaseResult], None] | None = None,
 ) -> dict[str, object]:
     """Run the benchmark against a workspace's connections and return a report.
 
@@ -175,6 +178,8 @@ def run_text2sql_benchmark(
         database_connection=database_connection,
         settings=settings,
         repeats=repeats,
+        limit=limit,
+        on_progress=on_progress,
     )
     report = build_text2sql_report(results)
     session.rollback()
@@ -259,11 +264,23 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--llm-connection-id", type=UUID, required=True)
     parser.add_argument("--database-connection-id", type=UUID, required=True)
     parser.add_argument("--repeats", type=int, default=DEFAULT_REPEATS)
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Only run the first N cases (quick check)."
+    )
     parser.add_argument("--name", default="Text-to-SQL benchmark")
     parser.add_argument(
         "--store", action="store_true", help="Persist the report as an evaluation run."
     )
     args = parser.parse_args(argv)
+
+    def _print_progress(index: int, total: int, result: CaseResult) -> None:
+        status = "pass" if result.passed else result.attempts[-1].outcome.value
+        print(
+            f"[{index}/{total}] {result.case_id}: {status} "
+            f"(pass {result.pass_rate:.0%}, {result.median_latency_ms}ms)",
+            file=sys.stderr,
+            flush=True,
+        )
 
     settings = get_settings()
     with get_session_factory()() as session:
@@ -274,6 +291,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             database_connection_id=args.database_connection_id,
             settings=settings,
             repeats=args.repeats,
+            limit=args.limit,
+            on_progress=_print_progress,
         )
         if args.store:
             evaluation_run_id = store_text2sql_report(

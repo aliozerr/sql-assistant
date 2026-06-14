@@ -13,6 +13,7 @@ pollute the workspace's real usage metrics.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from statistics import median
@@ -298,17 +299,25 @@ def run_text2sql_evaluation(
     database_connection: DatabaseConnection,
     settings: Settings,
     repeats: int = DEFAULT_REPEATS,
+    limit: int | None = None,
+    on_progress: Callable[[int, int, CaseResult], None] | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
 ) -> EvaluationResults:
-    """Run every case in the dataset and return the aggregated results.
+    """Run the dataset cases and return the aggregated results.
 
-    Records uncommitted usage events into ``session``; the caller should roll the
-    session back afterward to avoid polluting real usage metrics.
+    With ``limit`` only the first N cases run (handy for a quick check). After
+    each case ``on_progress(index, total, result)`` is called, so callers can
+    report progress on a long run. Records uncommitted usage events into
+    ``session``; the caller should roll the session back afterward to avoid
+    polluting real usage metrics.
     """
 
     dialect = get_sqlglot_dialect(database_connection.provider_type)
-    cases = tuple(
-        run_case(
+    selected = dataset.cases if limit is None else dataset.cases[:limit]
+    total = len(selected)
+    results: list[CaseResult] = []
+    for index, case in enumerate(selected, start=1):
+        result = run_case(
             session,
             case=case,
             llm_connection=llm_connection,
@@ -318,13 +327,14 @@ def run_text2sql_evaluation(
             repeats=repeats,
             send_llm_chat=send_llm_chat,
         )
-        for case in dataset.cases
-    )
+        results.append(result)
+        if on_progress is not None:
+            on_progress(index, total, result)
     return EvaluationResults(
         dataset_schema=dataset.schema,
         dialect=dialect,
         provider_type=str(llm_connection.provider_type),
         model=llm_connection.default_model or "",
         repeats=repeats,
-        cases=cases,
+        cases=tuple(results),
     )

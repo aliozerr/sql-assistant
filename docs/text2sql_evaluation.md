@@ -134,7 +134,12 @@ python -m sql_assistant.evaluation.text2sql_benchmark \
   --repeats 1
 ```
 
-To compare models, run it once per LLM connection with a descriptive `--name`.
+- **`--limit N`** runs only the first N cases — use it for a quick check (e.g.
+  `--limit 3`) before committing to the full ~90-case run.
+- Progress is printed to **stderr** as each case finishes (e.g.
+  `[12/90] medium_revenue_per_category: pass (pass 100%, 4200ms)`), so a long run
+  isn't silent — and it stays out of the JSON report on stdout.
+- To compare models, run it once per LLM connection with a descriptive `--name`.
 
 ### Finding the connection IDs
 
