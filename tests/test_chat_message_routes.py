@@ -466,7 +466,12 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
     }
     assert body["assistant_message"]["role"] == "assistant"
     assert body["assistant_message"]["content"] == "TR has 120 revenue."
-    assert body["assistant_message"]["metadata"] == {
+    assistant_metadata = dict(body["assistant_message"]["metadata"])
+    # The route records the total end-to-end response time; assert it is present
+    # and non-negative, then drop it so the rest can be compared exactly.
+    pipeline_latency_ms = assistant_metadata.pop("pipeline_latency_ms")
+    assert isinstance(pipeline_latency_ms, int) and pipeline_latency_ms >= 0
+    assert assistant_metadata == {
         "llm_provider_connection_id": llm_connection["id"],
         "database_connection_id": database_connection["id"],
         "query_pipeline_status": "answered",

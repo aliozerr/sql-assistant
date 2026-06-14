@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from time import perf_counter
 from typing import Annotated, cast
 from uuid import UUID
 
@@ -524,6 +525,7 @@ def ask_chat_question_endpoint(
         payload.question,
         metadata=request_metadata,
     )
+    pipeline_started_at = perf_counter()
     pipeline_result = run_sql_pipeline_skeleton(
         question=payload.question,
         llm_connection=llm_connection,
@@ -534,6 +536,7 @@ def ask_chat_question_endpoint(
         chat_session=chat_session,
         conversation_messages=conversation_messages,
     )
+    pipeline_latency_ms = max(round((perf_counter() - pipeline_started_at) * 1000), 0)
     assistant_message = create_chat_message(
         session,
         current_user,
@@ -544,6 +547,7 @@ def ask_chat_question_endpoint(
         metadata={
             **request_metadata,
             **build_public_chat_query_metadata(pipeline_result.metadata),
+            "pipeline_latency_ms": pipeline_latency_ms,
         },
     )
     query_memory_candidate = maybe_create_query_memory_candidate(
@@ -696,6 +700,7 @@ async def ask_chat_question_stream_endpoint(
                     question,
                     metadata=request_metadata,
                 )
+                pipeline_started_at = perf_counter()
                 pipeline_result = run_sql_pipeline_skeleton(
                     question=question,
                     llm_connection=llm_obj,
@@ -707,6 +712,9 @@ async def ask_chat_question_stream_endpoint(
                     conversation_messages=conversation_messages,
                     on_phase=on_phase,
                 )
+                pipeline_latency_ms = max(
+                    round((perf_counter() - pipeline_started_at) * 1000), 0
+                )
                 assistant_message = create_chat_message(
                     worker_session,
                     user_obj,
@@ -717,6 +725,7 @@ async def ask_chat_question_stream_endpoint(
                     metadata={
                         **request_metadata,
                         **build_public_chat_query_metadata(pipeline_result.metadata),
+                        "pipeline_latency_ms": pipeline_latency_ms,
                     },
                 )
                 query_memory_candidate = maybe_create_query_memory_candidate(
