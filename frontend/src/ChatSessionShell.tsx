@@ -11,9 +11,8 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { format as formatSql } from "sql-formatter";
-
 import { MorphingLoader } from "./MorphingLoader";
+import { formatSqlForDisplay } from "./lib/sqlFormat";
 import type {
   ChatMessage,
   ChatMessageFeedbackRating,
@@ -593,16 +592,6 @@ function formatStatusValue(status: string): string {
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
-}
-
-function formatSqlForDisplay(sql: string): string {
-  // The standard "sql" dialect handles the connected databases (incl. SQLite
-  // backtick identifiers); fall back to the raw text if formatting ever throws.
-  try {
-    return formatSql(sql, { language: "sql", keywordCase: "upper" });
-  } catch {
-    return sql;
-  }
 }
 
 function QueryTrace({ message }: { message: ChatMessage }): ReactNode {

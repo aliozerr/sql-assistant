@@ -10,6 +10,7 @@ from sql_assistant.evaluation.dataset import (
     load_text2sql_dataset,
 )
 from sql_assistant.evaluation.result_comparison import ComparisonMode
+from sql_assistant.sql.validator import validate_readonly_sql
 
 
 def test_bundled_northwind_dataset_is_well_formed() -> None:
@@ -26,6 +27,37 @@ def test_bundled_northwind_dataset_is_well_formed() -> None:
         assert case.canonical_sql.strip()
         assert isinstance(case.difficulty, Difficulty)
         assert isinstance(case.comparison_mode, ComparisonMode)
+
+
+def test_bundled_pagila_dataset_is_well_formed() -> None:
+    dataset = load_text2sql_dataset("pagila_text2sql.json")
+    assert dataset.schema == "pagila"
+    assert dataset.dialect == "postgresql"
+
+    ids = [case.id for case in dataset.cases]
+    assert len(ids) == len(set(ids)), "case ids must be unique"
+
+    for case in dataset.cases:
+        assert isinstance(case, Text2SqlCase)
+        assert case.question.strip()
+        assert case.canonical_sql.strip()
+        assert isinstance(case.difficulty, Difficulty)
+        assert isinstance(case.comparison_mode, ComparisonMode)
+
+
+def test_pagila_dataset_is_balanced_across_tiers() -> None:
+    dataset = load_text2sql_dataset("pagila_text2sql.json")
+    counts = {difficulty: len(dataset.by_difficulty(difficulty)) for difficulty in Difficulty}
+    assert counts[Difficulty.EASY] == 40
+    assert counts[Difficulty.MEDIUM] == 40
+    assert counts[Difficulty.HARD] == 40
+
+
+def test_pagila_canonical_sql_is_read_only_postgres() -> None:
+    dataset = load_text2sql_dataset("pagila_text2sql.json")
+    for case in dataset.cases:
+        result = validate_readonly_sql(case.canonical_sql, dialect="postgres")
+        assert result.is_valid, f"{case.id}: {result.errors}"
 
 
 def test_dataset_covers_every_difficulty_tier() -> None:

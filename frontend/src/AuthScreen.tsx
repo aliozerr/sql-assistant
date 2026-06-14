@@ -31,6 +31,7 @@ type AuthScreenProps = {
   invitationError: string | null;
   onAuthenticated: (authSession: AuthSession) => void;
   onToggleTheme: () => void;
+  sessionExpired?: boolean;
   themeMode: "light" | "dark";
 };
 
@@ -41,10 +42,11 @@ export function AuthScreen({
   invitationError,
   onAuthenticated,
   onToggleTheme,
+  sessionExpired = false,
   themeMode,
 }: AuthScreenProps) {
   const [authView, setAuthView] = useState<AuthView>(() =>
-    invitation ? "login" : "landing",
+    invitation || sessionExpired ? "login" : "landing",
   );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -312,6 +314,12 @@ LIMIT  5;`}</pre>
               ) : null}
 
               {invitationError ? <p className="form-error">{invitationError}</p> : null}
+
+              {sessionExpired && mode === "login" && !invitationError ? (
+                <p className="auth-session-notice">
+                  Your session expired. Please sign in again to continue.
+                </p>
+              ) : null}
 
               <form className="auth-form" onSubmit={handleSubmit}>
                 <label>

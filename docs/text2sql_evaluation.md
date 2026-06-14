@@ -121,8 +121,9 @@ Each case makes a **real model call** (the API generates the SQL) and runs
 `canonical_sql` — then compares the two result sets (see *How a case is
 graded*). So a run costs real tokens and takes real time:
 
-> The dataset has **90 cases**, so `--repeats 3` is **270 model calls**. Start
-> with `--repeats 1` (90 calls) to confirm everything works before a full run.
+> The default **Northwind** dataset has **90 cases**, so `--repeats 3` is **270
+> model calls** (the **Pagila** dataset has **120**). Start with `--repeats 1`
+> to confirm everything works before a full run.
 
 ### Command
 
@@ -134,8 +135,13 @@ python -m sql_assistant.evaluation.text2sql_benchmark \
   --repeats 1
 ```
 
+- **`--dataset NAME`** selects which bundled dataset to run — `northwind`
+  (default, SQLite) or `pagila` (PostgreSQL). You can also pass a `*.json`
+  filename that lives in the datasets folder. **Match the dataset's dialect to
+  the connected database** (Pagila canonical SQL is PostgreSQL); a mismatch
+  surfaces as `ground_truth_error`.
 - **`--limit N`** runs only the first N cases — use it for a quick check (e.g.
-  `--limit 3`) before committing to the full ~90-case run.
+  `--limit 3`) before committing to the full run.
 - Progress is printed to **stderr** as each case finishes (e.g.
   `[12/90] medium_revenue_per_category: pass (pass 100%, 4200ms)`), so a long run
   isn't silent — and it stays out of the JSON report on stdout.
@@ -184,11 +190,17 @@ evaluation/maintenance run when you pass `--store`.
 - **mean_pass_rate** below **execution_accuracy** signals flakiness: the model
   is right sometimes and wrong other times for the same question.
 
-## The dataset
+## The datasets
 
-The bundled dataset is
-[northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json)
-(90 cases: 30 easy, 30 medium, 30 hard). Each case:
+Two datasets ship with the harness; pick one with `--dataset` (default
+`northwind`):
+
+| Dataset | Dialect | Cases | Notes |
+| --- | --- | --- | --- |
+| [northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json) | SQLite | 90 (30 / 30 / 30) | Classic Northwind; PascalCase identifiers, `` `Order Details` `` with a space. |
+| [pagila_text2sql.json](../src/sql_assistant/evaluation/datasets/pagila_text2sql.json) | PostgreSQL | 120 (40 / 40 / 40) | Pagila / DVD-rental; lower-case snake_case, harder and more compositional. Date-bounded cases are **year-relative** so they hold regardless of how a copy is dated. |
+
+Each case:
 
 ```json
 {
@@ -211,25 +223,30 @@ Difficulty tiers:
 - **hard** — CTEs, window functions, subqueries (scalar/correlated),
   multi-join, conditional/percentage logic, anti-joins.
 
-### Adding cases
+### Adding cases or a new dataset
 
 1. Add an object to the `cases` array with a unique `id`.
 2. Write a **correct** `canonical_sql` for the **target schema/dialect** — this
    is the ground truth, so its correctness is what makes the case meaningful.
 3. Set `ordered: true` only for ranking questions; use `exact` mode only when
    extra columns should be rejected.
-4. The loader ([dataset.py](../src/sql_assistant/evaluation/dataset.py)) validates
+4. To add a **new** dataset, drop a `<name>_text2sql.json` file in the datasets
+   folder and run it with `--dataset <name>`; no code change is needed.
+5. The loader ([dataset.py](../src/sql_assistant/evaluation/dataset.py)) validates
    structure and rejects duplicate ids; `tests/test_eval_dataset.py` confirms the
-   bundled dataset stays well-formed.
+   bundled datasets stay well-formed (and that every Pagila `canonical_sql`
+   parses as read-only PostgreSQL).
 
 ## Caveats and limitations
 
-- **Schema/dialect must match.** The bundled `canonical_sql` targets the classic
-  **Northwind on SQLite** (PascalCase identifiers, `` `Order Details` `` with a
-  space, SQLite functions like `strftime`/`julianday`, window functions). If your
-  connected database differs, some canonical queries may fail — that surfaces as
-  the `ground_truth_error` outcome, which flags a dataset/DB mismatch rather than
-  a model mistake.
+- **Schema/dialect must match.** Each dataset's `canonical_sql` targets a
+  specific database: **Northwind on SQLite** (PascalCase identifiers,
+  `` `Order Details` `` with a space, SQLite functions like
+  `strftime`/`julianday`) and **Pagila on PostgreSQL** (snake_case identifiers,
+  `EXTRACT`/`DATE_TRUNC`, window functions). Run each `--dataset` against a
+  database of the matching engine; a mismatch surfaces as the
+  `ground_truth_error` outcome, which flags a dataset/DB mismatch rather than a
+  model mistake.
 - **Ground truth is only as good as the canonical SQL.** A wrong canonical query
   poisons that case; spot-check new cases against the real database.
 - **Window-function ties.** A few "top per group" cases assume no exact ties at
@@ -245,6 +262,7 @@ Difficulty tiers:
 | --- | --- |
 | [result_comparison.py](../src/sql_assistant/evaluation/result_comparison.py) | Result-set equivalence (the grading core). |
 | [dataset.py](../src/sql_assistant/evaluation/dataset.py) | Dataset loading and validation. |
-| [datasets/northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json) | The 90-case Northwind dataset. |
+| [datasets/northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json) | The 90-case Northwind (SQLite) dataset. |
+| [datasets/pagila_text2sql.json](../src/sql_assistant/evaluation/datasets/pagila_text2sql.json) | The 120-case Pagila (PostgreSQL) dataset. |
 | [text2sql_runner.py](../src/sql_assistant/evaluation/text2sql_runner.py) | Runs the pipeline per case and grades it. |
-| [text2sql_benchmark.py](../src/sql_assistant/evaluation/text2sql_benchmark.py) | Aggregation, report, storage and CLI. |
+| [text2sql_benchmark.py](../src/sql_assistant/evaluation/text2sql_benchmark.py) | Aggregation, report, storage and CLI (`--dataset` selector). |
