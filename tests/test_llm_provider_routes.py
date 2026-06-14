@@ -195,6 +195,63 @@ def test_create_openai_compatible_provider_requires_base_url(client: TestClient)
     assert response.status_code == 422
 
 
+def test_create_local_provider_without_api_key(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "Local Ollama",
+            "provider_type": "local",
+            "base_url": "http://localhost:11434/v1",
+            "default_model": "llama3.1",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["provider_type"] == "local"
+    assert body["base_url"] == "http://localhost:11434/v1"
+    assert "api_key" not in body
+    assert "encrypted_api_key" not in body
+
+
+def test_create_local_provider_requires_base_url(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "Local model",
+            "provider_type": "local",
+            "default_model": "llama3.1",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_managed_provider_requires_api_key(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI no key",
+            "provider_type": "openai",
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
 def test_create_managed_provider_rejects_base_url(client: TestClient) -> None:
     token = register_and_get_token(client, "ada@example.com")
     workspace = create_workspace(client, token, "Ada Analytics")

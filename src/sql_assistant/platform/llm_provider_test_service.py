@@ -45,12 +45,16 @@ def build_llm_provider_test_request(
             headers={"Authorization": f"Bearer {api_key}"},
         )
 
-    if connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+    if connection.provider_type in (
+        LLMProviderType.OPENAI_COMPATIBLE,
+        LLMProviderType.LOCAL,
+    ):
         if connection.base_url is None:
-            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+            raise ValueError("Base URL is required for OpenAI-compatible and local providers.")
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         return LLMProviderTestRequest(
             url=_join_models_url(connection.base_url),
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers=headers,
         )
 
     if connection.provider_type == LLMProviderType.ANTHROPIC:

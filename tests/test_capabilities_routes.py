@@ -16,7 +16,11 @@ def test_provider_capabilities_returns_supported_provider_options() -> None:
         "google",
         "groq",
         "openai_compatible",
+        "local",
     ]
+    local_provider = body["llm_providers"][-1]
+    assert local_provider["requires_api_key"] is False
+    assert local_provider["default_base_url"] == "http://localhost:11434/v1"
     assert [provider["provider_type"] for provider in body["database_providers"]] == [
         "postgresql",
         "mysql",

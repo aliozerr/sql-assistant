@@ -140,6 +140,37 @@ def get_llm_provider_capabilities() -> list[LLMProviderCapabilityResponse]:
                 ),
             ],
         ),
+        LLMProviderCapabilityResponse(
+            provider_type=LLMProviderType.LOCAL,
+            label="Local model",
+            requires_api_key=False,
+            supports_custom_base_url=True,
+            default_base_url="http://localhost:11434/v1",
+            default_model=None,
+            fields=[
+                ConnectionFieldCapabilityResponse(
+                    key="base_url",
+                    label="Base URL",
+                    field_type="url",
+                    required=True,
+                    secret=False,
+                ),
+                ConnectionFieldCapabilityResponse(
+                    key="default_model",
+                    label="Default Model",
+                    field_type="text",
+                    required=True,
+                    secret=False,
+                ),
+                ConnectionFieldCapabilityResponse(
+                    key="api_key",
+                    label="API Key (optional)",
+                    field_type="password",
+                    required=False,
+                    secret=True,
+                ),
+            ],
+        ),
     ]
 
 

@@ -14,12 +14,20 @@ def test_get_llm_provider_capabilities_returns_supported_provider_types() -> Non
         LLMProviderType.GOOGLE,
         LLMProviderType.GROQ,
         LLMProviderType.OPENAI_COMPATIBLE,
+        LLMProviderType.LOCAL,
     ]
-    assert capabilities[-1].supports_custom_base_url is True
-    assert any(field.key == "base_url" for field in capabilities[-1].fields)
-    groq = capabilities[-2]
+    groq = capabilities[3]
     assert groq.default_base_url == "https://api.groq.com/openai/v1"
     assert groq.default_model == "openai/gpt-oss-120b"
+
+    local = capabilities[-1]
+    assert local.provider_type is LLMProviderType.LOCAL
+    assert local.requires_api_key is False
+    assert local.supports_custom_base_url is True
+    assert local.default_base_url == "http://localhost:11434/v1"
+    assert any(field.key == "base_url" for field in local.fields)
+    api_key_field = next(field for field in local.fields if field.key == "api_key")
+    assert api_key_field.required is False
 
 
 def test_get_database_provider_capabilities_marks_discovery_support() -> None:

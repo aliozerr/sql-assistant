@@ -389,7 +389,7 @@ class LLMProviderConnectionCreateRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=120)
     provider_type: LLMProviderType
-    api_key: str = Field(min_length=1, max_length=4096)
+    api_key: str | None = Field(default=None, max_length=4096)
     base_url: str | None = Field(default=None, max_length=500)
     default_model: str = Field(min_length=1, max_length=200)
 
@@ -404,10 +404,12 @@ class LLMProviderConnectionCreateRequest(BaseModel):
         return normalized_value or None
 
     @model_validator(mode="after")
-    def validate_provider_base_url(self) -> Self:
-        """Restrict custom base URLs to OpenAI-compatible provider connections."""
+    def validate_provider_credentials(self) -> Self:
+        """Restrict base URLs to compatible/local providers; require a key elsewhere."""
 
         validate_llm_provider_base_url(self.provider_type, self.base_url)
+        if self.provider_type != LLMProviderType.LOCAL and not self.api_key:
+            raise ValueError("API key is required for this provider.")
         return self
 
 
@@ -444,12 +446,12 @@ def validate_llm_provider_base_url(
 ) -> None:
     """Validate whether a provider type may use a custom base URL."""
 
-    if provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+    if provider_type in (LLMProviderType.OPENAI_COMPATIBLE, LLMProviderType.LOCAL):
         if not base_url:
-            raise ValueError("Base URL is required for OpenAI-compatible providers.")
+            raise ValueError("Base URL is required for OpenAI-compatible and local providers.")
         return
     if base_url:
-        raise ValueError("Base URL is only supported for OpenAI-compatible providers.")
+        raise ValueError("Base URL is only supported for OpenAI-compatible and local providers.")
 
 
 class LLMProviderConnectionResponse(BaseModel):

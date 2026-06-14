@@ -99,7 +99,7 @@ def supports_json_response_format(
     """
 
     if (
-        provider_type == LLMProviderType.OPENAI_COMPATIBLE
+        provider_type in (LLMProviderType.OPENAI_COMPATIBLE, LLMProviderType.LOCAL)
         and not settings.openai_compatible_json_mode_enabled
     ):
         return False
@@ -133,8 +133,8 @@ def _resolve_base_url(connection: LLMProviderConnection) -> str:
         return GOOGLE_BASE_URL
     if connection.provider_type == LLMProviderType.GROQ:
         return GROQ_BASE_URL
-    if connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE:
-        raise LLMClientError("Base URL is required for OpenAI-compatible providers.")
+    if connection.provider_type in (LLMProviderType.OPENAI_COMPATIBLE, LLMProviderType.LOCAL):
+        raise LLMClientError("Base URL is required for OpenAI-compatible and local providers.")
     raise LLMClientError(f"Unsupported LLM provider type: {connection.provider_type.value}")
 
 
@@ -154,6 +154,7 @@ def _extract_response_content(
         LLMProviderType.OPENAI,
         LLMProviderType.GROQ,
         LLMProviderType.OPENAI_COMPATIBLE,
+        LLMProviderType.LOCAL,
     }:
         return _extract_openai_content(response_json)
     if provider_type == LLMProviderType.ANTHROPIC:
@@ -173,6 +174,7 @@ def _extract_usage_metadata(
         LLMProviderType.OPENAI,
         LLMProviderType.GROQ,
         LLMProviderType.OPENAI_COMPATIBLE,
+        LLMProviderType.LOCAL,
     }:
         usage = response_json.get("usage")
         if not isinstance(usage, dict):
