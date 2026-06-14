@@ -7,6 +7,9 @@ dataset, so the numbers are directly comparable. To add a model, run the
 benchmark against its connection, then add a row to the comparison table and a
 detail section below.
 
+For the harder PostgreSQL **Pagila** dataset (120 cases), see
+[eval_results_pagila.md](eval_results_pagila.md).
+
 Metric definitions are in
 [text2sql_evaluation.md → Metrics](text2sql_evaluation.md#metrics). Latency is
 end-to-end per case; "Valid" = validation rate, "Repair" = repair rate, "Mem" =
