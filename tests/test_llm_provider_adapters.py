@@ -41,6 +41,20 @@ def test_openai_adapter_builds_chat_completion_payload() -> None:
     ]
 
 
+def test_local_adapter_omits_authorization_header_without_api_key() -> None:
+    adapter = create_llm_provider_adapter(LLMProviderType.LOCAL)
+    request = LLMChatRequest(
+        model="llama3.1",
+        messages=[LLMMessage(role="user", content="Write SQL.")],
+    )
+
+    without_key = adapter.build_chat_payload(request, api_key="")
+    assert without_key.headers == {}
+
+    with_key = adapter.build_chat_payload(request, api_key="local-secret")
+    assert with_key.headers == {"Authorization": "Bearer local-secret"}
+
+
 def test_openai_adapter_uses_reasoning_model_params_when_effort_set() -> None:
     adapter = create_llm_provider_adapter(LLMProviderType.OPENAI)
     request = LLMChatRequest(

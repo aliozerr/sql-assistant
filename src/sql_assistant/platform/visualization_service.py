@@ -712,7 +712,8 @@ def _visualization_response_formats(
     """Return planner response formats in provider-safe order."""
 
     if (
-        llm_connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE
+        llm_connection.provider_type
+        in (LLMProviderType.OPENAI_COMPATIBLE, LLMProviderType.LOCAL)
         and not settings.openai_compatible_json_mode_enabled
     ):
         return (None,)

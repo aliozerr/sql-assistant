@@ -130,9 +130,14 @@ class OpenAIChatAdapter:
         if request.response_format == "json":
             body["response_format"] = {"type": "json_object"}
 
+        # Local model servers (Ollama, LM Studio, …) need no key, so only send
+        # the Authorization header when one is configured.
+        headers: dict[str, str] = {}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         return LLMHTTPPayload(
             path="/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers=headers,
             json_body=body,
         )
 
@@ -242,7 +247,7 @@ def create_llm_provider_adapter(provider_type: LLMProviderType) -> LLMProviderAd
 
     if provider_type == LLMProviderType.OPENAI:
         return OpenAIChatAdapter()
-    if provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+    if provider_type in (LLMProviderType.OPENAI_COMPATIBLE, LLMProviderType.LOCAL):
         return OpenAICompatibleChatAdapter()
     if provider_type == LLMProviderType.GROQ:
         return GroqChatAdapter()

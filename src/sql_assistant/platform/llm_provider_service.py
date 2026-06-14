@@ -31,15 +31,15 @@ def normalize_provider_base_url(
     """Normalize and validate a custom provider base URL for storage."""
 
     normalized_base_url = base_url.strip() if base_url else None
-    if provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+    if provider_type in (LLMProviderType.OPENAI_COMPATIBLE, LLMProviderType.LOCAL):
         if not normalized_base_url:
             raise UnsupportedLLMProviderBaseURLError(
-                "Base URL is required for OpenAI-compatible providers."
+                "Base URL is required for OpenAI-compatible and local providers."
             )
         return normalized_base_url
     if normalized_base_url is not None:
         raise UnsupportedLLMProviderBaseURLError(
-            "Base URL is only supported for OpenAI-compatible providers."
+            "Base URL is only supported for OpenAI-compatible and local providers."
         )
     return None
 
@@ -79,11 +79,15 @@ def create_llm_provider_connection(
     settings: Settings,
     name: str,
     provider_type: LLMProviderType,
-    api_key: str,
+    api_key: str | None = None,
     base_url: str | None = None,
     default_model: str | None = None,
 ) -> LLMProviderConnection:
-    """Create an encrypted LLM provider connection in a workspace."""
+    """Create an encrypted LLM provider connection in a workspace.
+
+    ``api_key`` may be omitted for local model servers that need no key; an empty
+    secret is stored so the runtime simply sends no Authorization header.
+    """
 
     normalized_name = normalize_connection_name(name)
     if get_llm_provider_connection_by_name(session, workspace, normalized_name) is not None:
@@ -96,7 +100,7 @@ def create_llm_provider_connection(
         workspace=workspace,
         name=normalized_name,
         provider_type=provider_type,
-        encrypted_api_key=encrypt_secret(api_key, settings),
+        encrypted_api_key=encrypt_secret(api_key or "", settings),
         base_url=normalized_base_url,
         default_model=default_model,
     )

@@ -103,6 +103,7 @@ class LLMProviderType(StrEnum):
     GOOGLE = "google"
     GROQ = "groq"
     OPENAI_COMPATIBLE = "openai_compatible"
+    LOCAL = "local"
 
 
 class DatabaseProviderType(StrEnum):

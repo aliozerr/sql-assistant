@@ -177,7 +177,10 @@ def _llm_request_messages(
 ) -> list[LLMMessage]:
     """Build provider-compatible messages for fragile OpenAI-compatible gateways."""
 
-    if llm_connection.provider_type == LLMProviderType.OPENAI_COMPATIBLE:
+    if llm_connection.provider_type in (
+        LLMProviderType.OPENAI_COMPATIBLE,
+        LLMProviderType.LOCAL,
+    ):
         return [
             LLMMessage(
                 role="user",
