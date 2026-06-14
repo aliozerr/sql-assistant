@@ -152,6 +152,12 @@ function buildSteps(): DocsStep[] {
             <strong>OpenAI-compatible</strong> and supply your own base URL plus key. Model ids
             change over time — copy the current one from your provider's model list.
           </p>
+          <p className="docs-note">
+            Running a model locally (Ollama, LM Studio, vLLM…)? Pick{" "}
+            <strong>Local model</strong> — no API key needed, just the server's base URL (e.g.{" "}
+            <code>http://localhost:11434/v1</code>) and the model name. Note that the URL must be
+            reachable from the SQL Assistant <em>server</em>, not your browser.
+          </p>
         </>
       ),
     },

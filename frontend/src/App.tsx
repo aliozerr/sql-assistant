@@ -682,6 +682,8 @@ function Dashboard({
     (provider) => provider.provider_type === databaseForm.providerType,
   );
   const shouldShowLlmBaseUrl = selectedLlmCapability?.supports_custom_base_url === true;
+  // Local model servers need no key; only require one when the provider does.
+  const llmApiKeyRequired = selectedLlmCapability?.requires_api_key !== false;
   const isSqliteDatabase = databaseForm.providerType === "sqlite";
   const canManageSelectedWorkspace = canManageWorkspace(selectedWorkspace);
   const selectedWorkspaceId = selectedWorkspace?.id ?? null;
@@ -2737,7 +2739,7 @@ function Dashboard({
                   </label>
 
                   <label>
-                    API key
+                    {llmApiKeyRequired ? "API key" : "API key (optional)"}
                     <input
                       onChange={(event) =>
                         setLlmForm({ ...llmForm, apiKey: event.target.value })
@@ -2745,9 +2747,11 @@ function Dashboard({
                       placeholder={
                         editingLlmConnectionId
                           ? "Leave blank to keep current key"
-                          : "Stored encrypted"
+                          : llmApiKeyRequired
+                            ? "Stored encrypted"
+                            : "Not required for local models"
                       }
-                      required={editingLlmConnectionId === null}
+                      required={editingLlmConnectionId === null && llmApiKeyRequired}
                       type="password"
                       value={llmForm.apiKey}
                     />
@@ -2792,7 +2796,7 @@ function Dashboard({
                         isSavingLlmConnection ||
                         !llmForm.name.trim() ||
                         !llmForm.defaultModel.trim() ||
-                        (editingLlmConnectionId === null && !llmForm.apiKey)
+                        (editingLlmConnectionId === null && llmApiKeyRequired && !llmForm.apiKey)
                       }
                       type="submit"
                     >
