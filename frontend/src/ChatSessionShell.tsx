@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { format as formatSql } from "sql-formatter";
 
 import { MorphingLoader } from "./MorphingLoader";
 import type {
@@ -594,6 +595,16 @@ function formatStatusValue(status: string): string {
     .join(" ");
 }
 
+function formatSqlForDisplay(sql: string): string {
+  // The standard "sql" dialect handles the connected databases (incl. SQLite
+  // backtick identifiers); fall back to the raw text if formatting ever throws.
+  try {
+    return formatSql(sql, { language: "sql", keywordCase: "upper" });
+  } catch {
+    return sql;
+  }
+}
+
 function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
   const [didCopySql, setDidCopySql] = useState(false);
 
@@ -603,6 +614,9 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
 
   const sqlGeneration = objectMetadata(message.metadata, "sql_generation");
   const generatedSql = sqlGeneration ? stringMetadata(sqlGeneration, "sql") : null;
+  // Pretty-print so the trace always reads as formatted SQL, regardless of
+  // whether the model returned it on one line or already indented.
+  const formattedSql = generatedSql ? formatSqlForDisplay(generatedSql) : null;
   const sqlHash = sqlGeneration ? stringMetadata(sqlGeneration, "sql_hash") : null;
   const confidence = sqlGeneration ? numberMetadata(sqlGeneration, "confidence") : null;
   const sqlExplanation = sqlGeneration ? stringMetadata(sqlGeneration, "explanation") : null;
@@ -614,10 +628,10 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
   const traceInsights = getPhaseFourTraceInsights(message.metadata);
 
   function copyGeneratedSql(): void {
-    if (!generatedSql || !navigator.clipboard) {
+    if (!formattedSql || !navigator.clipboard) {
       return;
     }
-    void navigator.clipboard.writeText(generatedSql).then(() => {
+    void navigator.clipboard.writeText(formattedSql).then(() => {
       setDidCopySql(true);
       window.setTimeout(() => setDidCopySql(false), 1600);
     });
@@ -663,7 +677,7 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
                 ) : null}
               </div>
             </div>
-            {generatedSql ? <pre>{generatedSql}</pre> : null}
+            {formattedSql ? <pre>{formattedSql}</pre> : null}
             {!generatedSql && sqlExplanation ? <p>{sqlExplanation}</p> : null}
           </section>
         ) : null}

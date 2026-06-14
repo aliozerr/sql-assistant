@@ -80,6 +80,7 @@ import {
 } from "./lib/api";
 import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./lib/authStorage";
 import { canManageWorkspace, getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
+import { useConfirm } from "./ConfirmDialog";
 import type {
   AuthSession,
   AuditLog,
@@ -691,6 +692,7 @@ function Dashboard({
     selectedChatSessionId !== null
       ? (chatThinkingPhaseBySession[selectedChatSessionId] ?? null)
       : null;
+  const confirm = useConfirm();
 
   function resetLlmConnectionForm(): void {
     const firstProvider = capabilities?.llm_providers[0];
@@ -1658,7 +1660,12 @@ function Dashboard({
   }
 
   async function handleDeleteWorkspace(workspace: Workspace): Promise<void> {
-    const confirmed = window.confirm(`Delete workspace "${workspace.name}"?`);
+    const confirmed = await confirm({
+      title: "Delete workspace",
+      message: `Delete workspace "${workspace.name}"? This permanently removes the workspace and its data.`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
     if (!confirmed) {
       return;
     }
@@ -1791,7 +1798,12 @@ function Dashboard({
     if (selectedWorkspace === null || selectedWorkspace.role !== "owner" || member.role === "owner") {
       return;
     }
-    const confirmed = window.confirm(`Remove ${member.email} from this workspace?`);
+    const confirmed = await confirm({
+      title: "Remove member",
+      message: `Remove ${member.email} from this workspace?`,
+      confirmLabel: "Remove",
+      tone: "danger",
+    });
     if (!confirmed) {
       return;
     }
@@ -1835,7 +1847,12 @@ function Dashboard({
     ) {
       return;
     }
-    const confirmed = window.confirm(`Revoke invitation for ${invitation.email}?`);
+    const confirmed = await confirm({
+      title: "Revoke invitation",
+      message: `Revoke the invitation for ${invitation.email}?`,
+      confirmLabel: "Revoke",
+      tone: "danger",
+    });
     if (!confirmed) {
       return;
     }
@@ -2026,7 +2043,12 @@ function Dashboard({
       return;
     }
 
-    const confirmed = window.confirm(`Delete connection "${connectionName}"?`);
+    const confirmed = await confirm({
+      title: "Delete connection",
+      message: `Delete connection "${connectionName}"?`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
     if (!confirmed) {
       return;
     }
@@ -2171,7 +2193,12 @@ function Dashboard({
       return;
     }
 
-    const confirmed = window.confirm(`Delete chat "${chatSession.title}"?`);
+    const confirmed = await confirm({
+      title: "Delete chat",
+      message: `Delete chat "${chatSession.title}"? This cannot be undone.`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
     if (!confirmed) {
       return;
     }
@@ -2225,7 +2252,12 @@ function Dashboard({
       return;
     }
 
-    const confirmed = window.confirm(`Clear messages in "${selectedChatSession.title}"?`);
+    const confirmed = await confirm({
+      title: "Clear messages",
+      message: `Clear all messages in "${selectedChatSession.title}"?`,
+      confirmLabel: "Clear",
+      tone: "danger",
+    });
     if (!confirmed) {
       return;
     }

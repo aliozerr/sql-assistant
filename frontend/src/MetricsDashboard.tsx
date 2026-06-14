@@ -14,6 +14,7 @@ import {
   YAxis,
 } from "recharts";
 
+import { useConfirm } from "./ConfirmDialog";
 import type { WorkspaceMetricsSummary } from "./types";
 
 const METRIC_COLORS = ["#e85d3a", "#0f766e", "#2563eb", "#a16207", "#7c3aed", "#be123c"];
@@ -35,6 +36,7 @@ export function MetricsDashboard({
   onReset,
   summary,
 }: MetricsDashboardProps) {
+  const confirm = useConfirm();
   const viewState = getMetricsDashboardViewState({ error, isLoading, summary });
   const totals = summary?.totals;
   const dailyUsage = summary?.daily_usage ?? [];
@@ -62,14 +64,19 @@ export function MetricsDashboard({
               className="ghost-button compact danger"
               disabled={isResetting || isLoading || (totals?.event_count ?? 0) === 0}
               onClick={() => {
-                if (
-                  window.confirm(
-                    "Reset all usage metrics for this workspace? This permanently " +
+                void (async () => {
+                  const confirmed = await confirm({
+                    title: "Reset usage metrics",
+                    message:
+                      "Reset all usage metrics for this workspace? This permanently " +
                       "deletes recorded usage events and cannot be undone.",
-                  )
-                ) {
-                  onReset();
-                }
+                    confirmLabel: "Reset metrics",
+                    tone: "danger",
+                  });
+                  if (confirmed) {
+                    onReset();
+                  }
+                })();
               }}
               type="button"
             >

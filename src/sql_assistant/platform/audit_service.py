@@ -51,6 +51,17 @@ def list_audit_logs_for_workspace(session: Session, workspace: Workspace) -> lis
     return list(session.scalars(statement).all())
 
 
+def list_account_audit_logs_for_user(session: Session, user: User) -> list[AuditLog]:
+    """Return a user's account-level audit logs (auth events not tied to a workspace)."""
+
+    statement = (
+        select(AuditLog)
+        .where(AuditLog.user_id == user.id, AuditLog.workspace_id.is_(None))
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    )
+    return list(session.scalars(statement).all())
+
+
 def prune_old_audit_logs(
     session: Session,
     retention_days: int,
