@@ -547,27 +547,28 @@ h3 {
   line-height: 1.4;
 }
 
+/* Matches the standard .form-error message component (radius 4px, soft
+   -border/-surface/-text trio, same padding/font) in a warning tone. */
 .auth-session-notice {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   margin: 0;
-  padding: 11px 14px;
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 0.88rem;
+  padding: 12px 14px;
+  border: 1px solid var(--warning-border);
+  border-radius: 4px;
+  background: var(--warning-surface);
+  color: var(--warning-text);
+  font-size: 0.92rem;
   line-height: 1.4;
 }
 
 .auth-session-notice svg {
   flex-shrink: 0;
-  color: var(--accent);
 }
 
 .auth-session-notice strong {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .password-checklist {
