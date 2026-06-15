@@ -44,7 +44,12 @@ def send_chat_request(
 
     owns_client = client is None
     timeout_seconds = resolved_request.timeout_seconds or 30
-    http_client = client or httpx.Client(timeout=timeout_seconds)
+    # Short connect timeout, full read budget: a hung/unreachable provider then
+    # fails in seconds instead of holding the worker for the entire read window.
+    connect_timeout = min(settings.llm_connect_timeout_seconds, timeout_seconds)
+    http_client = client or httpx.Client(
+        timeout=httpx.Timeout(timeout_seconds, connect=connect_timeout)
+    )
     try:
         response = http_client.post(url, headers=payload.headers, json=payload.json_body)
         response.raise_for_status()

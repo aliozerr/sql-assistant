@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from sqlalchemy import delete, func, select
+from typing import Any, cast
+
+from sqlalchemy import CursorResult, delete, select
 from sqlalchemy.orm import Session
 
 from sql_assistant.platform.metadata_sanitizer import sanitize_metadata
@@ -73,10 +75,10 @@ def list_usage_events_for_workspace(
 def delete_usage_events_for_workspace(session: Session, workspace: Workspace) -> int:
     """Delete every usage event for a workspace and return how many were removed."""
 
-    deleted_count = session.scalar(
-        select(func.count())
-        .select_from(UsageEvent)
-        .where(UsageEvent.workspace_id == workspace.id)
+    # Use the DELETE's own rowcount so the reported total can't drift from what
+    # was actually removed (a separate COUNT could race with concurrent writes).
+    result = cast(
+        CursorResult[Any],
+        session.execute(delete(UsageEvent).where(UsageEvent.workspace_id == workspace.id)),
     )
-    session.execute(delete(UsageEvent).where(UsageEvent.workspace_id == workspace.id))
-    return int(deleted_count or 0)
+    return int(result.rowcount or 0)

@@ -45,6 +45,17 @@ function getAuditLogCategory(eventType: string): AuditLogCategory {
   return "all";
 }
 
+type AuditLogStatus = { label: string; tone: "success" | "failure" };
+
+// Failure events (e.g. auth.login_failed / auth.login_locked) must not render
+// as a green "Succeeded" in a security audit view.
+export function getAuditLogStatus(eventType: string): AuditLogStatus {
+  if (/fail|lock|denied|error|reject|invalid|unauthorized/.test(eventType.toLowerCase())) {
+    return { label: "Failed", tone: "failure" };
+  }
+  return { label: "Succeeded", tone: "success" };
+}
+
 export function AuditLogList({ isLoading, logs }: { isLoading: boolean; logs: AuditLog[] }) {
   const [selectedCategory, setSelectedCategory] = useState<AuditLogCategory>("all");
   const filteredLogs =
@@ -98,8 +109,15 @@ export function AuditLogList({ isLoading, logs }: { isLoading: boolean; logs: Au
             <article key={log.id}>
               <div className="audit-event-summary">
                 <div>
-                  <span className="audit-status-dot" />
-                  <small>Succeeded</small>
+                  {(() => {
+                    const status = getAuditLogStatus(log.event_type);
+                    return (
+                      <>
+                        <span className={`audit-status-dot ${status.tone}`} />
+                        <small>{status.label}</small>
+                      </>
+                    );
+                  })()}
                 </div>
                 <strong>{log.event_type}</strong>
                 <time dateTime={log.created_at}>{new Date(log.created_at).toLocaleString()}</time>

@@ -98,6 +98,10 @@ class Settings(BaseSettings):
     answer_synthesis_reasoning_effort: str | None = None
     llm_request_seed: int | None = Field(default=7, ge=0)
     llm_request_top_p: float = Field(default=1.0, ge=0.0, le=1.0)
+    # Connect timeout for LLM HTTP calls, kept short and separate from the
+    # (long) read budget so a provider that won't even connect fails fast
+    # instead of pinning a worker for the whole read timeout.
+    llm_connect_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     schema_context_selector_llm_enabled: bool = False
     schema_context_selector_max_tokens: int = Field(default=300, gt=0)
     llm_judge_enabled: bool = False
