@@ -1813,7 +1813,7 @@ h3 {
 .metadata-toolbar {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: minmax(280px, 1fr) auto;
+  grid-template-columns: minmax(260px, 1fr) auto auto;
   gap: 12px;
   align-items: end;
   margin-bottom: 18px;
@@ -1821,6 +1821,38 @@ h3 {
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface-translucent);
+}
+
+.metadata-view-toggle {
+  display: inline-flex;
+  height: 38px;
+  align-self: end;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.metadata-view-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.metadata-view-toggle button + button {
+  border-left: 1px solid var(--border-strong);
+}
+
+.metadata-view-toggle button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .metadata-toolbar label {
@@ -4668,4 +4700,134 @@ h3 {
   font-size: 0.84rem;
   line-height: 1.55;
   color: var(--muted);
+}
+
+/* ER diagram (React Flow) ------------------------------------------------- */
+.er-canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--canvas);
+  overflow: hidden;
+}
+
+.er-flow {
+  width: 100%;
+  height: 100%;
+}
+
+.er-flow .react-flow {
+  background: transparent;
+}
+
+.er-table-node {
+  min-width: 196px;
+  max-width: 280px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 22%);
+  font-size: 0.78rem;
+}
+
+.er-table-node-header {
+  padding: 7px 11px;
+  font-weight: 600;
+  font-size: 0.82rem;
+  color: var(--text);
+  background: var(--surface-strong);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.er-table-node-columns {
+  display: flex;
+  flex-direction: column;
+}
+
+.er-col {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 11px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+}
+
+.er-col:first-child {
+  border-top: none;
+}
+
+.er-col-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.er-col-name svg {
+  flex-shrink: 0;
+}
+
+.er-col-type {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.er-col.pk {
+  background: var(--accent-soft);
+}
+
+.er-col.pk .er-col-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.er-col.fk .er-col-name {
+  color: var(--warning);
+}
+
+/* Handles are connection anchors only (read-only diagram); keep them invisible
+   so the edges appear to touch the table at the correct column row. */
+.er-handle.er-handle {
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+}
+
+/* React Flow controls / minimap themed to match the app. */
+.er-flow .react-flow__controls {
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 25%);
+}
+
+.er-flow .react-flow__controls-button {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  fill: var(--text);
+}
+
+.er-flow .react-flow__controls-button:hover {
+  background: var(--surface-strong);
+}
+
+.er-flow .react-flow__minimap {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.er-flow .react-flow__attribution {
+  display: none;
 }

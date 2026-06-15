@@ -11,16 +11,26 @@ import {
   LogOut,
   MessageSquare,
   Moon,
+  Network,
   Plus,
   ScrollText,
   Server,
   ShieldCheck,
   Sparkles,
   Sun,
+  Table,
   Trash2,
   Users,
 } from "lucide-react";
-import { FormEvent, useEffect, useRef, useState, type ComponentType } from "react";
+import {
+  FormEvent,
+  Suspense,
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+} from "react";
 
 import { AuthScreen } from "./AuthScreen";
 import {
@@ -108,6 +118,11 @@ import type {
   WorkspaceInvitationPublic,
   WorkspaceInvitationRole,
 } from "./types";
+
+// Lazy-loaded so React Flow (and its CSS) only ship when the ER diagram is opened.
+const LazyErDiagram = lazy(() =>
+  import("./ErDiagram").then((module) => ({ default: module.ErDiagram })),
+);
 
 const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: number }>> = {
   overview: LayoutDashboard,
@@ -499,6 +514,7 @@ function Dashboard({
     null,
   );
   const [metadataConnectionId, setMetadataConnectionId] = useState("");
+  const [metadataView, setMetadataView] = useState<"tables" | "diagram">("tables");
   const [metadataError, setMetadataError] = useState<string | null>(null);
   const [isDiscoveringMetadata, setIsDiscoveringMetadata] = useState(false);
   const [databaseSchema, setDatabaseSchema] = useState<DatabaseSchemaMetadata | null>(null);
@@ -3102,6 +3118,7 @@ function Dashboard({
                       setDatabaseSchema(null);
                       setDatabaseRoutines(null);
                       setMetadataError(null);
+                      setMetadataView("tables");
                     }}
                     value={metadataConnectionId}
                   >
@@ -3126,6 +3143,30 @@ function Dashboard({
                   <Database size={17} />
                   {isDiscoveringMetadata ? "Discovering" : "Discover metadata"}
                 </button>
+                <div
+                  className="metadata-view-toggle"
+                  role="group"
+                  aria-label="Metadata view"
+                >
+                  <button
+                    type="button"
+                    className={metadataView === "tables" ? "active" : ""}
+                    aria-pressed={metadataView === "tables"}
+                    onClick={() => setMetadataView("tables")}
+                  >
+                    <Table size={15} />
+                    Tables
+                  </button>
+                  <button
+                    type="button"
+                    className={metadataView === "diagram" ? "active" : ""}
+                    aria-pressed={metadataView === "diagram"}
+                    onClick={() => setMetadataView("diagram")}
+                  >
+                    <Network size={15} />
+                    Diagram
+                  </button>
+                </div>
               </div>
 
               {selectedMetadataConnection && !canDiscoverSelectedMetadata ? (
@@ -3135,10 +3176,31 @@ function Dashboard({
               ) : null}
               {metadataError ? <p className="form-error">{metadataError}</p> : null}
 
-              <div className="metadata-grid">
-                <SchemaPanel schema={databaseSchema} />
-                <RoutinesPanel routines={databaseRoutines} />
-              </div>
+              {metadataView === "diagram" ? (
+                databaseSchema && databaseSchema.tables.length > 0 ? (
+                  <div className="er-canvas">
+                    <Suspense
+                      fallback={<p className="empty-state">Loading diagram…</p>}
+                    >
+                      <LazyErDiagram
+                        key={databaseSchema.schema_hash ?? "er"}
+                        schema={databaseSchema}
+                      />
+                    </Suspense>
+                  </div>
+                ) : (
+                  <article className="metadata-card">
+                    <p className="empty-state">
+                      Discover metadata to view the entity-relationship diagram.
+                    </p>
+                  </article>
+                )
+              ) : (
+                <div className="metadata-grid">
+                  <SchemaPanel schema={databaseSchema} />
+                  <RoutinesPanel routines={databaseRoutines} />
+                </div>
+              )}
             </>
           )}
           </section>
