@@ -29,6 +29,8 @@ def settings_without_smtp(**overrides: object) -> Settings:
         "reload": False,
         "enable_docs": False,
         "frontend_base_url": "https://app.example.com",
+        "cors_allowed_origins": ["https://app.example.com"],
+        "cors_allowed_origin_regex": None,
         "email_from_address": None,
         "smtp_host": None,
         "smtp_username": None,

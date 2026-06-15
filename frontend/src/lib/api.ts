@@ -89,8 +89,10 @@ export function extractApiErrorMessage(body: unknown): string {
 export function getApiErrorMessage(status: number, body: unknown): string {
   if (status === 422) {
     // FastAPI/Pydantic 422 detail exposes internal field paths and constraint
-    // text. Keep that out of the UI; log it to the console for debugging.
-    console.warn("Request validation failed", body);
+    // text. Keep that out of the UI; log it to the console only in development.
+    if (import.meta.env.DEV) {
+      console.warn("Request validation failed", body);
+    }
     return "Please check your input and try again.";
   }
   const extractedMessage = extractApiErrorMessage(body);
