@@ -655,6 +655,10 @@ async def ask_chat_question_stream_endpoint(
     # Bind the worker session to the same engine as the request so the pipeline
     # thread persists to the same database (and honors test overrides).
     worker_engine = session.get_bind()
+    # The pipeline runs on its own worker session, so release this request's
+    # pooled connection now instead of holding it idle for the whole (slow)
+    # stream — otherwise each streaming chat pins two platform connections.
+    session.close()
 
     async def event_stream() -> AsyncIterator[bytes]:
         loop = asyncio.get_running_loop()

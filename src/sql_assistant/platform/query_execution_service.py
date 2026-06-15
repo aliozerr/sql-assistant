@@ -1,16 +1,81 @@
 from __future__ import annotations
 
+import hashlib
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Any
+from uuid import UUID
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import URL, Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from sql_assistant.core.config import Settings
 from sql_assistant.platform.database_connection_test_service import build_sqlalchemy_url
 from sql_assistant.platform.models import DatabaseConnection, DatabaseProviderType
 from sql_assistant.sql.validator import validate_readonly_sql
+
+# Networked providers reuse a cached, pooled engine so each query avoids a fresh
+# TCP+auth handshake. SQLite is excluded: a local file has no handshake cost and
+# its connections are not safe to share across the threadpool's worker threads.
+_POOLED_PROVIDERS = frozenset({DatabaseProviderType.POSTGRESQL, DatabaseProviderType.MYSQL})
+_engine_cache: OrderedDict[tuple[UUID, str], Engine] = OrderedDict()
+_engine_cache_lock = threading.Lock()
+
+
+def _acquire_engine(
+    connection: DatabaseConnection, settings: Settings, url: URL | str
+) -> tuple[Engine, bool]:
+    """Return a usable engine and whether the caller must dispose it.
+
+    Pooled providers get a cached engine keyed by connection id + a hash of the
+    resolved URL (so a credential change transparently rebuilds it); SQLite gets
+    a throwaway engine the caller disposes.
+    """
+
+    if connection.provider_type not in _POOLED_PROVIDERS:
+        return create_engine(url, pool_pre_ping=True), True
+
+    # str(URL) masks the password, so render it explicitly for the cache key —
+    # a credential change must produce a different key (and a fresh engine).
+    url_text = url.render_as_string(hide_password=False) if isinstance(url, URL) else url
+    key = (connection.id, hashlib.sha256(url_text.encode("utf-8")).hexdigest())
+    with _engine_cache_lock:
+        engine = _engine_cache.get(key)
+        if engine is None:
+            engine = create_engine(
+                url,
+                pool_pre_ping=True,
+                pool_size=settings.user_db_pool_size,
+                max_overflow=settings.user_db_max_overflow,
+                pool_timeout=settings.user_db_pool_timeout_seconds,
+                pool_recycle=settings.user_db_pool_recycle_seconds,
+            )
+            _engine_cache[key] = engine
+        _engine_cache.move_to_end(key)
+        while len(_engine_cache) > settings.user_db_engine_cache_size:
+            _, evicted = _engine_cache.popitem(last=False)
+            evicted.dispose()
+        return engine, False
+
+
+def evict_user_database_engines(connection_id: UUID) -> None:
+    """Dispose and drop any cached engines for a connection (on edit/delete)."""
+
+    with _engine_cache_lock:
+        stale = [key for key in _engine_cache if key[0] == connection_id]
+        for key in stale:
+            _engine_cache.pop(key).dispose()
+
+
+def reset_user_database_engine_cache() -> None:
+    """Dispose and clear every cached engine (test isolation / shutdown)."""
+
+    with _engine_cache_lock:
+        while _engine_cache:
+            _, engine = _engine_cache.popitem()
+            engine.dispose()
 
 
 class ReadOnlyQueryExecutionError(RuntimeError):
@@ -50,10 +115,11 @@ def execute_readonly_query(
         raise ReadOnlyQueryExecutionError("Timeout must be at least 1 second.")
 
     engine: Engine | None = None
+    should_dispose = False
     started_at = perf_counter()
     try:
         url = build_sqlalchemy_url(connection, settings)
-        engine = create_engine(url, pool_pre_ping=True)
+        engine, should_dispose = _acquire_engine(connection, settings, url)
         with engine.connect() as target_connection:
             _configure_readonly_session(
                 target_connection,
@@ -76,7 +142,7 @@ def execute_readonly_query(
         # unhandled 500.
         raise ReadOnlyQueryExecutionError(str(error)) from error
     finally:
-        if engine is not None:
+        if engine is not None and should_dispose:
             engine.dispose()
 
     duration_ms = int((perf_counter() - started_at) * 1000)
@@ -110,9 +176,10 @@ def count_readonly_rows(
 
     counts: dict[str, int] = {}
     engine: Engine | None = None
+    should_dispose = False
     try:
         url = build_sqlalchemy_url(connection, settings)
-        engine = create_engine(url, pool_pre_ping=True)
+        engine, should_dispose = _acquire_engine(connection, settings, url)
         with engine.connect() as target_connection:
             _configure_readonly_session(
                 target_connection,
@@ -132,7 +199,7 @@ def count_readonly_rows(
     except (SQLAlchemyError, ValueError):
         return counts
     finally:
-        if engine is not None:
+        if engine is not None and should_dispose:
             engine.dispose()
     return counts
 

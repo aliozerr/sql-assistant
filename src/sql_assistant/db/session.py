@@ -13,7 +13,14 @@ def create_database_engine(settings: Settings | None = None) -> Engine:
     """Create the internal platform database engine from settings."""
 
     resolved_settings = settings or get_settings()
-    return create_engine(resolved_settings.database_url, pool_pre_ping=True)
+    return create_engine(
+        resolved_settings.database_url,
+        pool_pre_ping=True,
+        pool_size=resolved_settings.db_pool_size,
+        max_overflow=resolved_settings.db_max_overflow,
+        pool_timeout=resolved_settings.db_pool_timeout_seconds,
+        pool_recycle=resolved_settings.db_pool_recycle_seconds,
+    )
 
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:

@@ -35,6 +35,21 @@ class Settings(BaseSettings):
     database_url: str = Field(
         default="postgresql+psycopg://postgres:postgres@localhost:5432/sql_assistant"
     )
+    # Internal platform DB connection pool. Total connections per process =
+    # db_pool_size + db_max_overflow; size it against the managed Postgres
+    # max_connections divided by the number of replicas.
+    db_pool_size: int = Field(default=10, ge=1)
+    db_max_overflow: int = Field(default=20, ge=0)
+    db_pool_timeout_seconds: int = Field(default=30, ge=1)
+    db_pool_recycle_seconds: int = Field(default=1800, ge=1)
+    # User-database engines are cached and pooled (per connection) so each query
+    # reuses a connection instead of a fresh TCP+auth handshake. Kept small since
+    # many distinct user databases may be cached at once.
+    user_db_pool_size: int = Field(default=5, ge=1)
+    user_db_max_overflow: int = Field(default=5, ge=0)
+    user_db_pool_timeout_seconds: int = Field(default=30, ge=1)
+    user_db_pool_recycle_seconds: int = Field(default=900, ge=1)
+    user_db_engine_cache_size: int = Field(default=32, ge=1)
     jwt_secret_key: str = "change-me-before-use"
     fernet_key: str = "change-me-before-use"
     # Retired Fernet keys retained only so secrets encrypted under them can still
