@@ -14,16 +14,49 @@ import {
   useNodesState,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import dagre from "@dagrejs/dagre";
 import { KeyRound, Link2 } from "lucide-react";
 
 import type { DatabaseSchemaMetadata } from "./types";
-import { buildErModel, type ErColumn, type ErEdge } from "./lib/erModel";
+import { buildErModel, type ErColumn, type ErEdge, type ErModel } from "./lib/erModel";
 
 type TableNodeData = { table: string; columns: ErColumn[] };
 type TableNode = Node<TableNodeData, "table">;
 
 const EDGE_COLOR = "#9b948b";
-const DEFAULT_NODE_WIDTH = 220;
+const NODE_WIDTH = 230;
+const HEADER_HEIGHT = 32;
+const ROW_HEIGHT = 26;
+
+// Lay tables out by relationship with dagre so connected tables sit close
+// together and FK edges stay short, instead of crossing behind unrelated tables
+// on a scattered grid. Users can still drag freely afterward.
+function layoutPositions(model: ErModel): Map<string, { x: number; y: number }> {
+  const graph = new dagre.graphlib.Graph();
+  graph.setGraph({ rankdir: "LR", nodesep: 40, ranksep: 110, marginx: 24, marginy: 24 });
+  graph.setDefaultEdgeLabel(() => ({}));
+  for (const node of model.nodes) {
+    graph.setNode(node.id, {
+      width: NODE_WIDTH,
+      height: HEADER_HEIGHT + node.columns.length * ROW_HEIGHT,
+    });
+  }
+  for (const edge of model.edges) {
+    graph.setEdge(edge.source, edge.target);
+  }
+  dagre.layout(graph);
+
+  const positions = new Map<string, { x: number; y: number }>();
+  for (const node of model.nodes) {
+    const laidOut = graph.node(node.id);
+    // dagre reports node centers; React Flow positions are top-left corners.
+    positions.set(node.id, {
+      x: laidOut.x - laidOut.width / 2,
+      y: laidOut.y - laidOut.height / 2,
+    });
+  }
+  return positions;
+}
 
 // Each column exposes a source and target handle on BOTH sides; the edge picks a
 // side at render time, so a relationship leaves/enters from whichever side keeps
@@ -91,7 +124,7 @@ function TableNodeView({ data }: NodeProps<TableNode>) {
 const nodeTypes = { table: TableNodeView };
 
 function nodeCenterX(node: TableNode): number {
-  const width = node.measured?.width ?? node.width ?? DEFAULT_NODE_WIDTH;
+  const width = node.measured?.width ?? node.width ?? NODE_WIDTH;
   return node.position.x + width / 2;
 }
 
@@ -125,16 +158,15 @@ function buildEdges(modelEdges: ErEdge[], nodes: TableNode[]): Edge[] {
 
 export function ErDiagram({ schema }: { schema: DatabaseSchemaMetadata }) {
   const model = useMemo(() => buildErModel(schema), [schema]);
-  const initialNodes = useMemo<TableNode[]>(
-    () =>
-      model.nodes.map((node) => ({
-        id: node.id,
-        type: "table",
-        position: node.position,
-        data: { table: node.table, columns: node.columns },
-      })),
-    [model],
-  );
+  const initialNodes = useMemo<TableNode[]>(() => {
+    const positions = layoutPositions(model);
+    return model.nodes.map((node) => ({
+      id: node.id,
+      type: "table",
+      position: positions.get(node.id) ?? node.position,
+      data: { table: node.table, columns: node.columns },
+    }));
+  }, [model]);
 
   const [nodes, , onNodesChange] = useNodesState(initialNodes);
   const edges = useMemo(() => buildEdges(model.edges, nodes), [model.edges, nodes]);
