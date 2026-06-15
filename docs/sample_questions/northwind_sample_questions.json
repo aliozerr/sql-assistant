@@ -24,14 +24,24 @@
       { "question": "Kargo şirketi başına toplam navlun (freight) maliyeti nedir?", "focus": "join + group by" }
     ],
     "hard": [
-      { "question": "Her kategoride en çok adet satan tek ürün hangisi?", "focus": "grup başına top-1 (window)" },
-      { "question": "Ortalama müşteriden daha fazla harcayan müşteriler kimler?", "focus": "alt sorgu vs. ortalama" },
-      { "question": "Siparişlerin yüzde kaçı Almanya'ya gönderildi?", "focus": "koşullu yüzde" },
-      { "question": "Her çalışanın toplam gelirini ve toplam gelirdeki payını göster.", "focus": "window pay" },
-      { "question": "Hiç sipariş edilmemiş ürünler hangileri?", "focus": "anti-join" },
-      { "question": "1997 boyunca aydan aya gelir değişimi nedir?", "focus": "window / kayan karşılaştırma" },
-      { "question": "Ülkeleri toplam gelire göre sırala ve ilk 3'ü göster.", "focus": "sıralama" },
-      { "question": "Her müşteri için ardışık siparişleri arasındaki ortalama gün sayısı nedir?", "focus": "window lag + tarih farkı" }
+      { "question": "1997 boyunca aya göre kümülatif (koşan) geliri göster.", "focus": "koşan toplam (window)" },
+      { "question": "Her kategoride ürünleri gelire göre sırala ve kategori başına ilk 3'ü getir.", "focus": "partition + rank + grup başına top-N" },
+      { "question": "1997'de aydan aya gelir büyüme yüzdesi nedir?", "focus": "window lag + yüzde hesabı" },
+      { "question": "Her ürün, kendi kategorisinin gelirinin yüzde kaçını oluşturuyor?", "focus": "partition pay (window)" },
+      { "question": "Toplam harcamada en üst %10'a giren müşteriler kimler?", "focus": "ntile / yüzdelik dilim" },
+      { "question": "1997'de aylık gelirin 3 aylık hareketli ortalamasını göster.", "focus": "hareketli ortalama (window frame)" },
+      { "question": "Her müşteri için ilk ve son siparişi arasında kaç gün geçti ve arada kaç sipariş var?", "focus": "min/max + sayım + tarih farkı" },
+      { "question": "Çalışanları gelire göre dense ranking ile sırala ve eşit sıradakileri (ties) göster.", "focus": "dense_rank" }
+    ],
+    "expert": [
+      { "question": "1997 için aylık gelir raporu çıkar: koşan toplam ve bir önceki aya göre % değişim birlikte.", "focus": "çok-CTE: koşan toplam + lag %" },
+      { "question": "Müşterileri harcama çeyreklerine (quartile) ayır ve çeyrek başına ortalama sipariş değerini göster.", "focus": "ntile + grup başına agregasyon" },
+      { "question": "Her kategoride en çok satan tek ürünün kategori gelirine katkısı (% olarak) nedir?", "focus": "grup başına top-1 + oran" },
+      { "question": "Her müşterinin ortalama sipariş değerini hesapla ve genel ortalamanın üzerinde olanları işaretle.", "focus": "CTE + ortalamayla karşılaştırma" },
+      { "question": "Her kategorideki en iyi ürünü ve ikinciyle arasındaki gelir farkını göster.", "focus": "window lead/rank + fark" },
+      { "question": "Sipariş değerlerinin 90. yüzdelik dilimi (percentile) nedir?", "focus": "percentile" },
+      { "question": "1997'nin her ayında, o ayın gelirinin yüzde kaçı en iyi 5 müşteriden geldi?", "focus": "iç içe agregasyon / window pay" },
+      { "question": "Harcaması 1997 boyunca çeyrekten çeyreğe sürekli artan müşterileri bul.", "focus": "dönem-üzeri karşılaştırma (lag)" }
     ]
   },
   "charts": [

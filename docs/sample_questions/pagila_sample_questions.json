@@ -24,14 +24,24 @@
       { "question": "Mağaza başına toplam ödeme geliri nedir?", "focus": "join + group by" }
     ],
     "hard": [
-      { "question": "Her kategoride en çok gelir getiren film hangisi?", "focus": "grup başına top-1 (window)" },
-      { "question": "Ortalama müşteriden daha fazla harcayan müşteriler kimler?", "focus": "alt sorgu vs. ortalama" },
-      { "question": "Filmlerin yüzde kaçı R dereceli?", "focus": "koşullu yüzde" },
-      { "question": "Her kategorinin gelirini ve toplam gelirdeki payını göster.", "focus": "window pay" },
-      { "question": "Hiç kiralanmamış filmler hangileri?", "focus": "anti-join" },
-      { "question": "Aydan aya ödeme geliri trendi nedir?", "focus": "window / zaman serisi" },
-      { "question": "Müşteri ülkelerini gelire göre sırala ve ilk 3'ü göster.", "focus": "sıralama" },
-      { "question": "Her mağaza için en çok kiralanan film kategorisi hangisi?", "focus": "grup başına top-1 (window)" }
+      { "question": "Son ödeme yılında aya göre kümülatif (koşan) toplam ödeme gelirini göster.", "focus": "koşan toplam (window)" },
+      { "question": "Her film kategorisinde filmleri toplam gelire göre sırala ve kategori başına ilk 3'ü getir.", "focus": "partition + rank + grup başına top-N" },
+      { "question": "Son ödeme yılında aydan aya ödeme geliri büyüme yüzdesi nedir?", "focus": "window lag + yüzde hesabı" },
+      { "question": "Her film, kendi kategorisinin ödeme gelirinin yüzde kaçını oluşturuyor?", "focus": "partition pay (window)" },
+      { "question": "Toplam harcamada en üst %10'a giren müşteriler kimler?", "focus": "ntile / yüzdelik dilim" },
+      { "question": "Son ödeme yılında aylık ödeme gelirinin 3 aylık hareketli ortalamasını göster.", "focus": "hareketli ortalama (window frame)" },
+      { "question": "Her müşteri için ilk ve son kiralama arasında kaç gün geçti ve arada kaç kiralama var?", "focus": "min/max + sayım + tarih farkı" },
+      { "question": "Personeli ödeme gelirine göre dense ranking ile sırala ve eşit sıradakileri (ties) göster.", "focus": "dense_rank" }
+    ],
+    "expert": [
+      { "question": "Son ödeme yılı için aylık gelir raporu çıkar: toplam gelir, koşan toplam ve bir önceki aya göre % değişim birlikte.", "focus": "çok-CTE: koşan toplam + lag %" },
+      { "question": "Müşterileri harcama çeyreklerine (quartile) ayır ve çeyrek başına ortalama ödeme tutarı ile müşteri sayısını göster.", "focus": "ntile + grup başına agregasyon" },
+      { "question": "Her kategoride en çok gelir getiren filmin kategori gelirine katkısı (% olarak) nedir?", "focus": "grup başına top-1 + oran" },
+      { "question": "Her müşterinin ortalama ödeme tutarını hesapla ve genel müşteri ortalamasının üzerinde olanları işaretle.", "focus": "CTE + ortalamayla karşılaştırma" },
+      { "question": "Her kategorideki en iyi filmi ve ikinci filmle arasındaki gelir farkını göster.", "focus": "window lead/rank + fark" },
+      { "question": "Ödeme tutarlarının 90. yüzdelik dilimi (percentile) nedir?", "focus": "percentile" },
+      { "question": "Son ödeme yılının her ayında, o ayın gelirinin yüzde kaçı en iyi 5 müşteriden geldi?", "focus": "iç içe agregasyon / window pay" },
+      { "question": "Kiralama sayısı son ödeme yılında çeyrekten çeyreğe sürekli artan müşterileri bul.", "focus": "dönem-üzeri karşılaştırma (lag)" }
     ]
   },
   "charts": [
