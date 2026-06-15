@@ -338,9 +338,11 @@ Detailed plans live in [`docs/remaining_phase_roadmap.md`](docs/remaining_phase_
 - ✅ Workspaces, roles, invitations, audit logs & retention
 - ✅ LLM-guided visualization with validated chart specs
 - ✅ Per-operation latency, token & status metrics
+- ✅ Production hardening — fail-closed config, security headers/CSP, CSRF defense, per-user rate
+  limiting, connection pooling, startup health checks
 - 🔜 Cross-database golden-result benchmarks (memory uplift, chart reliability)
-- 🔜 Admin/operational hardening, scheduled background jobs
-- 🔜 Production deployment kit (containers, backups, monitoring runbook)
+- 🔜 Horizontal-scale work — async request pipeline and a Redis-backed rate limiter
+- 🔜 Scheduled background jobs, and a deployment kit (containers, backups, monitoring runbook)
 - 💤 MCP adapter (deferred until external agent access is an explicit goal)
 
 ## Not implemented yet
