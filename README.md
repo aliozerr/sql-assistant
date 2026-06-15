@@ -323,6 +323,10 @@ from the lock file — never edit them by hand. Manual frontend smoke coverage i
   `Referrer-Policy`, a strict `Content-Security-Policy`, and (outside local) HSTS on every response;
   the production frontend bundle ships a `script-src 'self'` CSP meta tag. State-changing cookie routes
   (`/auth/refresh`, `/auth/logout`) reject untrusted request `Origin`s (CSRF defense).
+- **Rate limiting & pooling.** The LLM-backed chat endpoints enforce a per-user request rate
+  (`CHAT_RATE_LIMIT_REQUESTS`), and both the platform and user databases are connection-pooled. The
+  rate limiter is **in-process** (per replica) — move it to Redis before scaling beyond one backend,
+  and keep `replicas × (DB_POOL_SIZE + DB_MAX_OVERFLOW)` under the database's `max_connections`.
 
 ## Roadmap
 

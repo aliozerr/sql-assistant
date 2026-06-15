@@ -48,6 +48,7 @@ from sql_assistant.platform.models import (
 )
 from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
 from sql_assistant.platform.query_pipeline_service import run_sql_pipeline_skeleton
+from sql_assistant.platform.rate_limit_service import enforce_chat_rate_limit
 from sql_assistant.platform.schemas import (
     ChatMessageCreateRequest,
     ChatMessageFeedbackResponse,
@@ -466,6 +467,7 @@ def ask_chat_question_endpoint(
 ) -> ChatQuestionResponse:
     """Persist a user question and non-executing SQL pipeline result."""
 
+    enforce_chat_rate_limit(current_user.id, settings)
     workspace, chat_session = get_user_chat_session_or_404(
         session,
         current_user,
@@ -607,6 +609,7 @@ async def ask_chat_question_stream_endpoint(
     messages in the same shape as the non-streaming ``/ask`` endpoint.
     """
 
+    enforce_chat_rate_limit(current_user.id, settings)
     workspace, chat_session = get_user_chat_session_or_404(
         session,
         current_user,
