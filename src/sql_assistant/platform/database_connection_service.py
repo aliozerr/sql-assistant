@@ -150,6 +150,11 @@ def update_database_connection(
         connection.encrypted_password = encrypt_secret(password, settings)
 
     session.flush()
+    # Host/credentials may have changed; drop any cached engine so the next
+    # query rebuilds it from the updated connection details.
+    from sql_assistant.platform.query_execution_service import evict_user_database_engines
+
+    evict_user_database_engines(connection.id)
     return connection
 
 
@@ -176,8 +181,12 @@ def delete_database_connection(
 ) -> None:
     """Delete a database connection from a workspace."""
 
+    from sql_assistant.platform.query_execution_service import evict_user_database_engines
+
+    connection_id = connection.id
     session.delete(connection)
     session.flush()
+    evict_user_database_engines(connection_id)
 
 
 def decrypt_database_password(
