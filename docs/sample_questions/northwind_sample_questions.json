@@ -1,46 +1,46 @@
 {
   "database": "northwind",
   "dialect": "sqlite",
-  "description": "Plain-language questions to try in the chat against the Northwind database. Grouped by difficulty (8 each). The final 'charts' set is picked so each result shape surfaces a different visualization type.",
+  "description": "Northwind veritabanına karşı chat'te denemek için düz-dil sorular. Zorluğa göre gruplanmış (her biri 8 soru). Son 'charts' seti, her sonuç şeklinin farklı bir görselleştirme tipini ortaya çıkaracağı şekilde seçildi.",
   "difficulty": {
     "easy": [
-      { "question": "How many products do we sell?", "focus": "single-table count" },
-      { "question": "List all product categories.", "focus": "simple projection" },
-      { "question": "How many customers are based in Germany?", "focus": "filter + count" },
-      { "question": "What is the average product unit price?", "focus": "aggregate" },
-      { "question": "Which products are discontinued?", "focus": "boolean filter" },
-      { "question": "What distinct countries do our customers come from?", "focus": "distinct" },
-      { "question": "How many orders have we received in total?", "focus": "count" },
-      { "question": "What is the highest unit price among all products?", "focus": "aggregate (max)" }
+      { "question": "Kaç ürünümüz var?", "focus": "tek tablo sayım" },
+      { "question": "Tüm ürün kategorilerini listele.", "focus": "basit projeksiyon" },
+      { "question": "Almanya'daki kaç müşterimiz var?", "focus": "filtre + sayım" },
+      { "question": "Ürünlerin ortalama birim fiyatı nedir?", "focus": "agregasyon" },
+      { "question": "Hangi ürünler üretimden kaldırıldı?", "focus": "boolean filtre" },
+      { "question": "Müşterilerimiz hangi farklı ülkelerden geliyor?", "focus": "distinct" },
+      { "question": "Toplamda kaç sipariş aldık?", "focus": "sayım" },
+      { "question": "Tüm ürünler arasında en yüksek birim fiyat nedir?", "focus": "agregasyon (max)" }
     ],
     "medium": [
-      { "question": "What is the total revenue for each product category?", "focus": "join + group by" },
-      { "question": "Show the top 10 customers by total spend.", "focus": "join + group by + order + limit" },
-      { "question": "How many orders did each employee process?", "focus": "group by" },
-      { "question": "What is the average order value per country?", "focus": "join + group by" },
-      { "question": "Which 5 products brought in the most revenue?", "focus": "join + group by + top-N" },
-      { "question": "How many orders were placed in each month of 1997?", "focus": "date grouping" },
-      { "question": "List each supplier with the number of products they provide.", "focus": "join + group by" },
-      { "question": "What is the total freight cost per shipping company?", "focus": "join + group by" }
+      { "question": "Her ürün kategorisi için toplam gelir nedir?", "focus": "join + group by" },
+      { "question": "Toplam harcamaya göre ilk 10 müşteriyi göster.", "focus": "join + group by + sıralama + limit" },
+      { "question": "Her çalışan kaç sipariş işledi?", "focus": "group by" },
+      { "question": "Ülke başına ortalama sipariş değeri nedir?", "focus": "join + group by" },
+      { "question": "En çok gelir getiren 5 ürün hangileri?", "focus": "join + group by + top-N" },
+      { "question": "1997'nin her ayında kaç sipariş verildi?", "focus": "tarih gruplama" },
+      { "question": "Her tedarikçiyi sağladığı ürün sayısıyla listele.", "focus": "join + group by" },
+      { "question": "Kargo şirketi başına toplam navlun (freight) maliyeti nedir?", "focus": "join + group by" }
     ],
     "hard": [
-      { "question": "For each category, which single product sold the most units?", "focus": "per-group top-1 (window)" },
-      { "question": "Which customers spent more than the average customer?", "focus": "subquery vs. average" },
-      { "question": "What percentage of orders were shipped to Germany?", "focus": "conditional percentage" },
-      { "question": "Show each employee's total revenue and their share of overall revenue.", "focus": "window share" },
-      { "question": "Which products have never been ordered?", "focus": "anti-join" },
-      { "question": "What is the month-over-month revenue change across 1997?", "focus": "window / running comparison" },
-      { "question": "Rank countries by total revenue and show the top 3.", "focus": "ranking" },
-      { "question": "For each customer, what is the average number of days between consecutive orders?", "focus": "window lag + date diff" }
+      { "question": "Her kategoride en çok adet satan tek ürün hangisi?", "focus": "grup başına top-1 (window)" },
+      { "question": "Ortalama müşteriden daha fazla harcayan müşteriler kimler?", "focus": "alt sorgu vs. ortalama" },
+      { "question": "Siparişlerin yüzde kaçı Almanya'ya gönderildi?", "focus": "koşullu yüzde" },
+      { "question": "Her çalışanın toplam gelirini ve toplam gelirdeki payını göster.", "focus": "window pay" },
+      { "question": "Hiç sipariş edilmemiş ürünler hangileri?", "focus": "anti-join" },
+      { "question": "1997 boyunca aydan aya gelir değişimi nedir?", "focus": "window / kayan karşılaştırma" },
+      { "question": "Ülkeleri toplam gelire göre sırala ve ilk 3'ü göster.", "focus": "sıralama" },
+      { "question": "Her müşteri için ardışık siparişleri arasındaki ortalama gün sayısı nedir?", "focus": "window lag + tarih farkı" }
     ]
   },
   "charts": [
-    { "question": "What is our total revenue across all orders?", "expected_chart": "metric", "why": "a single aggregate value renders as a metric" },
-    { "question": "Show total revenue by product category.", "expected_chart": "bar", "why": "one category dimension vs. a measure" },
-    { "question": "Show total revenue for each month of 1997.", "expected_chart": "line", "why": "an ordered time series" },
-    { "question": "What share of orders does each shipping company handle?", "expected_chart": "pie", "why": "parts of a whole across a few categories (3 shippers)" },
-    { "question": "Show the revenue share of the top 5 product categories.", "expected_chart": "donut", "why": "few slices of a whole (the planner may pick donut or pie)" },
-    { "question": "Show the distribution of product unit prices.", "expected_chart": "histogram", "why": "binned distribution of one numeric column" },
-    { "question": "List the 10 most recent orders with the customer, employee and order total.", "expected_chart": "table", "why": "several unrelated columns with no natural chart" }
+    { "question": "Tüm siparişlerdeki toplam gelirimiz nedir?", "expected_chart": "metric", "why": "tek bir toplam değer metrik olarak gösterilir" },
+    { "question": "Ürün kategorisine göre toplam geliri göster.", "expected_chart": "bar", "why": "bir kategori boyutu × bir ölçü" },
+    { "question": "1997'nin her ayı için toplam geliri göster.", "expected_chart": "line", "why": "sıralı bir zaman serisi" },
+    { "question": "Her kargo şirketi siparişlerin ne kadarını taşıyor?", "expected_chart": "pie", "why": "az sayıda kategoride bütünün parçaları (3 kargo şirketi)" },
+    { "question": "İlk 5 ürün kategorisinin gelir payını göster.", "expected_chart": "donut", "why": "bütünün az sayıda dilimi (planner pie veya donut seçebilir)" },
+    { "question": "Ürün birim fiyatlarının dağılımını göster.", "expected_chart": "histogram", "why": "tek bir sayısal sütunun kovalanmış (binned) dağılımı" },
+    { "question": "En son 10 siparişi müşteri, çalışan ve sipariş tutarıyla listele.", "expected_chart": "table", "why": "doğal bir grafiği olmayan, birbirinden bağımsız birkaç sütun" }
   ]
 }
