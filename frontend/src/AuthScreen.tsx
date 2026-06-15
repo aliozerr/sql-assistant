@@ -2,6 +2,7 @@ import {
   ArrowRight,
   CaseUpper,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   MailCheck,
@@ -316,9 +317,12 @@ LIMIT  5;`}</pre>
               {invitationError ? <p className="form-error">{invitationError}</p> : null}
 
               {sessionExpired && mode === "login" && !invitationError ? (
-                <p className="auth-session-notice">
-                  Your session expired. Please sign in again to continue.
-                </p>
+                <div className="auth-session-notice" role="status">
+                  <Clock size={16} aria-hidden />
+                  <span>
+                    <strong>Session expired.</strong> Please sign in again to continue.
+                  </span>
+                </div>
               ) : null}
 
               <form className="auth-form" onSubmit={handleSubmit}>

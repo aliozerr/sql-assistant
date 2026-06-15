@@ -548,14 +548,26 @@ h3 {
 }
 
 .auth-session-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
-  padding: 12px 14px;
+  padding: 11px 14px;
   border: 1px solid var(--accent);
-  border-radius: 4px;
-  background: var(--surface-strong);
+  border-radius: 8px;
+  background: var(--accent-soft);
   color: var(--text);
-  font-size: 0.9rem;
-  line-height: 1.45;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.auth-session-notice svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.auth-session-notice strong {
+  font-weight: 600;
 }
 
 .password-checklist {
