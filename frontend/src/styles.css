@@ -4933,21 +4933,33 @@ h3 {
   background: var(--surface);
 }
 
-.docs-arch-node + .docs-arch-node,
-.docs-architecture > .docs-arch-split {
-  margin-top: 26px;
+/* Browser -> API: one centred connector + chevron. Scoped to direct children
+   so the side-by-side store cards below are never linked to each other. */
+.docs-architecture > .docs-arch-node + .docs-arch-node {
+  margin-top: 30px;
 }
 
-/* connector from each block down to the next */
-.docs-arch-node + .docs-arch-node::before,
-.docs-architecture > .docs-arch-split::before {
+.docs-architecture > .docs-arch-node + .docs-arch-node::before {
   content: "";
   position: absolute;
-  top: -20px;
+  top: -28px;
   left: 50%;
   width: 1px;
-  height: 20px;
+  height: 16px;
   background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
+.docs-architecture > .docs-arch-node + .docs-arch-node::after {
+  content: "";
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  transform: translateX(-50%) rotate(45deg);
 }
 
 .docs-arch-node.accent {
@@ -4976,15 +4988,76 @@ h3 {
   line-height: 1.5;
 }
 
+/* API -> two stores: a real fork — a line down from the API, a horizontal bus
+   across the two card centres, then a short drop into each card. */
 .docs-arch-split {
   position: relative;
+  margin-top: 34px;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
 }
 
+.docs-arch-split::before {
+  content: "";
+  position: absolute;
+  top: -34px;
+  left: 50%;
+  width: 1px;
+  height: 20px;
+  background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
+.docs-arch-split::after {
+  content: "";
+  position: absolute;
+  top: -14px;
+  left: 25%;
+  right: 25%;
+  height: 1px;
+  background: var(--border-strong);
+}
+
+.docs-arch-split > .docs-arch-node::before {
+  content: "";
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  width: 1px;
+  height: 14px;
+  background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
 @media (max-width: 720px) {
   .docs-arch-split {
     grid-template-columns: 1fr;
+  }
+
+  /* stacked on mobile: drop the horizontal fork, link the cards vertically */
+  .docs-arch-split::before {
+    height: 30px;
+  }
+
+  .docs-arch-split::after,
+  .docs-arch-split > .docs-arch-node::before {
+    display: none;
+  }
+
+  .docs-arch-split > .docs-arch-node + .docs-arch-node {
+    margin-top: 26px;
+  }
+
+  .docs-arch-split > .docs-arch-node + .docs-arch-node::before {
+    content: "";
+    display: block;
+    position: absolute;
+    top: -20px;
+    left: 50%;
+    width: 1px;
+    height: 14px;
+    background: var(--border-strong);
+    transform: translateX(-50%);
   }
 }
