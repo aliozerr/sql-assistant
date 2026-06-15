@@ -1,0 +1,56 @@
+{
+  "database": "pagila",
+  "dialect": "postgresql",
+  "description": "Pagila / DVD-rental veritabanına karşı chat'te denemek için düz-dil sorular. Zorluğa göre gruplanmış (her biri 8 soru). Son 'charts' seti, her sonuç şeklinin farklı bir görselleştirme tipini ortaya çıkaracağı şekilde seçildi.",
+  "difficulty": {
+    "easy": [
+      { "question": "Katalogda kaç film var?", "focus": "tek tablo sayım" },
+      { "question": "Tüm film kategorilerini listele.", "focus": "basit projeksiyon" },
+      { "question": "Şu anda kaç müşteri aktif?", "focus": "filtre + sayım" },
+      { "question": "Ortalama film kiralama ücreti nedir?", "focus": "agregasyon" },
+      { "question": "Hangi filmler NC-17 dereceli?", "focus": "filtre" },
+      { "question": "Veritabanında kaç oyuncu var?", "focus": "sayım" },
+      { "question": "Hangi farklı film dereceleri (rating) var?", "focus": "distinct" },
+      { "question": "Dakika cinsinden en uzun film uzunluğu nedir?", "focus": "agregasyon (max)" }
+    ],
+    "medium": [
+      { "question": "Film kategorisi başına toplam ödeme geliri nedir?", "focus": "çoklu join + group by" },
+      { "question": "En çok kiralanan 10 filmi göster.", "focus": "join + group by + top-N" },
+      { "question": "Her mağaza kaç kiralama işledi?", "focus": "join + group by" },
+      { "question": "Her personelin işlediği ortalama ödeme tutarı nedir?", "focus": "group by" },
+      { "question": "En çok filmde yer alan 5 oyuncu kim?", "focus": "join + group by + top-N" },
+      { "question": "Her ayda kaç ödeme yapıldı?", "focus": "tarih gruplama" },
+      { "question": "Her ülkeyi müşteri sayısıyla listele.", "focus": "çoklu join + group by" },
+      { "question": "Mağaza başına toplam ödeme geliri nedir?", "focus": "join + group by" }
+    ],
+    "hard": [
+      { "question": "Son ödeme yılında aya göre kümülatif (koşan) toplam ödeme gelirini göster.", "focus": "koşan toplam (window)" },
+      { "question": "Her film kategorisinde filmleri toplam gelire göre sırala ve kategori başına ilk 3'ü getir.", "focus": "partition + rank + grup başına top-N" },
+      { "question": "Son ödeme yılında aydan aya ödeme geliri büyüme yüzdesi nedir?", "focus": "window lag + yüzde hesabı" },
+      { "question": "Her film, kendi kategorisinin ödeme gelirinin yüzde kaçını oluşturuyor?", "focus": "partition pay (window)" },
+      { "question": "Toplam harcamada en üst %10'a giren müşteriler kimler?", "focus": "ntile / yüzdelik dilim" },
+      { "question": "Son ödeme yılında aylık ödeme gelirinin 3 aylık hareketli ortalamasını göster.", "focus": "hareketli ortalama (window frame)" },
+      { "question": "Her müşteri için ilk ve son kiralama arasında kaç gün geçti ve arada kaç kiralama var?", "focus": "min/max + sayım + tarih farkı" },
+      { "question": "Personeli ödeme gelirine göre dense ranking ile sırala ve eşit sıradakileri (ties) göster.", "focus": "dense_rank" }
+    ],
+    "expert": [
+      { "question": "Son ödeme yılı için aylık gelir raporu çıkar: toplam gelir, koşan toplam ve bir önceki aya göre % değişim birlikte.", "focus": "çok-CTE: koşan toplam + lag %" },
+      { "question": "Müşterileri harcama çeyreklerine (quartile) ayır ve çeyrek başına ortalama ödeme tutarı ile müşteri sayısını göster.", "focus": "ntile + grup başına agregasyon" },
+      { "question": "Her kategoride en çok gelir getiren filmin kategori gelirine katkısı (% olarak) nedir?", "focus": "grup başına top-1 + oran" },
+      { "question": "Her müşterinin ortalama ödeme tutarını hesapla ve genel müşteri ortalamasının üzerinde olanları işaretle.", "focus": "CTE + ortalamayla karşılaştırma" },
+      { "question": "Her kategorideki en iyi filmi ve ikinci filmle arasındaki gelir farkını göster.", "focus": "window lead/rank + fark" },
+      { "question": "Ödeme tutarlarının 90. yüzdelik dilimi (percentile) nedir?", "focus": "percentile" },
+      { "question": "Son ödeme yılının her ayında, o ayın gelirinin yüzde kaçı en iyi 5 müşteriden geldi?", "focus": "iç içe agregasyon / window pay" },
+      { "question": "Kiralama sayısı son ödeme yılında çeyrekten çeyreğe sürekli artan müşterileri bul.", "focus": "dönem-üzeri karşılaştırma (lag)" }
+    ]
+  },
+  "charts": [
+    { "question": "Toplam ödeme geliri nedir?", "expected_chart": "metric", "why": "tek bir toplam değer metrik olarak gösterilir" },
+    { "question": "Film kategorisine göre toplam geliri göster.", "expected_chart": "bar", "why": "bir kategori boyutu × bir ölçü" },
+    { "question": "Aya göre toplam ödeme gelirini göster.", "expected_chart": "line", "why": "sıralı bir zaman serisi" },
+    { "question": "Filmlerin her dereceye (rating) göre payı nedir?", "expected_chart": "pie", "why": "az sayıda kategoride bütünün parçaları (5 derece)" },
+    { "question": "İlk 6 film kategorisinin kiralama payını göster.", "expected_chart": "donut", "why": "bütünün az sayıda dilimi (planner pie veya donut seçebilir)" },
+    { "question": "Film uzunluklarının dağılımını göster.", "expected_chart": "histogram", "why": "tek bir sayısal sütunun kovalanmış (binned) dağılımı" },
+    { "question": "En yüksek 10 ödemeyi müşteri ve personel ile listele.", "expected_chart": "table", "why": "doğal bir grafiği olmayan, birbirinden bağımsız birkaç sütun" }
+  ]
+}

@@ -547,27 +547,28 @@ h3 {
   line-height: 1.4;
 }
 
+/* Matches the standard .form-error message component (radius 4px, soft
+   -border/-surface/-text trio, same padding/font) in a warning tone. */
 .auth-session-notice {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   margin: 0;
-  padding: 11px 14px;
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 0.88rem;
+  padding: 12px 14px;
+  border: 1px solid var(--warning-border);
+  border-radius: 4px;
+  background: var(--warning-surface);
+  color: var(--warning-text);
+  font-size: 0.92rem;
   line-height: 1.4;
 }
 
 .auth-session-notice svg {
   flex-shrink: 0;
-  color: var(--accent);
 }
 
 .auth-session-notice strong {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .password-checklist {
@@ -1825,7 +1826,7 @@ h3 {
 .metadata-toolbar {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: minmax(280px, 1fr) auto;
+  grid-template-columns: minmax(260px, 1fr) auto auto;
   gap: 12px;
   align-items: end;
   margin-bottom: 18px;
@@ -1833,6 +1834,44 @@ h3 {
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface-translucent);
+}
+
+.metadata-view-toggle {
+  display: inline-flex;
+  min-height: 44px;
+  align-self: end;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.metadata-view-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.metadata-view-toggle button + button {
+  border-left: 1px solid var(--border-strong);
+}
+
+.metadata-view-toggle button:hover {
+  color: var(--text);
+}
+
+.metadata-view-toggle button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .metadata-toolbar label {
@@ -4682,6 +4721,136 @@ h3 {
   color: var(--muted);
 }
 
+/* ER diagram (React Flow) ------------------------------------------------- */
+.er-canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--canvas);
+  overflow: hidden;
+}
+
+.er-flow {
+  width: 100%;
+  height: 100%;
+}
+
+.er-flow .react-flow {
+  background: transparent;
+}
+
+.er-table-node {
+  min-width: 196px;
+  max-width: 280px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 22%);
+  font-size: 0.78rem;
+}
+
+.er-table-node-header {
+  padding: 7px 11px;
+  font-weight: 600;
+  font-size: 0.82rem;
+  color: var(--text);
+  background: var(--surface-strong);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.er-table-node-columns {
+  display: flex;
+  flex-direction: column;
+}
+
+.er-col {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 11px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+}
+
+.er-col:first-child {
+  border-top: none;
+}
+
+.er-col-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.er-col-name svg {
+  flex-shrink: 0;
+}
+
+.er-col-type {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.er-col.pk {
+  background: var(--accent-soft);
+}
+
+.er-col.pk .er-col-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.er-col.fk .er-col-name {
+  color: var(--warning);
+}
+
+/* Handles are connection anchors only (read-only diagram); keep them invisible
+   so the edges appear to touch the table at the correct column row. */
+.er-handle.er-handle {
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+}
+
+/* React Flow controls / minimap themed to match the app. */
+.er-flow .react-flow__controls {
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 25%);
+}
+
+.er-flow .react-flow__controls-button {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  fill: var(--text);
+}
+
+.er-flow .react-flow__controls-button:hover {
+  background: var(--surface-strong);
+}
+
+.er-flow .react-flow__minimap {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.er-flow .react-flow__attribution {
+  display: none;
+}
+
 /* Docs — pipeline & architecture diagrams ---------------------------------- */
 .docs-pipeline {
   list-style: none;
@@ -4765,21 +4934,33 @@ h3 {
   background: var(--surface);
 }
 
-.docs-arch-node + .docs-arch-node,
-.docs-architecture > .docs-arch-split {
-  margin-top: 26px;
+/* Browser -> API: one centred connector + chevron. Scoped to direct children
+   so the side-by-side store cards below are never linked to each other. */
+.docs-architecture > .docs-arch-node + .docs-arch-node {
+  margin-top: 30px;
 }
 
-/* connector from each block down to the next */
-.docs-arch-node + .docs-arch-node::before,
-.docs-architecture > .docs-arch-split::before {
+.docs-architecture > .docs-arch-node + .docs-arch-node::before {
   content: "";
   position: absolute;
-  top: -20px;
+  top: -28px;
   left: 50%;
   width: 1px;
-  height: 20px;
+  height: 16px;
   background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
+.docs-architecture > .docs-arch-node + .docs-arch-node::after {
+  content: "";
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  transform: translateX(-50%) rotate(45deg);
 }
 
 .docs-arch-node.accent {
@@ -4808,15 +4989,76 @@ h3 {
   line-height: 1.5;
 }
 
+/* API -> two stores: a real fork — a line down from the API, a horizontal bus
+   across the two card centres, then a short drop into each card. */
 .docs-arch-split {
   position: relative;
+  margin-top: 34px;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
 }
 
+.docs-arch-split::before {
+  content: "";
+  position: absolute;
+  top: -34px;
+  left: 50%;
+  width: 1px;
+  height: 20px;
+  background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
+.docs-arch-split::after {
+  content: "";
+  position: absolute;
+  top: -14px;
+  left: 25%;
+  right: 25%;
+  height: 1px;
+  background: var(--border-strong);
+}
+
+.docs-arch-split > .docs-arch-node::before {
+  content: "";
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  width: 1px;
+  height: 14px;
+  background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
 @media (max-width: 720px) {
   .docs-arch-split {
     grid-template-columns: 1fr;
+  }
+
+  /* stacked on mobile: drop the horizontal fork, link the cards vertically */
+  .docs-arch-split::before {
+    height: 30px;
+  }
+
+  .docs-arch-split::after,
+  .docs-arch-split > .docs-arch-node::before {
+    display: none;
+  }
+
+  .docs-arch-split > .docs-arch-node + .docs-arch-node {
+    margin-top: 26px;
+  }
+
+  .docs-arch-split > .docs-arch-node + .docs-arch-node::before {
+    content: "";
+    display: block;
+    position: absolute;
+    top: -20px;
+    left: 50%;
+    width: 1px;
+    height: 14px;
+    background: var(--border-strong);
+    transform: translateX(-50%);
   }
 }

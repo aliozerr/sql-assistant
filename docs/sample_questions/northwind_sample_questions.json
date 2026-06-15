@@ -1,0 +1,56 @@
+{
+  "database": "northwind",
+  "dialect": "sqlite",
+  "description": "Northwind veritabanına karşı chat'te denemek için düz-dil sorular. Zorluğa göre gruplanmış (her biri 8 soru). Son 'charts' seti, her sonuç şeklinin farklı bir görselleştirme tipini ortaya çıkaracağı şekilde seçildi.",
+  "difficulty": {
+    "easy": [
+      { "question": "Kaç ürünümüz var?", "focus": "tek tablo sayım" },
+      { "question": "Tüm ürün kategorilerini listele.", "focus": "basit projeksiyon" },
+      { "question": "Almanya'daki kaç müşterimiz var?", "focus": "filtre + sayım" },
+      { "question": "Ürünlerin ortalama birim fiyatı nedir?", "focus": "agregasyon" },
+      { "question": "Hangi ürünler üretimden kaldırıldı?", "focus": "boolean filtre" },
+      { "question": "Müşterilerimiz hangi farklı ülkelerden geliyor?", "focus": "distinct" },
+      { "question": "Toplamda kaç sipariş aldık?", "focus": "sayım" },
+      { "question": "Tüm ürünler arasında en yüksek birim fiyat nedir?", "focus": "agregasyon (max)" }
+    ],
+    "medium": [
+      { "question": "Her ürün kategorisi için toplam gelir nedir?", "focus": "join + group by" },
+      { "question": "Toplam harcamaya göre ilk 10 müşteriyi göster.", "focus": "join + group by + sıralama + limit" },
+      { "question": "Her çalışan kaç sipariş işledi?", "focus": "group by" },
+      { "question": "Ülke başına ortalama sipariş değeri nedir?", "focus": "join + group by" },
+      { "question": "En çok gelir getiren 5 ürün hangileri?", "focus": "join + group by + top-N" },
+      { "question": "1997'nin her ayında kaç sipariş verildi?", "focus": "tarih gruplama" },
+      { "question": "Her tedarikçiyi sağladığı ürün sayısıyla listele.", "focus": "join + group by" },
+      { "question": "Kargo şirketi başına toplam navlun (freight) maliyeti nedir?", "focus": "join + group by" }
+    ],
+    "hard": [
+      { "question": "1997 boyunca aya göre kümülatif (koşan) geliri göster.", "focus": "koşan toplam (window)" },
+      { "question": "Her kategoride ürünleri gelire göre sırala ve kategori başına ilk 3'ü getir.", "focus": "partition + rank + grup başına top-N" },
+      { "question": "1997'de aydan aya gelir büyüme yüzdesi nedir?", "focus": "window lag + yüzde hesabı" },
+      { "question": "Her ürün, kendi kategorisinin gelirinin yüzde kaçını oluşturuyor?", "focus": "partition pay (window)" },
+      { "question": "Toplam harcamada en üst %10'a giren müşteriler kimler?", "focus": "ntile / yüzdelik dilim" },
+      { "question": "1997'de aylık gelirin 3 aylık hareketli ortalamasını göster.", "focus": "hareketli ortalama (window frame)" },
+      { "question": "Her müşteri için ilk ve son siparişi arasında kaç gün geçti ve arada kaç sipariş var?", "focus": "min/max + sayım + tarih farkı" },
+      { "question": "Çalışanları gelire göre dense ranking ile sırala ve eşit sıradakileri (ties) göster.", "focus": "dense_rank" }
+    ],
+    "expert": [
+      { "question": "1997 için aylık gelir raporu çıkar: koşan toplam ve bir önceki aya göre % değişim birlikte.", "focus": "çok-CTE: koşan toplam + lag %" },
+      { "question": "Müşterileri harcama çeyreklerine (quartile) ayır ve çeyrek başına ortalama sipariş değerini göster.", "focus": "ntile + grup başına agregasyon" },
+      { "question": "Her kategoride en çok satan tek ürünün kategori gelirine katkısı (% olarak) nedir?", "focus": "grup başına top-1 + oran" },
+      { "question": "Her müşterinin ortalama sipariş değerini hesapla ve genel ortalamanın üzerinde olanları işaretle.", "focus": "CTE + ortalamayla karşılaştırma" },
+      { "question": "Her kategorideki en iyi ürünü ve ikinciyle arasındaki gelir farkını göster.", "focus": "window lead/rank + fark" },
+      { "question": "Sipariş değerlerinin 90. yüzdelik dilimi (percentile) nedir?", "focus": "percentile" },
+      { "question": "1997'nin her ayında, o ayın gelirinin yüzde kaçı en iyi 5 müşteriden geldi?", "focus": "iç içe agregasyon / window pay" },
+      { "question": "Harcaması 1997 boyunca çeyrekten çeyreğe sürekli artan müşterileri bul.", "focus": "dönem-üzeri karşılaştırma (lag)" }
+    ]
+  },
+  "charts": [
+    { "question": "Tüm siparişlerdeki toplam gelirimiz nedir?", "expected_chart": "metric", "why": "tek bir toplam değer metrik olarak gösterilir" },
+    { "question": "Ürün kategorisine göre toplam geliri göster.", "expected_chart": "bar", "why": "bir kategori boyutu × bir ölçü" },
+    { "question": "1997'nin her ayı için toplam geliri göster.", "expected_chart": "line", "why": "sıralı bir zaman serisi" },
+    { "question": "Her kargo şirketi siparişlerin ne kadarını taşıyor?", "expected_chart": "pie", "why": "az sayıda kategoride bütünün parçaları (3 kargo şirketi)" },
+    { "question": "İlk 5 ürün kategorisinin gelir payını göster.", "expected_chart": "donut", "why": "bütünün az sayıda dilimi (planner pie veya donut seçebilir)" },
+    { "question": "Ürün birim fiyatlarının dağılımını göster.", "expected_chart": "histogram", "why": "tek bir sayısal sütunun kovalanmış (binned) dağılımı" },
+    { "question": "En son 10 siparişi müşteri, çalışan ve sipariş tutarıyla listele.", "expected_chart": "table", "why": "doğal bir grafiği olmayan, birbirinden bağımsız birkaç sütun" }
+  ]
+}
