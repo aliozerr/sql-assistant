@@ -1,4 +1,17 @@
-import { ArrowRight, ExternalLink, LifeBuoy, ShieldCheck, Workflow } from "lucide-react";
+import {
+  ArrowRight,
+  Brain,
+  Code2,
+  Database,
+  ExternalLink,
+  Layers,
+  LifeBuoy,
+  MessageSquare,
+  Play,
+  ShieldCheck,
+  Sparkles,
+  Workflow,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { DashboardSectionId } from "./dashboardConfig";
@@ -34,6 +47,83 @@ const PROVIDER_KEYS: Array<{ name: string; url: string; keyHint: string; modelHi
     url: "https://console.groq.com/keys",
     keyHint: "API keys (starts with gsk_…)",
     modelHint: "llama-3.3-70b-versatile",
+  },
+];
+
+type PipelineStage = { icon: ReactNode; title: string; description: string; gate?: boolean };
+
+const PIPELINE_STAGES: PipelineStage[] = [
+  {
+    icon: <MessageSquare size={16} />,
+    title: "Your question",
+    description: "A plain-language question, scoped to the model and database you picked.",
+  },
+  {
+    icon: <Layers size={16} />,
+    title: "Context",
+    description:
+      "Pulls your schema snapshot and any approved memory examples relevant to the question.",
+  },
+  {
+    icon: <Code2 size={16} />,
+    title: "SQL generation",
+    description: "The connected model writes a single query in your database's dialect.",
+  },
+  {
+    icon: <ShieldCheck size={16} />,
+    title: "Read-only validation",
+    description:
+      "SQL is parsed and must be strictly read-only — writes, DDL and side-effecting calls are rejected before anything runs.",
+    gate: true,
+  },
+  {
+    icon: <Play size={16} />,
+    title: "Bounded execution",
+    description: "Runs through the read-only connection, capped by row and time limits.",
+  },
+  {
+    icon: <Sparkles size={16} />,
+    title: "Answer, chart & trace",
+    description:
+      "The result becomes a concise explanation, an optional chart, and a full SQL trace you can expand.",
+  },
+  {
+    icon: <Brain size={16} />,
+    title: "Memory",
+    description:
+      "Strong question → SQL pairs become candidates you approve, then reuse on similar questions later.",
+  },
+];
+
+type ArchitectureNode = { tag: string; title: string; description: string; accent?: boolean };
+
+const ARCHITECTURE_FLOW: ArchitectureNode[] = [
+  {
+    tag: "Browser",
+    title: "Single-page app",
+    description:
+      "Holds only a short-lived access token; it never sees provider or database credentials.",
+  },
+  {
+    tag: "API · pipeline",
+    title: "Read-only safety contract",
+    description:
+      "Workspace-scoped. Generates, validates and bounds every query. Credentials are encrypted at rest and never returned to the browser.",
+    accent: true,
+  },
+];
+
+const ARCHITECTURE_STORES: ArchitectureNode[] = [
+  {
+    tag: "Platform DB",
+    title: "PostgreSQL + pgvector",
+    description:
+      "Users, workspaces, chats, query memory + embeddings, audit, and encrypted connection metadata.",
+  },
+  {
+    tag: "Your databases",
+    title: "PostgreSQL · MySQL · SQLite",
+    description: "Your business data — queried only through the read-only pipeline, never modified.",
   },
 ];
 
@@ -298,9 +388,12 @@ export function DocsSection({
       </div>
 
       <p className="docs-intro">
-        SQL Assistant lets you ask questions about your own database in plain language and get
-        answers backed by read-only SQL. New here? Work through these steps top to bottom — the
-        whole setup takes a few minutes.
+        SQL Assistant turns plain-language questions into validated, <strong>read-only</strong> SQL
+        over your own databases. You bring the model — OpenAI, Anthropic, Google, Groq, or any
+        OpenAI-compatible / local endpoint — and your database; each workspace is an isolated
+        tenant. New here? Work through these steps top to bottom — setup takes a few minutes. The{" "}
+        <strong>How it works</strong> and <strong>Architecture</strong> panels below explain what
+        happens behind the scenes.
       </p>
 
       <ol className="docs-steps">
@@ -333,34 +426,53 @@ export function DocsSection({
           <strong>How it works</strong>
         </div>
         <p className="docs-panel-intro">
-          When you ask a question, it runs through a short, read-only pipeline:
+          Every question runs through the same short, read-only pipeline — the model only ever
+          proposes SQL; it never touches your database directly. The validation step is a hard gate:
+          nothing runs until the query is proven read-only.
         </p>
-        <ol className="docs-flow">
-          <li>
-            <strong>Context</strong> — gathers your schema snapshot and any approved memory examples
-            relevant to the question.
-          </li>
-          <li>
-            <strong>SQL generation</strong> — the connected model writes a single query for your
-            question in your database's dialect.
-          </li>
-          <li>
-            <strong>Validation</strong> — the SQL is parsed and must be strictly read-only; writes,
-            DDL or side-effecting calls are rejected before anything runs.
-          </li>
-          <li>
-            <strong>Execution</strong> — the query runs through the read-only connection, capped by
-            row and time limits.
-          </li>
-          <li>
-            <strong>Answer</strong> — the result is turned into a concise explanation, and a planner
-            may suggest a chart for it.
-          </li>
-          <li>
-            <strong>Memory</strong> — strong question → SQL pairs become candidates you can approve
-            to reuse on similar questions later.
-          </li>
+        <ol className="docs-pipeline">
+          {PIPELINE_STAGES.map((stage) => (
+            <li className={`docs-pipeline-stage${stage.gate ? " gate" : ""}`} key={stage.title}>
+              <span className="docs-pipeline-icon" aria-hidden>
+                {stage.icon}
+              </span>
+              <div>
+                <strong className="docs-pipeline-title">{stage.title}</strong>
+                <p className="docs-pipeline-desc">{stage.description}</p>
+              </div>
+            </li>
+          ))}
         </ol>
+      </section>
+
+      <section className="docs-panel" aria-label="Architecture and data isolation">
+        <div className="docs-panel-heading">
+          <Database size={17} />
+          <strong>Architecture &amp; data isolation</strong>
+        </div>
+        <p className="docs-panel-intro">
+          A <strong>workspace</strong> is the tenant boundary — connections, chats, memory, members
+          and audit are scoped to it. Two database categories stay strictly separate, and the same
+          safety contract is enforced for every request:
+        </p>
+        <div className="docs-architecture">
+          {ARCHITECTURE_FLOW.map((node) => (
+            <div className={`docs-arch-node${node.accent ? " accent" : ""}`} key={node.tag}>
+              <span className="docs-arch-tag">{node.tag}</span>
+              <strong>{node.title}</strong>
+              <p>{node.description}</p>
+            </div>
+          ))}
+          <div className="docs-arch-split">
+            {ARCHITECTURE_STORES.map((node) => (
+              <div className="docs-arch-node" key={node.tag}>
+                <span className="docs-arch-tag">{node.tag}</span>
+                <strong>{node.title}</strong>
+                <p>{node.description}</p>
+              </div>
+            ))}
+          </div>
+        </div>
       </section>
 
       <section className="docs-panel" aria-label="Troubleshooting">

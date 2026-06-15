@@ -548,14 +548,26 @@ h3 {
 }
 
 .auth-session-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
-  padding: 12px 14px;
+  padding: 11px 14px;
   border: 1px solid var(--accent);
-  border-radius: 4px;
-  background: var(--surface-strong);
+  border-radius: 8px;
+  background: var(--accent-soft);
   color: var(--text);
-  font-size: 0.9rem;
-  line-height: 1.45;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.auth-session-notice svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.auth-session-notice strong {
+  font-weight: 600;
 }
 
 .password-checklist {
@@ -4836,4 +4848,143 @@ h3 {
 
 .er-flow .react-flow__attribution {
   display: none;
+}
+
+/* Docs — pipeline & architecture diagrams ---------------------------------- */
+.docs-pipeline {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.docs-pipeline-stage {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.docs-pipeline-stage + .docs-pipeline-stage {
+  margin-top: 26px;
+}
+
+/* connector line + chevron between stacked stages */
+.docs-pipeline-stage + .docs-pipeline-stage::before {
+  content: "";
+  position: absolute;
+  top: -20px;
+  left: 29px;
+  width: 1px;
+  height: 20px;
+  background: var(--border-strong);
+}
+
+.docs-pipeline-stage.gate {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.docs-pipeline-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--surface-strong);
+  color: var(--accent);
+}
+
+.docs-pipeline-stage.gate .docs-pipeline-icon {
+  background: var(--accent);
+  color: #fff;
+}
+
+.docs-pipeline-title {
+  display: block;
+  font-size: 0.92rem;
+}
+
+.docs-pipeline-desc {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.docs-architecture {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.docs-arch-node {
+  position: relative;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.docs-arch-node + .docs-arch-node,
+.docs-architecture > .docs-arch-split {
+  margin-top: 26px;
+}
+
+/* connector from each block down to the next */
+.docs-arch-node + .docs-arch-node::before,
+.docs-architecture > .docs-arch-split::before {
+  content: "";
+  position: absolute;
+  top: -20px;
+  left: 50%;
+  width: 1px;
+  height: 20px;
+  background: var(--border-strong);
+}
+
+.docs-arch-node.accent {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.docs-arch-tag {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.docs-arch-node strong {
+  display: block;
+}
+
+.docs-arch-node p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.docs-arch-split {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+@media (max-width: 720px) {
+  .docs-arch-split {
+    grid-template-columns: 1fr;
+  }
 }
