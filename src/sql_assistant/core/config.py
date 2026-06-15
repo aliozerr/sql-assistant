@@ -82,6 +82,11 @@ class Settings(BaseSettings):
     query_memory_min_similarity: float = Field(default=0.70, ge=0.0, le=1.0)
     query_memory_strong_similarity: float = Field(default=0.90, ge=0.0, le=1.0)
     chat_question_max_chars: int = Field(default=4000, gt=0, le=12000)
+    # Per-user request rate on the LLM-backed chat endpoints (token bucket).
+    # chat_rate_limit_requests <= 0 disables the limit. In-process only: each
+    # replica enforces it independently (see rate_limit_service).
+    chat_rate_limit_requests: int = Field(default=30, ge=0)
+    chat_rate_limit_window_seconds: int = Field(default=60, ge=1)
     openai_compatible_json_mode_enabled: bool = False
     query_pipeline_timeout_seconds: float = Field(default=90.0, gt=0, le=300)
     sql_generation_max_tokens: int = Field(default=3000, gt=0, le=8000)
