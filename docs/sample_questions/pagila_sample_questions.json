@@ -1,0 +1,46 @@
+{
+  "database": "pagila",
+  "dialect": "postgresql",
+  "description": "Plain-language questions to try in the chat against the Pagila / DVD-rental database. Grouped by difficulty (8 each). The final 'charts' set is picked so each result shape surfaces a different visualization type.",
+  "difficulty": {
+    "easy": [
+      { "question": "How many films are in the catalog?", "focus": "single-table count" },
+      { "question": "List all film categories.", "focus": "simple projection" },
+      { "question": "How many customers are currently active?", "focus": "filter + count" },
+      { "question": "What is the average film rental rate?", "focus": "aggregate" },
+      { "question": "Which films are rated NC-17?", "focus": "filter" },
+      { "question": "How many actors are in the database?", "focus": "count" },
+      { "question": "What distinct film ratings exist?", "focus": "distinct" },
+      { "question": "What is the longest film length in minutes?", "focus": "aggregate (max)" }
+    ],
+    "medium": [
+      { "question": "What is the total payment revenue per film category?", "focus": "multi-join + group by" },
+      { "question": "Show the 10 most rented films.", "focus": "join + group by + top-N" },
+      { "question": "How many rentals did each store handle?", "focus": "join + group by" },
+      { "question": "What is the average payment amount handled by each staff member?", "focus": "group by" },
+      { "question": "Which 5 actors appear in the most films?", "focus": "join + group by + top-N" },
+      { "question": "How many payments were made in each month?", "focus": "date grouping" },
+      { "question": "List each country with its number of customers.", "focus": "multi-join + group by" },
+      { "question": "What is the total payment revenue per store?", "focus": "join + group by" }
+    ],
+    "hard": [
+      { "question": "For each category, which film earned the most revenue?", "focus": "per-group top-1 (window)" },
+      { "question": "Which customers spent more than the average customer?", "focus": "subquery vs. average" },
+      { "question": "What percentage of films are rated R?", "focus": "conditional percentage" },
+      { "question": "Show each category's revenue and its share of total revenue.", "focus": "window share" },
+      { "question": "Which films have never been rented?", "focus": "anti-join" },
+      { "question": "What is the month-over-month payment revenue trend?", "focus": "window / time series" },
+      { "question": "Rank customer countries by revenue and show the top 3.", "focus": "ranking" },
+      { "question": "For each store, which film category is rented the most?", "focus": "per-group top-1 (window)" }
+    ]
+  },
+  "charts": [
+    { "question": "What is the total payment revenue?", "expected_chart": "metric", "why": "a single aggregate value renders as a metric" },
+    { "question": "Show total revenue by film category.", "expected_chart": "bar", "why": "one category dimension vs. a measure" },
+    { "question": "Show total payment revenue by month.", "expected_chart": "line", "why": "an ordered time series" },
+    { "question": "What share of films falls under each rating?", "expected_chart": "pie", "why": "parts of a whole across a few categories (5 ratings)" },
+    { "question": "Show the rental share of the top 6 film categories.", "expected_chart": "donut", "why": "few slices of a whole (the planner may pick donut or pie)" },
+    { "question": "Show the distribution of film lengths.", "expected_chart": "histogram", "why": "binned distribution of one numeric column" },
+    { "question": "List the 10 largest payments with the customer and staff member.", "expected_chart": "table", "why": "several unrelated columns with no natural chart" }
+  ]
+}
