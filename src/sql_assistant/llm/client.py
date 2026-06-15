@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import cast
@@ -21,6 +22,22 @@ OPENAI_BASE_URL = "https://api.openai.com/v1"
 ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
 GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+
+# Transient transport failures worth retrying — a connection/network blip or a
+# provider that briefly refuses connections. ReadTimeout is intentionally
+# excluded: it means the model is slow, and retrying would multiply the wait.
+_RETRYABLE_NETWORK_ERRORS = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.ReadError,
+    httpx.WriteError,
+    httpx.WriteTimeout,
+    httpx.PoolTimeout,
+    httpx.RemoteProtocolError,
+    httpx.ProxyError,
+)
+# Transient server-side responses: rate limiting and gateway/server errors.
+_RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 class LLMClientError(RuntimeError):
@@ -51,8 +68,14 @@ def send_chat_request(
         timeout=httpx.Timeout(timeout_seconds, connect=connect_timeout)
     )
     try:
-        response = http_client.post(url, headers=payload.headers, json=payload.json_body)
-        response.raise_for_status()
+        response = _post_with_retries(
+            http_client,
+            url,
+            payload.headers,
+            payload.json_body,
+            max_retries=max(0, settings.llm_request_max_retries),
+            backoff_seconds=max(0.0, settings.llm_retry_backoff_seconds),
+        )
     except httpx.HTTPStatusError as error:
         raise LLMClientError(
             f"LLM provider request failed: HTTP {error.response.status_code}"
@@ -76,6 +99,39 @@ def send_chat_request(
         usage=_extract_usage_metadata(connection.provider_type, response_json),
         raw_response=cast(dict[str, object], response_json),
     )
+
+
+def _post_with_retries(
+    http_client: httpx.Client,
+    url: str,
+    headers: Mapping[str, str],
+    json_body: object,
+    *,
+    max_retries: int,
+    backoff_seconds: float,
+) -> httpx.Response:
+    """POST to the provider, retrying transient failures with exponential backoff.
+
+    A transient connection/network error or a 429/5xx response is retried up to
+    ``max_retries`` times; everything else (and the final attempt) propagates so
+    the caller can surface it. Non-retryable HTTP statuses (e.g. 401/400) fail
+    immediately.
+    """
+
+    for attempt in range(max_retries + 1):
+        try:
+            response = http_client.post(url, headers=headers, json=json_body)
+            response.raise_for_status()
+            return response
+        except httpx.HTTPStatusError as error:
+            if attempt == max_retries or error.response.status_code not in _RETRYABLE_STATUS_CODES:
+                raise
+        except _RETRYABLE_NETWORK_ERRORS:
+            if attempt == max_retries:
+                raise
+        if backoff_seconds > 0:
+            time.sleep(backoff_seconds * (2**attempt))
+    raise LLMClientError("LLM provider request failed after retries.")
 
 
 def _resolve_request_model(

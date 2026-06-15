@@ -102,6 +102,12 @@ class Settings(BaseSettings):
     # (long) read budget so a provider that won't even connect fails fast
     # instead of pinning a worker for the whole read timeout.
     llm_connect_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Transient LLM transport failures (ConnectError, connect timeout, 5xx, 429)
+    # are retried with exponential backoff so a brief provider/network blip does
+    # not surface as a failed answer. 0 disables retries. Read timeouts (a slow
+    # model) are NOT retried so the pipeline budget is not multiplied.
+    llm_request_max_retries: int = Field(default=2, ge=0, le=5)
+    llm_retry_backoff_seconds: float = Field(default=0.4, ge=0, le=10)
     schema_context_selector_llm_enabled: bool = False
     schema_context_selector_max_tokens: int = Field(default=300, gt=0)
     llm_judge_enabled: bool = False
