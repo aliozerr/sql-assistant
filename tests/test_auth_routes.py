@@ -298,6 +298,8 @@ def test_me_requires_verified_email_outside_local_env(
         database_url="postgresql+psycopg://postgres:postgres@db:5432/sql_assistant",
         jwt_secret_key="production-jwt-secret-with-at-least-32-bytes",
         fernet_key="production-fernet-secret-with-32-bytes",
+        cors_allowed_origins=["https://app.example.com"],
+        cors_allowed_origin_regex=None,
         email_from_address=None,
         smtp_host=None,
         smtp_username=None,
@@ -354,6 +356,24 @@ def test_refresh_rotates_refresh_token_and_returns_new_token_pair(client: TestCl
 def test_refresh_rejects_missing_or_invalid_cookie(client: TestClient) -> None:
     missing_response = client.post("/auth/refresh")
     assert missing_response.status_code == 401
+
+
+def test_refresh_rejects_untrusted_origin(client: TestClient) -> None:
+    _register_and_login(client)
+    response = client.post("/auth/refresh", headers={"Origin": "https://evil.test"})
+    assert response.status_code == 403
+
+
+def test_refresh_allows_trusted_origin(client: TestClient) -> None:
+    _register_and_login(client)
+    response = client.post("/auth/refresh", headers={"Origin": "http://localhost:5173"})
+    assert response.status_code == 200
+
+
+def test_logout_rejects_untrusted_origin(client: TestClient) -> None:
+    _register_and_login(client)
+    response = client.post("/auth/logout", headers={"Origin": "https://evil.test"})
+    assert response.status_code == 403
 
     client.cookies.set(REFRESH_TOKEN_COOKIE_NAME, "x" * 40)
     invalid_response = client.post("/auth/refresh")

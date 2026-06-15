@@ -301,7 +301,9 @@ from the lock file — never edit them by hand. Manual frontend smoke coverage i
 - **Secrets stay out of git.** Provider/database credentials are Fernet-encrypted at rest; `.env` is
   git-ignored. Never commit real keys.
 - **Fail-closed in production.** With `APP_ENV` set to a non-local value, the backend refuses to start
-  if placeholder secrets, hot reload, built-in docs, or a localhost `FRONTEND_BASE_URL` remain enabled:
+  if placeholder secrets, hot reload, built-in docs, a localhost `FRONTEND_BASE_URL`, or **localhost/
+  wildcard CORS** remain enabled. At startup it also verifies the database is reachable and the Fernet
+  keychain round-trips, so a misconfigured process fails fast instead of 500-ing on the first request:
 
   ```env
   APP_ENV=production
@@ -310,7 +312,17 @@ from the lock file — never edit them by hand. Manual frontend smoke coverage i
   JWT_SECRET_KEY=<strong-generated-secret>
   FERNET_KEY=<strong-generated-secret>
   FRONTEND_BASE_URL=https://your-app.example.com
+  # CORS must name the real frontend origin(s); the localhost default is rejected in prod.
+  CORS_ALLOWED_ORIGINS=["https://your-app.example.com"]
+  CORS_ALLOWED_ORIGIN_REGEX=
+  # If the frontend and API are on different sites, the refresh cookie must be cross-site:
+  REFRESH_TOKEN_COOKIE_SAMESITE=none
   ```
+
+- **Security headers & CSP.** The API sends `X-Content-Type-Options`, `X-Frame-Options`,
+  `Referrer-Policy`, a strict `Content-Security-Policy`, and (outside local) HSTS on every response;
+  the production frontend bundle ships a `script-src 'self'` CSP meta tag. State-changing cookie routes
+  (`/auth/refresh`, `/auth/logout`) reject untrusted request `Origin`s (CSRF defense).
 
 ## Roadmap
 

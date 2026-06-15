@@ -155,6 +155,8 @@ def test_settings_allow_hardened_production_configuration() -> None:
         enable_docs=False,
         frontend_base_url="https://app.example.com",
         database_url="postgresql+psycopg://sql:secret@db.example.com/sql_assistant",
+        cors_allowed_origins=["https://app.example.com"],
+        cors_allowed_origin_regex=None,
     )
 
     assert settings.app_env == "production"
@@ -162,3 +164,62 @@ def test_settings_allow_hardened_production_configuration() -> None:
     assert settings.enable_docs is False
     assert settings.frontend_base_url == "https://app.example.com"
     assert settings.database_url == "postgresql+psycopg://sql:secret@db.example.com/sql_assistant"
+    assert settings.cors_allowed_origins == ["https://app.example.com"]
+
+
+def _hardened_production_kwargs(**overrides: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "app_env": "production",
+        "jwt_secret_key": "test-secret-with-at-least-32-bytes",
+        "fernet_key": "test-fernet-key-with-at-least-32-bytes",
+        "reload": False,
+        "enable_docs": False,
+        "frontend_base_url": "https://app.example.com",
+        "database_url": "postgresql+psycopg://sql:secret@db.example.com/sql_assistant",
+        "cors_allowed_origins": ["https://app.example.com"],
+        "cors_allowed_origin_regex": None,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_settings_reject_localhost_cors_origins_in_production() -> None:
+    with pytest.raises(ValidationError):
+        Settings(**_hardened_production_kwargs(cors_allowed_origins=["http://localhost:5173"]))
+
+
+def test_settings_reject_localhost_cors_regex_in_production() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            **_hardened_production_kwargs(
+                cors_allowed_origins=[],
+                cors_allowed_origin_regex=r"^http://localhost:\d+$",
+            )
+        )
+
+
+def test_settings_reject_wildcard_cors_origin_in_production() -> None:
+    with pytest.raises(ValidationError):
+        Settings(**_hardened_production_kwargs(cors_allowed_origins=["*"]))
+
+
+def test_settings_reject_unconfigured_cors_in_production() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            **_hardened_production_kwargs(
+                cors_allowed_origins=[], cors_allowed_origin_regex=None
+            )
+        )
+
+
+def test_is_allowed_request_origin_matches_list_and_regex() -> None:
+    settings = Settings(
+        app_env="local",
+        cors_allowed_origins=["https://app.example.com"],
+        cors_allowed_origin_regex=r"^https://[a-z]+\.example\.com$",
+    )
+
+    assert settings.is_allowed_request_origin("https://app.example.com") is True
+    assert settings.is_allowed_request_origin("https://staging.example.com") is True
+    assert settings.is_allowed_request_origin("https://evil.test") is False
+    assert settings.is_allowed_request_origin("") is False

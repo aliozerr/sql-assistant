@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.auth.dependencies import get_current_user
@@ -77,6 +77,26 @@ def _set_refresh_token_cookie(response: Response, raw_token: str, settings: Sett
         samesite=settings.refresh_token_cookie_samesite,
         path=REFRESH_TOKEN_COOKIE_PATH,
     )
+
+
+def _assert_trusted_origin(request: Request, settings: Settings) -> None:
+    """Reject cross-site requests to cookie-authenticated, state-changing routes.
+
+    The refresh-token cookie is sent automatically by the browser, so SameSite
+    alone is the only CSRF defense on ``/auth/refresh`` and ``/logout``. A
+    browser always sends ``Origin`` on a cross-site POST; if it is present and
+    not a trusted frontend we refuse. A missing ``Origin`` (non-browser client)
+    is allowed.
+    """
+
+    origin = request.headers.get("origin")
+    if origin is None:
+        return
+    if not settings.is_allowed_request_origin(origin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Untrusted request origin.",
+        )
 
 
 def _clear_refresh_token_cookie(response: Response, settings: Settings) -> None:
@@ -338,6 +358,7 @@ def login(
 
 @router.post("/refresh", response_model=TokenResponse)
 def refresh(
+    request: Request,
     session: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
     response: Response,
@@ -347,6 +368,7 @@ def refresh(
 ) -> TokenResponse:
     """Exchange the refresh-token cookie for a new access token, rotating it."""
 
+    _assert_trusted_origin(request, settings)
     invalid_token_error = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid refresh token.",
@@ -371,6 +393,7 @@ def refresh(
 
 @router.post("/logout", response_model=LogoutResponse)
 def logout(
+    request: Request,
     session: Annotated[Session, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_settings)],
     response: Response,
@@ -380,6 +403,7 @@ def logout(
 ) -> LogoutResponse:
     """Revoke the refresh-token cookie and clear it."""
 
+    _assert_trusted_origin(request, settings)
     revoked = False
     if refresh_token_cookie is not None:
         refresh_token = get_valid_refresh_token(session, refresh_token_cookie)

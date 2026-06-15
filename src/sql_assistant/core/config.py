@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Literal, Self
 from urllib.parse import urlparse
@@ -108,7 +109,23 @@ class Settings(BaseSettings):
                 "FRONTEND_BASE_URL must use a non-localhost URL outside local/test environments."
             )
         _validate_production_database_url(self.database_url)
+        _validate_production_cors(self.cors_allowed_origins, self.cors_allowed_origin_regex)
         return self
+
+    def is_allowed_request_origin(self, origin: str) -> bool:
+        """Return whether a browser ``Origin`` header is a trusted frontend.
+
+        Mirrors the CORS allow-list (exact origins plus the optional regex) so
+        state-changing cookie endpoints can reject cross-site requests.
+        """
+
+        candidate = origin.strip()
+        if not candidate:
+            return False
+        if candidate in self.cors_allowed_origins:
+            return True
+        regex = self.cors_allowed_origin_regex
+        return bool(regex and re.fullmatch(regex, candidate))
 
 
 def _validate_production_secret(name: str, value: str) -> None:
@@ -122,6 +139,43 @@ def _validate_production_secret(name: str, value: str) -> None:
     if len(stripped_value) < MIN_PRODUCTION_SECRET_LENGTH:
         raise ValueError(
             f"{name} must be at least {MIN_PRODUCTION_SECRET_LENGTH} characters "
+            "outside local/test environments."
+        )
+
+
+def _validate_production_cors(origins: list[str], origin_regex: str | None) -> None:
+    """Reject localhost/wildcard CORS configuration outside local/test envs.
+
+    The shipped defaults allow credentialed access from any ``http://localhost``
+    origin and the regex only matches ``http://`` hosts, so without this check a
+    production deploy that forgets to set CORS would both trust localhost and
+    reject its own HTTPS frontend.
+    """
+
+    configured = False
+    for origin in origins:
+        stripped = origin.strip()
+        if stripped == "*":
+            raise ValueError(
+                "CORS_ALLOWED_ORIGINS must not be a wildcard with credentialed "
+                "requests outside local/test environments."
+            )
+        if urlparse(stripped).hostname in LOCAL_HOSTS:
+            raise ValueError(
+                "CORS_ALLOWED_ORIGINS must not include localhost origins "
+                "outside local/test environments."
+            )
+        configured = True
+    if origin_regex and origin_regex.strip():
+        if "localhost" in origin_regex or "127.0.0.1" in origin_regex:
+            raise ValueError(
+                "CORS_ALLOWED_ORIGIN_REGEX must not target localhost "
+                "outside local/test environments."
+            )
+        configured = True
+    if not configured:
+        raise ValueError(
+            "CORS_ALLOWED_ORIGINS or CORS_ALLOWED_ORIGIN_REGEX must be configured "
             "outside local/test environments."
         )
 
