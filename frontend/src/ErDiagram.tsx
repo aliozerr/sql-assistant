@@ -11,26 +11,25 @@ import {
   type NodeProps,
   Position,
   ReactFlow,
-  useEdgesState,
   useNodesState,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { KeyRound, Link2 } from "lucide-react";
 
 import type { DatabaseSchemaMetadata } from "./types";
-import { buildErModel, type ErColumn } from "./lib/erModel";
+import { buildErModel, type ErColumn, type ErEdge } from "./lib/erModel";
 
 type TableNodeData = { table: string; columns: ErColumn[] };
 type TableNode = Node<TableNodeData, "table">;
 
 const EDGE_COLOR = "#9b948b";
+const DEFAULT_NODE_WIDTH = 220;
 
-function sourceHandleId(column: string): string {
-  return `s-${column}`;
-}
-
-function targetHandleId(column: string): string {
-  return `t-${column}`;
+// Each column exposes a source and target handle on BOTH sides; the edge picks a
+// side at render time, so a relationship leaves/enters from whichever side keeps
+// the line shortest as tables are dragged around.
+function handleId(kind: "s" | "t", side: "l" | "r", column: string): string {
+  return `${kind}-${side}-${column}`;
 }
 
 function TableNodeView({ data }: NodeProps<TableNode>) {
@@ -45,7 +44,14 @@ function TableNodeView({ data }: NodeProps<TableNode>) {
               <Handle
                 type="target"
                 position={Position.Left}
-                id={targetHandleId(column.name)}
+                id={handleId("t", "l", column.name)}
+                className="er-handle"
+                isConnectable={false}
+              />
+              <Handle
+                type="source"
+                position={Position.Left}
+                id={handleId("s", "l", column.name)}
                 className="er-handle"
                 isConnectable={false}
               />
@@ -63,7 +69,14 @@ function TableNodeView({ data }: NodeProps<TableNode>) {
               <Handle
                 type="source"
                 position={Position.Right}
-                id={sourceHandleId(column.name)}
+                id={handleId("s", "r", column.name)}
+                className="er-handle"
+                isConnectable={false}
+              />
+              <Handle
+                type="target"
+                position={Position.Right}
+                id={handleId("t", "r", column.name)}
                 className="er-handle"
                 isConnectable={false}
               />
@@ -77,32 +90,54 @@ function TableNodeView({ data }: NodeProps<TableNode>) {
 
 const nodeTypes = { table: TableNodeView };
 
-export function ErDiagram({ schema }: { schema: DatabaseSchemaMetadata }) {
-  const { initialNodes, initialEdges } = useMemo(() => {
-    const model = buildErModel(schema);
-    const builtNodes: TableNode[] = model.nodes.map((node) => ({
-      id: node.id,
-      type: "table",
-      position: node.position,
-      data: { table: node.table, columns: node.columns },
-    }));
-    const builtEdges: Edge[] = model.edges.map((edge) => ({
+function nodeCenterX(node: TableNode): number {
+  const width = node.measured?.width ?? node.width ?? DEFAULT_NODE_WIDTH;
+  return node.position.x + width / 2;
+}
+
+// Re-derived whenever node positions change so the chosen side (and therefore the
+// routed path) follows the tables as the user drags them.
+function buildEdges(modelEdges: ErEdge[], nodes: TableNode[]): Edge[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const edges: Edge[] = [];
+  for (const edge of modelEdges) {
+    const source = byId.get(edge.source);
+    const target = byId.get(edge.target);
+    if (source === undefined || target === undefined) {
+      continue;
+    }
+    const sourceOnLeft = nodeCenterX(source) <= nodeCenterX(target);
+    edges.push({
       id: edge.id,
       source: edge.source,
       target: edge.target,
-      sourceHandle: sourceHandleId(edge.sourceColumn),
-      targetHandle: targetHandleId(edge.targetColumn),
+      sourceHandle: handleId("s", sourceOnLeft ? "r" : "l", edge.sourceColumn),
+      targetHandle: handleId("t", sourceOnLeft ? "l" : "r", edge.targetColumn),
       type: "smoothstep",
-      // A warm neutral that reads on both the dark and light canvases (concrete
-      // value because SVG markers can't resolve CSS variables).
+      // Concrete colour because SVG markers can't resolve CSS variables; this
+      // warm neutral reads on both the dark and light canvases.
       style: { stroke: EDGE_COLOR, strokeWidth: 1.5 },
       markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: EDGE_COLOR },
-    }));
-    return { initialNodes: builtNodes, initialEdges: builtEdges };
-  }, [schema]);
+    });
+  }
+  return edges;
+}
+
+export function ErDiagram({ schema }: { schema: DatabaseSchemaMetadata }) {
+  const model = useMemo(() => buildErModel(schema), [schema]);
+  const initialNodes = useMemo<TableNode[]>(
+    () =>
+      model.nodes.map((node) => ({
+        id: node.id,
+        type: "table",
+        position: node.position,
+        data: { table: node.table, columns: node.columns },
+      })),
+    [model],
+  );
 
   const [nodes, , onNodesChange] = useNodesState(initialNodes);
-  const [edges, , onEdgesChange] = useEdgesState(initialEdges);
+  const edges = useMemo(() => buildEdges(model.edges, nodes), [model.edges, nodes]);
 
   return (
     <div className="er-flow">
@@ -111,7 +146,6 @@ export function ErDiagram({ schema }: { schema: DatabaseSchemaMetadata }) {
         edges={edges}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
         colorMode="dark"
         fitView
         minZoom={0.1}
