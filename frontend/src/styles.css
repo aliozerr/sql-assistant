@@ -2061,6 +2061,10 @@ h3 {
   background: var(--success);
 }
 
+.audit-status-dot.failure {
+  background: var(--danger);
+}
+
 .audit-list strong,
 .audit-list span,
 .audit-list time {

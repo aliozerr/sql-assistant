@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, delete, select
 from sqlalchemy.orm import Session
 
 from sql_assistant.platform.metadata_sanitizer import sanitize_metadata
@@ -74,9 +75,11 @@ def prune_old_audit_logs(
         return 0
     resolved_now = now or datetime.now(UTC)
     cutoff = resolved_now - timedelta(days=retention_days)
-    statement = select(AuditLog).where(AuditLog.created_at < cutoff)
-    old_logs = list(session.scalars(statement).all())
-    for audit_log in old_logs:
-        session.delete(audit_log)
+    # Set-based delete: never load the (potentially huge) expired backlog into
+    # Python. rowcount reports exactly how many rows were removed.
+    result = cast(
+        CursorResult[Any],
+        session.execute(delete(AuditLog).where(AuditLog.created_at < cutoff)),
+    )
     session.flush()
-    return len(old_logs)
+    return int(result.rowcount or 0)

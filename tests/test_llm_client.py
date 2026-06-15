@@ -186,7 +186,7 @@ def test_send_chat_request_applies_request_timeout(
             return {"choices": [{"message": {"content": "SELECT 1"}}]}
 
     class FakeHTTPClient:
-        def __init__(self, *, timeout: float) -> None:
+        def __init__(self, *, timeout: object) -> None:
             seen_client["timeout"] = timeout
 
         def post(
@@ -221,12 +221,17 @@ def test_send_chat_request_applies_request_timeout(
         LLMChatRequest(
             model="gpt-4.1",
             messages=[LLMMessage(role="user", content="Write SQL")],
-            timeout_seconds=2.5,
+            timeout_seconds=40.0,
         ),
     )
 
     assert result.content == "SELECT 1"
-    assert seen_client["timeout"] == 2.5
+    # The read budget is the request timeout; the connect timeout is capped short
+    # and separate so a hung provider fails fast.
+    timeout = seen_client["timeout"]
+    assert isinstance(timeout, httpx.Timeout)
+    assert timeout.read == 40.0
+    assert timeout.connect == settings.llm_connect_timeout_seconds
     assert seen_client["closed"] is True
 
 

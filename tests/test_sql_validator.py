@@ -49,6 +49,12 @@ def test_sleep_function_is_rejected() -> None:
     assert "pg_sleep" in result.errors[0]
 
 
+def test_dblink_connection_functions_are_rejected() -> None:
+    for function_call in ("dblink_connect('h')", "dblink_connect_u('h')", "dblink_disconnect()"):
+        result = validate_readonly_sql(f"select {function_call}", dialect="postgres")
+        assert not result.is_valid, function_call
+
+
 def test_postgres_backend_termination_function_is_rejected() -> None:
     result = validate_readonly_sql(
         "select pg_terminate_backend(pg_backend_pid())",

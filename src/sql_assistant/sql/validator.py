@@ -88,6 +88,11 @@ FORBIDDEN_FUNCTION_NAMES = {
     "cursor_to_xml",
     "cursor_to_xmlschema",
     "dblink_exec",
+    # dblink connection primitives: outbound connections to arbitrary hosts
+    # (SSRF / credential probing) even before a query is run.
+    "dblink_connect",
+    "dblink_connect_u",
+    "dblink_disconnect",
     # Large object read/write (file exfiltration and write primitives).
     "lo_get",
     "lo_put",
