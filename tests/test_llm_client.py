@@ -692,3 +692,98 @@ def test_send_chat_request_raises_for_non_object_json_response(
             ),
             client,
         )
+
+
+def _openai_connection(session: Session, settings: Settings) -> object:
+    user = create_user(session, email="retry@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Retry Co")
+    return create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+    )
+
+
+def _chat_request() -> LLMChatRequest:
+    return LLMChatRequest(model="gpt-4.1", messages=[LLMMessage(role="user", content="Write SQL")])
+
+
+def test_retries_transient_connect_error_then_succeeds(session: Session) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key", llm_request_max_retries=2, llm_retry_backoff_seconds=0.0
+    )
+    connection = _openai_connection(session, settings)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "SELECT 1"}}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    result = send_chat_request(connection, settings, _chat_request(), client)
+
+    assert result.content == "SELECT 1"
+    assert calls["n"] == 2  # failed once, succeeded on the retry
+
+
+def test_retries_exhausted_surface_the_connect_error(session: Session) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key", llm_request_max_retries=1, llm_retry_backoff_seconds=0.0
+    )
+    connection = _openai_connection(session, settings)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        raise httpx.ConnectError("connection refused", request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(LLMClientError) as excinfo:
+        send_chat_request(connection, settings, _chat_request(), client)
+
+    assert "ConnectError" in str(excinfo.value)
+    assert calls["n"] == 2  # initial attempt + one retry
+
+
+def test_retries_retryable_status_then_succeeds(session: Session) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key", llm_request_max_retries=2, llm_retry_backoff_seconds=0.0
+    )
+    connection = _openai_connection(session, settings)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(503, json={"error": "unavailable"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "SELECT 1"}}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    result = send_chat_request(connection, settings, _chat_request(), client)
+
+    assert result.content == "SELECT 1"
+    assert calls["n"] == 2
+
+
+def test_does_not_retry_non_retryable_status(session: Session) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key", llm_request_max_retries=2, llm_retry_backoff_seconds=0.0
+    )
+    connection = _openai_connection(session, settings)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(401, json={"error": "unauthorized"})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(LLMClientError) as excinfo:
+        send_chat_request(connection, settings, _chat_request(), client)
+
+    assert "HTTP 401" in str(excinfo.value)
+    assert calls["n"] == 1  # auth failure is not retried
