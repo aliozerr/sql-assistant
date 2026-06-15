@@ -1825,10 +1825,10 @@ h3 {
 
 .metadata-view-toggle {
   display: inline-flex;
-  height: 38px;
+  min-height: 44px;
   align-self: end;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: 4px;
   overflow: hidden;
   background: var(--surface);
 }
@@ -1836,18 +1836,24 @@ h3 {
 .metadata-view-toggle button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 14px;
+  gap: 8px;
+  padding: 0 16px;
   border: none;
   background: transparent;
   color: var(--muted);
-  font: inherit;
-  font-size: 0.82rem;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
   cursor: pointer;
 }
 
 .metadata-view-toggle button + button {
   border-left: 1px solid var(--border-strong);
+}
+
+.metadata-view-toggle button:hover {
+  color: var(--text);
 }
 
 .metadata-view-toggle button.active {
