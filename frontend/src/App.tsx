@@ -6,6 +6,7 @@ import {
   Cable,
   Check,
   Database,
+  FileText,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -46,6 +47,7 @@ import { MemoryReviewPanel } from "./MemoryReviewPanel";
 import { MetricsDashboard } from "./MetricsDashboard";
 import { OperationalStatusPanel } from "./OperationalStatusPanel";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
+import { SavedReportsPanel } from "./SavedReportsPanel";
 import { WorkspaceAccessPanel } from "./WorkspaceAccessPanel";
 import {
   ApiError,
@@ -69,6 +71,10 @@ import {
   getWorkspaceMetricsSummary,
   getWorkspaceOperationalStatus,
   resetWorkspaceMetrics,
+  createSavedReport,
+  deleteSavedReport,
+  listSavedReports,
+  runSavedReport,
   listChatMessages,
   listChatSessions,
   listDatabaseConnections,
@@ -112,6 +118,8 @@ import type {
   QueryMemoryCandidateStatus,
   Workspace,
   WorkspaceMember,
+  SavedReport,
+  SavedReportRunResult,
   WorkspaceMetricsSummary,
   WorkspaceOperationalStatus,
   WorkspaceInvitation,
@@ -130,6 +138,7 @@ const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: n
   metadata: Layers,
   audit: ScrollText,
   chat: MessageSquare,
+  reports: FileText,
   memory: Brain,
   workspace: Users,
   metrics: BarChart3,
@@ -519,6 +528,105 @@ function Dashboard({
   const [isDiscoveringMetadata, setIsDiscoveringMetadata] = useState(false);
   const [databaseSchema, setDatabaseSchema] = useState<DatabaseSchemaMetadata | null>(null);
   const [databaseRoutines, setDatabaseRoutines] = useState<DatabaseRoutinesMetadata | null>(null);
+  const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
+  const [isLoadingReports, setIsLoadingReports] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [reportRun, setReportRun] = useState<{ id: string; result: SavedReportRunResult } | null>(
+    null,
+  );
+  const [runningReportId, setRunningReportId] = useState<string | null>(null);
+  const [deletingReportIds, setDeletingReportIds] = useState<string[]>([]);
+
+  async function handleRunReport(report: SavedReport): Promise<void> {
+    if (selectedWorkspace === null) {
+      return;
+    }
+    setRunningReportId(report.id);
+    setReportError(null);
+    try {
+      const result = await withAuthenticatedSession((token) =>
+        runSavedReport(token, selectedWorkspace.id, report.id),
+      );
+      setReportRun({ id: report.id, result });
+    } catch (error) {
+      setReportError(error instanceof ApiError ? error.message : "Could not run the report.");
+    } finally {
+      setRunningReportId(null);
+    }
+  }
+
+  async function handleDeleteReport(report: SavedReport): Promise<void> {
+    if (selectedWorkspace === null || !globalThis.confirm(`Delete report "${report.name}"?`)) {
+      return;
+    }
+    setDeletingReportIds((ids) => [...ids, report.id]);
+    setReportError(null);
+    try {
+      await withAuthenticatedSession((token) =>
+        deleteSavedReport(token, selectedWorkspace.id, report.id),
+      );
+      setSavedReports((reports) => reports.filter((item) => item.id !== report.id));
+      setReportRun((run) => (run && run.id === report.id ? null : run));
+    } catch (error) {
+      setReportError(error instanceof ApiError ? error.message : "Could not delete the report.");
+    } finally {
+      setDeletingReportIds((ids) => ids.filter((id) => id !== report.id));
+    }
+  }
+
+  async function handleSaveReport(message: ChatMessage): Promise<void> {
+    if (selectedWorkspace === null) {
+      return;
+    }
+    const connectionId = selectedChatDatabaseConnection?.id ?? "";
+    if (!connectionId) {
+      setChatMessageError("Select a database connection before saving a report.");
+      return;
+    }
+    const sqlGeneration =
+      typeof message.metadata.sql_generation === "object" &&
+      message.metadata.sql_generation !== null
+        ? (message.metadata.sql_generation as { sql?: unknown; sql_hash?: unknown })
+        : null;
+    const generatedSql = typeof sqlGeneration?.sql === "string" ? sqlGeneration.sql : null;
+    if (generatedSql === null) {
+      setChatMessageError("This answer has no SQL to save.");
+      return;
+    }
+    const sqlHash = typeof sqlGeneration?.sql_hash === "string" ? sqlGeneration.sql_hash : null;
+    const visualization =
+      typeof message.metadata.visualization === "object" &&
+      message.metadata.visualization !== null
+        ? (message.metadata.visualization as Record<string, unknown>)
+        : null;
+    const messageIndex = chatMessages.findIndex((item) => item.id === message.id);
+    const question =
+      chatMessages
+        .slice(0, messageIndex)
+        .reverse()
+        .find((item) => item.role === "user")?.content ?? "";
+    const name = globalThis.prompt("Report name", question.slice(0, 60) || "Saved report");
+    if (name === null || name.trim() === "") {
+      return;
+    }
+    try {
+      await withAuthenticatedSession((token) =>
+        createSavedReport(token, selectedWorkspace.id, {
+          name: name.trim(),
+          question,
+          database_connection_id: connectionId,
+          generated_sql: generatedSql,
+          sql_hash: sqlHash,
+          visualization,
+        }),
+      );
+      setActiveSection("reports");
+    } catch (error) {
+      setChatMessageError(
+        error instanceof ApiError ? error.message : "Could not save the report.",
+      );
+    }
+  }
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [auditLogError, setAuditLogError] = useState<string | null>(null);
   const [isLoadingAuditLogs, setIsLoadingAuditLogs] = useState(false);
@@ -588,6 +696,37 @@ function Dashboard({
   const [activeSection, setActiveSection] = useState<DashboardSectionId>(
     getInitialDashboardSection,
   );
+
+  useEffect(() => {
+    if (activeSection !== "reports" || selectedWorkspace === null) {
+      return;
+    }
+    let isMounted = true;
+    setIsLoadingReports(true);
+    setReportError(null);
+    void (async () => {
+      try {
+        const reports = await withAuthenticatedSession((token) =>
+          listSavedReports(token, selectedWorkspace.id),
+        );
+        if (isMounted) {
+          setSavedReports(reports);
+        }
+      } catch (error) {
+        if (isMounted) {
+          setReportError(error instanceof ApiError ? error.message : "Could not load reports.");
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoadingReports(false);
+        }
+      }
+    })();
+    return () => {
+      isMounted = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSection, selectedWorkspace]);
   const chatSetupRequirements = [
     {
       isComplete: llmConnections.length > 0,
@@ -3249,6 +3388,20 @@ function Dashboard({
           )
         ) : null}
 
+        {activeSection === "reports" ? (
+          <SavedReportsPanel
+            databaseConnections={databaseConnections}
+            deletingReportIds={deletingReportIds}
+            error={reportError}
+            isLoading={isLoadingReports}
+            onDelete={(report) => void handleDeleteReport(report)}
+            onRun={(report) => void handleRunReport(report)}
+            reportRun={reportRun}
+            reports={savedReports}
+            runningReportId={runningReportId}
+          />
+        ) : null}
+
         {activeSection === "docs" ? <DocsSection onNavigate={setActiveSection} /> : null}
 
         {activeSection === "chat" ? (
@@ -3277,6 +3430,7 @@ function Dashboard({
               onChatMessageFeedback={(message, rating) =>
                 void handleChatMessageFeedback(message, rating)
               }
+              onSaveReport={(message) => void handleSaveReport(message)}
               onClearChatMessages={() => void handleClearChatMessages()}
               onCreateChatMessage={handleCreateChatMessage}
               onChatSessionTitleChange={setChatSessionTitle}

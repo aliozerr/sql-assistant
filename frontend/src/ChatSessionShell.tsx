@@ -1,4 +1,5 @@
 import {
+  BookmarkPlus,
   CheckCircle2,
   Copy,
   MessageSquareText,
@@ -49,6 +50,11 @@ const LazyVisualizationChart = lazy(() =>
     default: module.VisualizationChart,
   })),
 );
+
+function hasGeneratedSql(message: ChatMessage): boolean {
+  const sqlGeneration = objectMetadata(message.metadata, "sql_generation");
+  return sqlGeneration !== null && stringMetadata(sqlGeneration, "sql") !== null;
+}
 
 type QueryResultPreview = {
   columns: string[];
@@ -107,6 +113,7 @@ type ChatSessionShellProps = {
   messageError: string | null;
   onChatMessageDraftChange: (message: string) => void;
   onChatMessageFeedback: (message: ChatMessage, rating: ChatMessageFeedbackRating) => void;
+  onSaveReport: (message: ChatMessage) => void;
   onClearChatMessages: () => void;
   onChatSessionTitleChange: (title: string) => void;
   onCreateChatMessage: (event: FormEvent<HTMLFormElement>) => void;
@@ -141,6 +148,7 @@ export function ChatSessionShell({
   messageError,
   onChatMessageDraftChange,
   onChatMessageFeedback,
+  onSaveReport,
   onClearChatMessages,
   onCreateChatMessage,
   onChatSessionTitleChange,
@@ -316,11 +324,23 @@ export function ChatSessionShell({
                           {renderChatMessageContent(message)}
                         </div>
                         <QueryTrace message={message} />
-                        <ChatMessageFeedbackControls
-                          isSaving={feedbackingChatMessageIds.includes(message.id)}
-                          message={message}
-                          onFeedback={onChatMessageFeedback}
-                        />
+                        <div className="chat-message-toolbar">
+                          <ChatMessageFeedbackControls
+                            isSaving={feedbackingChatMessageIds.includes(message.id)}
+                            message={message}
+                            onFeedback={onChatMessageFeedback}
+                          />
+                          {message.role === "assistant" && hasGeneratedSql(message) ? (
+                            <button
+                              className="ghost-button compact"
+                              onClick={() => onSaveReport(message)}
+                              type="button"
+                            >
+                              <BookmarkPlus size={15} />
+                              Save report
+                            </button>
+                          ) : null}
+                        </div>
                         <small>{new Date(message.created_at).toLocaleString()}</small>
                       </article>
                     ))}

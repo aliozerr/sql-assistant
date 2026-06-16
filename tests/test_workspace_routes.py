@@ -588,7 +588,10 @@ def test_workspace_invitation_create_sends_email_when_smtp_is_configured(
     invitation_token = response.json()["invitation_token"]
     assert sent_messages[0]["To"] == "member@example.com"
     assert "Ada Analytics" in sent_messages[0]["Subject"]
-    assert f"https://app.example.com/#invite/{invitation_token}" in sent_messages[0].get_content()
+    assert (
+        f"https://app.example.com/#invite/{invitation_token}"
+        in sent_messages[0].get_body(("plain",)).get_content()
+    )
     audit_log = (
         session.query(AuditLog)
         .filter_by(event_type="workspace_invitation.created")

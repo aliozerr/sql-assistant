@@ -13,6 +13,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -933,3 +934,40 @@ class QueryMemoryEmbedding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="query_memory_embeddings"
     )
     query_memory_candidate: Mapped[QueryMemoryCandidate] = relationship(back_populates="embedding")
+
+
+class SavedReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A reusable question + its generated SQL, re-runnable on demand.
+
+    Stores the generated SQL so a report re-executes deterministically (no LLM
+    call) against the same database connection. The seed for scheduled reports.
+    """
+
+    __tablename__ = "saved_reports"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "name",
+            name="uq_saved_reports_workspace_id_name",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    database_connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    question: Mapped[str] = mapped_column(String(2000), nullable=False)
+    generated_sql: Mapped[str] = mapped_column(Text, nullable=False)
+    sql_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    visualization_json: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)

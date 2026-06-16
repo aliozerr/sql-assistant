@@ -655,3 +655,38 @@ class ProviderCapabilitiesResponse(BaseModel):
 
     llm_providers: list[LLMProviderCapabilityResponse]
     database_providers: list[DatabaseProviderCapabilityResponse]
+
+
+class SavedReportCreateRequest(BaseModel):
+    """Payload for saving an answered question as a reusable report."""
+
+    name: str = Field(min_length=1, max_length=120)
+    question: str = Field(min_length=1, max_length=2000)
+    database_connection_id: UUID
+    generated_sql: str = Field(min_length=1, max_length=20000)
+    sql_hash: str | None = Field(default=None, max_length=128)
+    visualization: dict[str, object] | None = None
+
+
+class SavedReportResponse(BaseModel):
+    """A saved report returned to the workspace."""
+
+    id: UUID
+    workspace_id: UUID
+    name: str
+    question: str
+    database_connection_id: UUID
+    generated_sql: str
+    sql_hash: str | None
+    visualization: dict[str, object] | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SavedReportRunResponse(BaseModel):
+    """The fresh result of re-running a saved report."""
+
+    columns: list[str]
+    rows: list[dict[str, object]]
+    row_count: int
+    duration_ms: int

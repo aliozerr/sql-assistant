@@ -19,6 +19,9 @@ import type {
   QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
   RegistrationResponse,
+  SavedReport,
+  SavedReportCreatePayload,
+  SavedReportRunResult,
   User,
   Workspace,
   WorkspaceMember,
@@ -812,4 +815,44 @@ export function discoverDatabaseRoutines(
       headers: authHeaders(accessToken),
     },
   );
+}
+
+export function listSavedReports(accessToken: string, workspaceId: string): Promise<SavedReport[]> {
+  return request<SavedReport[]>(`/workspaces/${workspaceId}/saved-reports`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createSavedReport(
+  accessToken: string,
+  workspaceId: string,
+  payload: SavedReportCreatePayload,
+): Promise<SavedReport> {
+  return request<SavedReport>(`/workspaces/${workspaceId}/saved-reports`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runSavedReport(
+  accessToken: string,
+  workspaceId: string,
+  reportId: string,
+): Promise<SavedReportRunResult> {
+  return request<SavedReportRunResult>(
+    `/workspaces/${workspaceId}/saved-reports/${reportId}/run`,
+    { method: "POST", headers: authHeaders(accessToken) },
+  );
+}
+
+export function deleteSavedReport(
+  accessToken: string,
+  workspaceId: string,
+  reportId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/saved-reports/${reportId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
 }

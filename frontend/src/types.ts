@@ -369,3 +369,32 @@ export type DatabaseRoutinesMetadata = {
   snapshot_source: string | null;
   routine_hash: string | null;
 };
+
+export type SavedReport = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  question: string;
+  database_connection_id: string;
+  generated_sql: string;
+  sql_hash: string | null;
+  visualization: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SavedReportCreatePayload = {
+  name: string;
+  question: string;
+  database_connection_id: string;
+  generated_sql: string;
+  sql_hash: string | null;
+  visualization: Record<string, unknown> | null;
+};
+
+export type SavedReportRunResult = {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  duration_ms: number;
+};
