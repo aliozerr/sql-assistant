@@ -2,8 +2,43 @@ from __future__ import annotations
 
 import smtplib
 from email.message import EmailMessage
+from html import escape
 
 from sql_assistant.core.config import Settings
+
+# Email-safe palette (inline styles only; email clients strip <style> blocks).
+_ACCENT = "#e85d3a"
+_TEXT = "#211f1a"
+_MUTED = "#6b6459"
+_BG = "#f7f5ef"
+_SURFACE = "#ffffff"
+_BORDER = "#e7e2d8"
+
+
+def _email_shell(heading: str, inner_html: str) -> str:
+    """Wrap email body content in the branded, table-based HTML shell."""
+
+    return (
+        '<!doctype html><html><body style="margin:0;padding:0;background:' + _BG + ';">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="background:' + _BG + ';padding:32px 16px;"><tr><td align="center">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="max-width:480px;background:' + _SURFACE + ";border:1px solid " + _BORDER + ";"
+        'border-radius:12px;overflow:hidden;font-family:Helvetica,Arial,sans-serif;">'
+        '<tr><td style="padding:20px 28px;border-bottom:1px solid ' + _BORDER + ';">'
+        '<span style="display:inline-block;width:24px;height:24px;line-height:24px;'
+        "text-align:center;background:" + _ACCENT + ";color:#fff;border-radius:6px;"
+        'font-weight:700;font-family:monospace;vertical-align:middle;">S</span>'
+        '<span style="font-weight:700;color:' + _TEXT + ";font-size:15px;"
+        'vertical-align:middle;margin-left:8px;">SQL Assistant</span></td></tr>'
+        '<tr><td style="padding:28px;">'
+        '<h1 style="margin:0 0 16px;font-size:18px;color:' + _TEXT + ';">' + heading + "</h1>"
+        + inner_html
+        + '</td></tr><tr><td style="padding:18px 28px;border-top:1px solid ' + _BORDER + ";"
+        "color:" + _MUTED + ';font-size:12px;font-family:Helvetica,Arial,sans-serif;">'
+        "If you did not request this email, you can safely ignore it."
+        "</td></tr></table></td></tr></table></body></html>"
+    )
 
 
 class EmailDeliveryConfigurationError(RuntimeError):
@@ -51,6 +86,19 @@ def build_email_verification_message(
             ]
         )
     )
+    inner = (
+        '<p style="margin:0 0 18px;color:' + _MUTED + ';font-size:14px;line-height:1.5;">'
+        "Use this code to finish creating your SQL Assistant account. It expires soon.</p>"
+        '<div style="padding:18px;text-align:center;background:' + _BG + ";border:1px solid "
+        + _BORDER
+        + ";border-radius:8px;font-family:'Courier New',monospace;font-size:30px;"
+        "font-weight:700;letter-spacing:8px;color:" + _TEXT + ';">'
+        + escape(verification_code)
+        + "</div>"
+    )
+    message.add_alternative(
+        _email_shell("Verify your account", inner), subtype="html"
+    )
     return message
 
 
@@ -95,6 +143,24 @@ def build_workspace_invitation_message(
                 ),
             ]
         )
+    )
+    safe_url = escape(invitation_url, quote=True)
+    inner = (
+        '<p style="margin:0 0 20px;color:' + _MUTED + ';font-size:14px;line-height:1.6;">'
+        "<strong style=\"color:" + _TEXT + ';">' + escape(inviter_email) + "</strong>"
+        " invited you to join <strong style=\"color:" + _TEXT + ';">'
+        + escape(workspace_name)
+        + "</strong> as <strong style=\"color:" + _TEXT + ';">' + escape(role) + "</strong>."
+        "</p>"
+        '<a href="' + safe_url + '" style="display:inline-block;padding:12px 22px;background:'
+        + _ACCENT
+        + ';color:#fff;text-decoration:none;border-radius:6px;font-weight:700;font-size:14px;">'
+        "Open invitation</a>"
+        '<p style="margin:18px 0 0;color:' + _MUTED + ";font-size:12px;line-height:1.5;"
+        'word-break:break-all;">Or paste this link into your browser:<br>' + safe_url + "</p>"
+    )
+    message.add_alternative(
+        _email_shell("You've been invited", inner), subtype="html"
     )
     return message
 

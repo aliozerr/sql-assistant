@@ -56,7 +56,10 @@ def test_build_email_verification_message_contains_code() -> None:
 
     assert message["From"] == "noreply@example.com"
     assert message["To"] == "ada@example.com"
-    assert "123456" in message.get_content()
+    assert "123456" in message.get_body(("plain",)).get_content()
+    html = message.get_body(("html",)).get_content()
+    assert "123456" in html
+    assert "SQL Assistant" in html
 
 
 def test_build_workspace_invitation_url_uses_frontend_base_url() -> None:
@@ -82,13 +85,16 @@ def test_build_workspace_invitation_message_contains_link_and_role() -> None:
         invitation_token="invite-token",
     )
 
-    content = message.get_content()
+    content = message.get_body(("plain",)).get_content()
     assert message["From"] == "noreply@example.com"
     assert message["To"] == "member@example.com"
     assert "Ada Analytics" in message["Subject"]
     assert "owner@example.com invited you" in content
     assert "Role: admin" in content
     assert "https://app.example.com/#invite/invite-token" in content
+    html = message.get_body(("html",)).get_content()
+    assert "Ada Analytics" in html
+    assert 'href="https://app.example.com/#invite/invite-token"' in html
 
 
 def test_send_email_verification_code_skips_missing_smtp_in_local() -> None:
@@ -194,7 +200,10 @@ def test_send_workspace_invitation_email_uses_smtp(monkeypatch: pytest.MonkeyPat
 
     assert result is True
     assert sent_messages[0]["To"] == "member@example.com"
-    assert "https://app.example.com/#invite/invite-token" in sent_messages[0].get_content()
+    assert (
+        "https://app.example.com/#invite/invite-token"
+        in sent_messages[0].get_body(("plain",)).get_content()
+    )
 
 
 def test_send_email_verification_code_wraps_smtp_errors(
