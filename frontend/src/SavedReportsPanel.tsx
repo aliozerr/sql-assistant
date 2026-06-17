@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { CalendarClock, Pause, Play, Plus, Trash2 } from "lucide-react";
 
+import { ResultExportActions } from "./ResultExportActions";
+
 import type {
   DatabaseConnection,
   ReportSchedule,
@@ -69,17 +71,20 @@ function formatCell(value: unknown): string {
   return String(value);
 }
 
-function ResultTable({ result }: { result: SavedReportRunResult }) {
+function ResultTable({ result, name }: { result: SavedReportRunResult; name: string }) {
   if (result.columns.length === 0) {
     return <p className="empty-state">No columns returned.</p>;
   }
   const previewRows = result.rows.slice(0, 50);
   return (
     <div className="saved-report-result">
-      <p className="saved-report-result-meta">
-        {result.row_count} rows · {result.duration_ms} ms
-        {result.rows.length > previewRows.length ? ` · showing first ${previewRows.length}` : ""}
-      </p>
+      <div className="saved-report-result-header">
+        <p className="saved-report-result-meta">
+          {result.row_count} rows · {result.duration_ms} ms
+          {result.rows.length > previewRows.length ? ` · showing first ${previewRows.length}` : ""}
+        </p>
+        <ResultExportActions name={name} columns={result.columns} rows={result.rows} />
+      </div>
       <div className="saved-report-table-scroll">
         <table className="saved-report-table">
           <thead>
@@ -392,7 +397,7 @@ export function SavedReportsPanel({
               {new Date(report.created_at).toLocaleString()}
             </p>
             {reportRun && reportRun.id === report.id ? (
-              <ResultTable result={reportRun.result} />
+              <ResultTable result={reportRun.result} name={report.name} />
             ) : null}
             <ReportScheduleControls
               busyScheduleIds={busyScheduleIds}

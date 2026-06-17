@@ -13,6 +13,7 @@ import {
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { MorphingLoader } from "./MorphingLoader";
+import { ResultExportActions } from "./ResultExportActions";
 import { formatSqlForDisplay } from "./lib/sqlFormat";
 import type {
   ChatMessage,
@@ -1036,26 +1037,33 @@ function QueryResultDisplay({
             {canRenderChart ? ` · ${Math.round(visualization.confidence * 100)}% chart` : ""}
           </small>
         </div>
-        {canRenderChart ? (
-          <div className="chat-result-toggle" aria-label="Result view">
-            <button
-              aria-pressed={selectedView === "chart"}
-              className={selectedView === "chart" ? "active" : ""}
-              onClick={() => setActiveView("chart")}
-              type="button"
-            >
-              Chart
-            </button>
-            <button
-              aria-pressed={selectedView === "table"}
-              className={selectedView === "table" ? "active" : ""}
-              onClick={() => setActiveView("table")}
-              type="button"
-            >
-              Table
-            </button>
-          </div>
-        ) : null}
+        <div className="chat-result-actions">
+          {canRenderChart ? (
+            <div className="chat-result-toggle" aria-label="Result view">
+              <button
+                aria-pressed={selectedView === "chart"}
+                className={selectedView === "chart" ? "active" : ""}
+                onClick={() => setActiveView("chart")}
+                type="button"
+              >
+                Chart
+              </button>
+              <button
+                aria-pressed={selectedView === "table"}
+                className={selectedView === "table" ? "active" : ""}
+                onClick={() => setActiveView("table")}
+                type="button"
+              >
+                Table
+              </button>
+            </div>
+          ) : null}
+          <ResultExportActions
+            name={visualization?.title ?? "query-result"}
+            columns={result.columns}
+            rows={result.rows}
+          />
+        </div>
       </div>
       {selectedView === "chart" && visualization !== null ? (
         <Suspense fallback={<div className="chat-chart-frame loading">Loading chart...</div>}>

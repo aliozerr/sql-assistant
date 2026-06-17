@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import smtplib
+from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import Any
 
 import pytest
 
 from sql_assistant.auth.email_delivery import (
+    SAVED_REPORT_DIGEST_ROW_LIMIT,
     EmailDeliveryConfigurationError,
     EmailDeliveryError,
     build_email_verification_message,
+    build_saved_report_digest_message,
     build_workspace_invitation_message,
     build_workspace_invitation_url,
     is_email_delivery_configured,
@@ -17,6 +20,85 @@ from sql_assistant.auth.email_delivery import (
     send_workspace_invitation_email,
 )
 from sql_assistant.core.config import Settings
+
+
+def _digest_csv_attachment(message: EmailMessage) -> EmailMessage | None:
+    for part in message.iter_attachments():
+        if part.get_content_type() == "text/csv":
+            assert isinstance(part, EmailMessage)
+            return part
+    return None
+
+
+def _attachment_text(attachment: EmailMessage) -> str:
+    content = attachment.get_content()
+    return content if isinstance(content, str) else content.decode("utf-8")
+
+
+def test_digest_attaches_full_result_as_csv() -> None:
+    settings = Settings(email_from_address="noreply@example.com")
+    rows = [{"name": "Ada, Lovelace", "score": index} for index in range(3)]
+
+    message = build_saved_report_digest_message(
+        settings,
+        recipient_email="ada@example.com",
+        report_name="Top customers",
+        question="Who are the top customers?",
+        columns=["name", "score"],
+        rows=rows,
+        row_count=len(rows),
+        generated_at=datetime(2026, 6, 17, 8, 30, tzinfo=UTC),
+    )
+
+    attachment = _digest_csv_attachment(message)
+    assert attachment is not None
+    assert attachment.get_filename() == "Top-customers.csv"
+    csv_text = _attachment_text(attachment)
+    # The comma inside a value must be quoted, and every row must be present.
+    assert '"Ada, Lovelace"' in csv_text
+    assert csv_text.count("Ada, Lovelace") == 3
+
+
+def test_digest_notes_attachment_when_rows_truncated() -> None:
+    settings = Settings(email_from_address="noreply@example.com")
+    row_count = SAVED_REPORT_DIGEST_ROW_LIMIT + 5
+    rows = [{"id": index} for index in range(row_count)]
+
+    message = build_saved_report_digest_message(
+        settings,
+        recipient_email="ada@example.com",
+        report_name="All ids",
+        question="List ids",
+        columns=["id"],
+        rows=rows,
+        row_count=row_count,
+        generated_at=datetime(2026, 6, 17, 8, 30, tzinfo=UTC),
+    )
+
+    html = message.get_body(("html",)).get_content()
+    assert "All-ids.csv" in html
+    assert f"first {SAVED_REPORT_DIGEST_ROW_LIMIT} of {row_count}" in html
+    attachment = _digest_csv_attachment(message)
+    assert attachment is not None
+    # The attachment carries rows beyond the inline cap (id 54 is past row 50).
+    assert f"{row_count - 1}" in _attachment_text(attachment)
+
+
+def test_digest_without_rows_has_no_attachment() -> None:
+    settings = Settings(email_from_address="noreply@example.com")
+
+    message = build_saved_report_digest_message(
+        settings,
+        recipient_email="ada@example.com",
+        report_name="Empty",
+        question="Nothing",
+        columns=["id"],
+        rows=[],
+        row_count=0,
+        generated_at=datetime(2026, 6, 17, 8, 30, tzinfo=UTC),
+    )
+
+    assert _digest_csv_attachment(message) is None
 
 
 def settings_without_smtp(**overrides: object) -> Settings:
