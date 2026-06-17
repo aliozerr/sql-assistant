@@ -6,9 +6,11 @@ from email.message import EmailMessage
 from html import escape
 
 from sql_assistant.core.config import Settings
+from sql_assistant.platform.result_export import csv_export_filename, rows_to_csv
 
 # A scheduled digest email shows at most this many result rows inline; the rest
-# are summarised by the total row count so the message stays small.
+# are summarised by the total row count so the message stays small. The full
+# result set always travels as a CSV attachment.
 SAVED_REPORT_DIGEST_ROW_LIMIT = 50
 
 # Email-safe palette (inline styles only; email clients strip <style> blocks).
@@ -307,13 +309,24 @@ def build_saved_report_digest_message(
             '<p style="margin:0;color:' + _MUTED + ';font-size:14px;">'
             "This run returned no rows.</p>"
         )
-    truncated_html = ""
-    if row_count > SAVED_REPORT_DIGEST_ROW_LIMIT:
-        truncated_html = (
-            '<p style="margin:14px 0 0;color:' + _MUTED + ';font-size:12px;">'
-            f"Showing the first {SAVED_REPORT_DIGEST_ROW_LIMIT} of {row_count} rows."
-            "</p>"
-        )
+    attachment_filename = csv_export_filename(report_name)
+    attachment_note_html = ""
+    if columns and rows:
+        if row_count > SAVED_REPORT_DIGEST_ROW_LIMIT:
+            attachment_note_html = (
+                '<p style="margin:14px 0 0;color:' + _MUTED + ';font-size:12px;">'
+                f"Showing the first {SAVED_REPORT_DIGEST_ROW_LIMIT} of {row_count} rows; "
+                "the full result is attached as "
+                '<span style="font-family:monospace;">' + escape(attachment_filename) + "</span>."
+                "</p>"
+            )
+        else:
+            attachment_note_html = (
+                '<p style="margin:14px 0 0;color:' + _MUTED + ';font-size:12px;">'
+                "The full result is attached as "
+                '<span style="font-family:monospace;">' + escape(attachment_filename) + "</span>."
+                "</p>"
+            )
     inner = (
         '<p style="margin:0 0 8px;color:' + _TEXT + ';font-size:14px;line-height:1.5;">'
         + escape(question)
@@ -322,9 +335,16 @@ def build_saved_report_digest_message(
         + f"{row_count} row(s) &middot; {generated_label}"
         + "</p>"
         + results_html
-        + truncated_html
+        + attachment_note_html
     )
     message.add_alternative(_email_shell(escape(report_name), inner), subtype="html")
+    if columns and rows:
+        message.add_attachment(
+            rows_to_csv(columns, rows).encode("utf-8"),
+            maintype="text",
+            subtype="csv",
+            filename=attachment_filename,
+        )
     return message
 
 
