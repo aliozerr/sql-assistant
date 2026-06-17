@@ -731,3 +731,35 @@ class ReportScheduleResponse(BaseModel):
     last_error: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class DashboardCreateRequest(BaseModel):
+    """Payload for creating a dashboard from an ordered set of saved reports."""
+
+    name: str = Field(min_length=1, max_length=120)
+    saved_report_ids: list[UUID] = Field(default_factory=list, max_length=50)
+
+
+class DashboardUpdateRequest(BaseModel):
+    """Payload for renaming a dashboard and/or replacing its membership."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    saved_report_ids: list[UUID] | None = Field(default=None, max_length=50)
+
+
+class DashboardItemResponse(BaseModel):
+    """One saved report's membership in a dashboard."""
+
+    saved_report_id: UUID
+    position: int
+
+
+class DashboardResponse(BaseModel):
+    """A dashboard returned to the workspace."""
+
+    id: UUID
+    workspace_id: UUID
+    name: str
+    items: list[DashboardItemResponse]
+    created_at: datetime
+    updated_at: datetime

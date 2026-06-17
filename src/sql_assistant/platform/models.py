@@ -1033,3 +1033,65 @@ class ReportSchedule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=True,
     )
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class Dashboard(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A named, ordered collection of saved reports shown together as a grid.
+
+    The dashboard owns only membership and order; each member report is still
+    re-run on demand against its own connection, so a dashboard never stores
+    stale results.
+    """
+
+    __tablename__ = "dashboards"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "name",
+            name="uq_dashboards_workspace_id_name",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+
+    items: Mapped[list[DashboardItem]] = relationship(
+        back_populates="dashboard",
+        cascade="all, delete-orphan",
+        order_by="DashboardItem.position",
+    )
+
+
+class DashboardItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One saved report's membership in a dashboard, with its display order."""
+
+    __tablename__ = "dashboard_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "dashboard_id",
+            "saved_report_id",
+            name="uq_dashboard_items_dashboard_id_saved_report_id",
+        ),
+    )
+
+    dashboard_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dashboards.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    saved_report_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("saved_reports.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    dashboard: Mapped[Dashboard] = relationship(back_populates="items")

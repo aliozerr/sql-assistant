@@ -426,3 +426,27 @@ export type ReportScheduleCreatePayload = {
   day_of_month: number | null;
   recipients: string[];
 };
+
+export type DashboardItem = {
+  saved_report_id: string;
+  position: number;
+};
+
+export type Dashboard = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  items: DashboardItem[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type DashboardCreatePayload = {
+  name: string;
+  saved_report_ids: string[];
+};
+
+export type DashboardUpdatePayload = {
+  name?: string;
+  saved_report_ids?: string[];
+};
