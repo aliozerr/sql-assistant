@@ -5373,3 +5373,227 @@ h3 {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
+
+/* ---- Saved report dashboards ---- */
+.dashboards-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.dashboards-list-header,
+.dashboards-detail-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.dashboards-detail-header {
+  justify-content: flex-start;
+}
+
+.dashboards-detail-header h3 {
+  margin: 0;
+}
+
+.dashboards-list-header h3,
+.dashboards-detail-header h3 {
+  font-size: 1rem;
+  font-weight: 850;
+}
+
+.dashboards-list-header small,
+.dashboards-detail-header small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.dashboards-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.dashboards-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dashboards-open-button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font-weight: 800;
+}
+
+.dashboards-open-button:hover {
+  border-color: var(--accent);
+}
+
+.dashboards-open-button small {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.dashboards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+}
+
+.dashboard-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.dashboard-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dashboard-card-header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9rem;
+}
+
+.dashboard-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.dashboard-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dashboard-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dashboard-card-footer small {
+  color: var(--muted);
+}
+
+.dashboard-card-status {
+  margin: 0;
+  padding: 18px 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.dashboard-card-status.error {
+  color: var(--danger, #be123c);
+}
+
+.dashboard-table-scroll {
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.dashboard-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.dashboard-create-form .field-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--muted);
+  margin: 4px 0 0;
+}
+
+.dashboard-create-form .text-input {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-strong, var(--surface));
+  color: var(--text);
+  font: inherit;
+}
+
+.dashboard-create-form .text-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.dashboard-report-picker {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.dashboard-report-picker label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.dashboard-report-picker label:hover {
+  background: var(--surface-strong, var(--surface));
+}
+
+.dashboard-report-picker .picker-order {
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
+  font-size: 0.7rem;
+  font-weight: 850;
+}
+
+.dashboard-create-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}

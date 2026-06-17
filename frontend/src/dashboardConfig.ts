@@ -5,10 +5,11 @@ export const dashboardSections = [
   { id: "audit", label: "Audit logs", navIndex: "04" },
   { id: "chat", label: "Chat", navIndex: "05" },
   { id: "reports", label: "Reports", navIndex: "06" },
-  { id: "memory", label: "Memory", navIndex: "07" },
-  { id: "workspace", label: "Workspace", navIndex: "08" },
-  { id: "metrics", label: "Metrics", navIndex: "09" },
-  { id: "docs", label: "Docs", navIndex: "10" },
+  { id: "dashboards", label: "Dashboards", navIndex: "07" },
+  { id: "memory", label: "Memory", navIndex: "08" },
+  { id: "workspace", label: "Workspace", navIndex: "09" },
+  { id: "metrics", label: "Metrics", navIndex: "10" },
+  { id: "docs", label: "Docs", navIndex: "11" },
 ] as const;
 
 export type DashboardSectionId = (typeof dashboardSections)[number]["id"];

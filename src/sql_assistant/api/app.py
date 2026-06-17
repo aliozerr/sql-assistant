@@ -12,6 +12,7 @@ from sql_assistant.api.routes.auth import router as auth_router
 from sql_assistant.api.routes.capabilities import router as capabilities_router
 from sql_assistant.api.routes.chat_messages import router as chat_messages_router
 from sql_assistant.api.routes.chat_sessions import router as chat_sessions_router
+from sql_assistant.api.routes.dashboards import router as dashboards_router
 from sql_assistant.api.routes.database_connections import router as database_connections_router
 from sql_assistant.api.routes.health import router as health_router
 from sql_assistant.api.routes.llm_providers import router as llm_providers_router
@@ -107,5 +108,6 @@ def create_app() -> FastAPI:
     app.include_router(query_memory_router)
     app.include_router(saved_reports_router)
     app.include_router(report_schedules_router)
+    app.include_router(dashboards_router)
     app.include_router(health_router)
     return app

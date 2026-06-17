@@ -9,6 +9,7 @@ import {
   FileText,
   Layers,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   MessageSquare,
   Moon,
@@ -47,6 +48,7 @@ import { MemoryReviewPanel } from "./MemoryReviewPanel";
 import { MetricsDashboard } from "./MetricsDashboard";
 import { OperationalStatusPanel } from "./OperationalStatusPanel";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
+import { SavedReportDashboardsPanel } from "./SavedReportDashboardsPanel";
 import { SavedReportsPanel, type ScheduleFormValues } from "./SavedReportsPanel";
 import { WorkspaceAccessPanel } from "./WorkspaceAccessPanel";
 import {
@@ -144,6 +146,7 @@ const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: n
   audit: ScrollText,
   chat: MessageSquare,
   reports: FileText,
+  dashboards: LayoutGrid,
   memory: Brain,
   workspace: Users,
   metrics: BarChart3,
@@ -3515,6 +3518,13 @@ function Dashboard({
             runningReportId={runningReportId}
             savingScheduleReportId={savingScheduleReportId}
             schedules={reportSchedules}
+          />
+        ) : null}
+
+        {activeSection === "dashboards" && selectedWorkspace ? (
+          <SavedReportDashboardsPanel
+            accessToken={authState.accessToken}
+            workspaceId={selectedWorkspace.id}
           />
         ) : null}
 

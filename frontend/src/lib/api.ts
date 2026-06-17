@@ -7,6 +7,9 @@ import type {
   ChatQuestionResponse,
   ChatSession,
   ConnectionTestResponse,
+  Dashboard,
+  DashboardCreatePayload,
+  DashboardUpdatePayload,
   DatabaseConnection,
   DatabaseProviderType,
   DatabaseRoutinesMetadata,
@@ -899,6 +902,48 @@ export function deleteReportSchedule(
   scheduleId: string,
 ): Promise<void> {
   return request<void>(`/workspaces/${workspaceId}/report-schedules/${scheduleId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listDashboards(accessToken: string, workspaceId: string): Promise<Dashboard[]> {
+  return request<Dashboard[]>(`/workspaces/${workspaceId}/dashboards`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createDashboard(
+  accessToken: string,
+  workspaceId: string,
+  payload: DashboardCreatePayload,
+): Promise<Dashboard> {
+  return request<Dashboard>(`/workspaces/${workspaceId}/dashboards`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateDashboard(
+  accessToken: string,
+  workspaceId: string,
+  dashboardId: string,
+  payload: DashboardUpdatePayload,
+): Promise<Dashboard> {
+  return request<Dashboard>(`/workspaces/${workspaceId}/dashboards/${dashboardId}`, {
+    method: "PATCH",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteDashboard(
+  accessToken: string,
+  workspaceId: string,
+  dashboardId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/dashboards/${dashboardId}`, {
     method: "DELETE",
     headers: authHeaders(accessToken),
   });
