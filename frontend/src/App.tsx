@@ -665,6 +665,7 @@ function Dashboard({
           saved_report_id: report.id,
           frequency: values.frequency,
           hour_utc: values.hour_utc,
+          minute_utc: values.minute_utc,
           day_of_week: values.day_of_week,
           day_of_month: values.day_of_month,
           recipients: values.recipients,

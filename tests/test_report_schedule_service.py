@@ -96,6 +96,40 @@ def test_compute_next_run_daily() -> None:
     assert rolls_to_tomorrow == datetime(2026, 6, 18, 8, 0, tzinfo=UTC)
 
 
+def test_compute_next_run_respects_minute() -> None:
+    later_today = compute_next_run_at(
+        frequency=ScheduleFrequency.DAILY,
+        hour_utc=8,
+        minute_utc=45,
+        day_of_week=None,
+        day_of_month=None,
+        now=NOW,
+    )
+    assert later_today == datetime(2026, 6, 17, 8, 45, tzinfo=UTC)
+
+    rolls_over = compute_next_run_at(
+        frequency=ScheduleFrequency.DAILY,
+        hour_utc=8,
+        minute_utc=15,
+        day_of_week=None,
+        day_of_month=None,
+        now=NOW,
+    )
+    assert rolls_over == datetime(2026, 6, 18, 8, 15, tzinfo=UTC)
+
+
+def test_validate_rejects_off_grid_minute() -> None:
+    with pytest.raises(ScheduleValidationError):
+        validate_schedule_fields(
+            frequency=ScheduleFrequency.DAILY,
+            hour_utc=9,
+            minute_utc=7,
+            day_of_week=None,
+            day_of_month=None,
+            recipients=["a@example.com"],
+        )
+
+
 def test_compute_next_run_weekly() -> None:
     next_friday = compute_next_run_at(
         frequency=ScheduleFrequency.WEEKLY,

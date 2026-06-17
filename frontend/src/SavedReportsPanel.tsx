@@ -12,6 +12,7 @@ import type {
 export type ScheduleFormValues = {
   frequency: ScheduleFrequency;
   hour_utc: number;
+  minute_utc: number;
   day_of_week: number | null;
   day_of_month: number | null;
   recipients: string[];
@@ -36,24 +37,26 @@ type SavedReportsPanelProps = {
 };
 
 const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MINUTE_OPTIONS = [0, 15, 30, 45];
 
 function connectionName(connections: DatabaseConnection[], connectionId: string): string {
   return connections.find((connection) => connection.id === connectionId)?.name ?? "unknown";
 }
 
-function formatHour(hour: number): string {
-  return `${String(hour).padStart(2, "0")}:00 UTC`;
+function formatTime(hour: number, minute: number): string {
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} UTC`;
 }
 
 function describeCadence(schedule: ReportSchedule): string {
+  const time = formatTime(schedule.hour_utc, schedule.minute_utc);
   if (schedule.frequency === "weekly") {
     const label = DAY_LABELS[schedule.day_of_week ?? 0] ?? "?";
-    return `Weekly · ${label} · ${formatHour(schedule.hour_utc)}`;
+    return `Weekly · ${label} · ${time}`;
   }
   if (schedule.frequency === "monthly") {
-    return `Monthly · day ${schedule.day_of_month ?? 1} · ${formatHour(schedule.hour_utc)}`;
+    return `Monthly · day ${schedule.day_of_month ?? 1} · ${time}`;
   }
-  return `Daily · ${formatHour(schedule.hour_utc)}`;
+  return `Daily · ${time}`;
 }
 
 function formatCell(value: unknown): string {
@@ -112,6 +115,7 @@ function ScheduleForm({
 }) {
   const [frequency, setFrequency] = useState<ScheduleFrequency>("daily");
   const [hour, setHour] = useState(9);
+  const [minute, setMinute] = useState(0);
   const [dayOfWeek, setDayOfWeek] = useState(0);
   const [dayOfMonth, setDayOfMonth] = useState(1);
   const [recipients, setRecipients] = useState("");
@@ -132,6 +136,7 @@ function ScheduleForm({
         onSubmit({
           frequency,
           hour_utc: hour,
+          minute_utc: minute,
           day_of_week: frequency === "weekly" ? dayOfWeek : null,
           day_of_month: frequency === "monthly" ? dayOfMonth : null,
           recipients: emails,
@@ -159,6 +164,16 @@ function ScheduleForm({
             type="number"
             value={hour}
           />
+        </label>
+        <label className="schedule-field">
+          Minute
+          <select value={minute} onChange={(event) => setMinute(Number(event.target.value))}>
+            {MINUTE_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {String(option).padStart(2, "0")}
+              </option>
+            ))}
+          </select>
         </label>
         {frequency === "weekly" ? (
           <label className="schedule-field">

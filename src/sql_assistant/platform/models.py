@@ -1019,6 +1019,7 @@ class ReportSchedule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     hour_utc: Mapped[int] = mapped_column(Integer, nullable=False)
+    minute_utc: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     day_of_week: Mapped[int | None] = mapped_column(Integer, nullable=True)
     day_of_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
     recipients_json: Mapped[list[str]] = mapped_column(JSON, nullable=False)

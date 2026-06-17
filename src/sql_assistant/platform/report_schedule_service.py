@@ -21,6 +21,9 @@ MAX_SCHEDULE_RECIPIENTS = 10
 # Day-of-month is capped so a schedule never skips short months (e.g. day 30 in
 # February); the 28th is the last day present in every month.
 MAX_DAY_OF_MONTH = 28
+# Schedules fire on quarter-hour boundaries, matching how often the runner cron
+# is expected to wake; anything finer would never be delivered on time.
+ALLOWED_MINUTES = (0, 15, 30, 45)
 
 
 class ScheduleValidationError(ValueError):
@@ -52,6 +55,7 @@ def validate_schedule_fields(
     *,
     frequency: ScheduleFrequency,
     hour_utc: int,
+    minute_utc: int = 0,
     day_of_week: int | None,
     day_of_month: int | None,
     recipients: list[str],
@@ -60,6 +64,8 @@ def validate_schedule_fields(
 
     if not 0 <= hour_utc <= 23:
         raise ScheduleValidationError("Hour must be between 0 and 23 (UTC).")
+    if minute_utc not in ALLOWED_MINUTES:
+        raise ScheduleValidationError("Minute must be one of 0, 15, 30, or 45.")
     if frequency is ScheduleFrequency.WEEKLY:
         if day_of_week is None:
             raise ScheduleValidationError("Weekly schedules require a day of the week.")
@@ -87,6 +93,7 @@ def compute_next_run_at(
     *,
     frequency: ScheduleFrequency,
     hour_utc: int,
+    minute_utc: int = 0,
     day_of_week: int | None,
     day_of_month: int | None,
     now: datetime,
@@ -94,7 +101,7 @@ def compute_next_run_at(
     """Return the next UTC datetime (strictly after ``now``) the schedule fires."""
 
     reference = now.astimezone(UTC)
-    candidate = reference.replace(hour=hour_utc, minute=0, second=0, microsecond=0)
+    candidate = reference.replace(hour=hour_utc, minute=minute_utc, second=0, microsecond=0)
 
     if frequency is ScheduleFrequency.DAILY:
         if candidate <= reference:
@@ -142,6 +149,7 @@ def create_report_schedule(
     user: User,
     frequency: ScheduleFrequency,
     hour_utc: int,
+    minute_utc: int = 0,
     day_of_week: int | None,
     day_of_month: int | None,
     recipients: list[str],
@@ -153,6 +161,7 @@ def create_report_schedule(
     normalized_recipients = validate_schedule_fields(
         frequency=frequency,
         hour_utc=hour_utc,
+        minute_utc=minute_utc,
         day_of_week=day_of_week,
         day_of_month=day_of_month,
         recipients=recipients,
@@ -163,6 +172,7 @@ def create_report_schedule(
         created_by_user_id=user.id,
         frequency=frequency,
         hour_utc=hour_utc,
+        minute_utc=minute_utc,
         day_of_week=day_of_week if frequency is ScheduleFrequency.WEEKLY else None,
         day_of_month=day_of_month if frequency is ScheduleFrequency.MONTHLY else None,
         recipients_json=normalized_recipients,
@@ -170,6 +180,7 @@ def create_report_schedule(
         next_run_at=compute_next_run_at(
             frequency=frequency,
             hour_utc=hour_utc,
+            minute_utc=minute_utc,
             day_of_week=day_of_week,
             day_of_month=day_of_month,
             now=resolved_now,
@@ -195,6 +206,7 @@ def set_report_schedule_active(
         schedule.next_run_at = compute_next_run_at(
             frequency=schedule.frequency,
             hour_utc=schedule.hour_utc,
+            minute_utc=schedule.minute_utc,
             day_of_week=schedule.day_of_week,
             day_of_month=schedule.day_of_month,
             now=resolved_now,

@@ -405,6 +405,7 @@ export type ReportSchedule = {
   saved_report_id: string;
   frequency: ScheduleFrequency;
   hour_utc: number;
+  minute_utc: number;
   day_of_week: number | null;
   day_of_month: number | null;
   recipients: string[];
@@ -420,6 +421,7 @@ export type ReportScheduleCreatePayload = {
   saved_report_id: string;
   frequency: ScheduleFrequency;
   hour_utc: number;
+  minute_utc: number;
   day_of_week: number | null;
   day_of_month: number | null;
   recipients: string[];

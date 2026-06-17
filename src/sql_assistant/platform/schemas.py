@@ -700,6 +700,7 @@ class ReportScheduleCreateRequest(BaseModel):
     saved_report_id: UUID
     frequency: ScheduleFrequency
     hour_utc: int = Field(ge=0, le=23)
+    minute_utc: int = Field(default=0, ge=0, le=45, multiple_of=15)
     day_of_week: int | None = Field(default=None, ge=0, le=6)
     day_of_month: int | None = Field(default=None, ge=1, le=28)
     recipients: list[str] = Field(min_length=1, max_length=10)
@@ -719,6 +720,7 @@ class ReportScheduleResponse(BaseModel):
     saved_report_id: UUID
     frequency: ScheduleFrequency
     hour_utc: int
+    minute_utc: int
     day_of_week: int | None
     day_of_month: int | None
     recipients: list[str]
