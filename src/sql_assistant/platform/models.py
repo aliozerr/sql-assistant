@@ -6,6 +6,7 @@ from enum import StrEnum
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     Enum,
     Float,
@@ -13,6 +14,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -113,6 +115,21 @@ class DatabaseProviderType(StrEnum):
     MYSQL = "mysql"
     MSSQL = "mssql"
     SQLITE = "sqlite"
+
+
+class ScheduleFrequency(StrEnum):
+    """Cadence options for a scheduled report digest."""
+
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+
+
+class ScheduleRunStatus(StrEnum):
+    """Outcome of the most recent scheduled report delivery."""
+
+    SUCCESS = "success"
+    ERROR = "error"
 
 
 def enum_values(enum_class: type[StrEnum]) -> list[str]:
@@ -933,3 +950,86 @@ class QueryMemoryEmbedding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="query_memory_embeddings"
     )
     query_memory_candidate: Mapped[QueryMemoryCandidate] = relationship(back_populates="embedding")
+
+
+class SavedReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A reusable question + its generated SQL, re-runnable on demand.
+
+    Stores the generated SQL so a report re-executes deterministically (no LLM
+    call) against the same database connection. The seed for scheduled reports.
+    """
+
+    __tablename__ = "saved_reports"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "name",
+            name="uq_saved_reports_workspace_id_name",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    database_connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    question: Mapped[str] = mapped_column(String(2000), nullable=False)
+    generated_sql: Mapped[str] = mapped_column(Text, nullable=False)
+    sql_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    visualization_json: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
+
+
+class ReportSchedule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A recurring email delivery of a saved report's results.
+
+    The web app never runs schedules itself: an external cron invokes the
+    ``sql-assistant-run-scheduled-reports`` command, which finds schedules whose
+    ``next_run_at`` has passed, re-runs the saved report read-only, emails the
+    digest to the recipients, and advances ``next_run_at`` to the next slot.
+    """
+
+    __tablename__ = "report_schedules"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    saved_report_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("saved_reports.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    frequency: Mapped[ScheduleFrequency] = mapped_column(
+        Enum(ScheduleFrequency, name="schedule_frequency", values_callable=enum_values),
+        nullable=False,
+    )
+    hour_utc: Mapped[int] = mapped_column(Integer, nullable=False)
+    minute_utc: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    day_of_week: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    day_of_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recipients_json: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    next_run_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=False
+    )
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[ScheduleRunStatus | None] = mapped_column(
+        Enum(ScheduleRunStatus, name="schedule_run_status", values_callable=enum_values),
+        nullable=True,
+    )
+    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)

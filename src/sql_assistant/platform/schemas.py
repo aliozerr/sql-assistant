@@ -13,6 +13,8 @@ from sql_assistant.platform.models import (
     DatabaseProviderType,
     LLMProviderType,
     QueryMemoryCandidateStatus,
+    ScheduleFrequency,
+    ScheduleRunStatus,
     WorkspaceRole,
 )
 
@@ -655,3 +657,77 @@ class ProviderCapabilitiesResponse(BaseModel):
 
     llm_providers: list[LLMProviderCapabilityResponse]
     database_providers: list[DatabaseProviderCapabilityResponse]
+
+
+class SavedReportCreateRequest(BaseModel):
+    """Payload for saving an answered question as a reusable report."""
+
+    name: str = Field(min_length=1, max_length=120)
+    question: str = Field(min_length=1, max_length=2000)
+    database_connection_id: UUID
+    generated_sql: str = Field(min_length=1, max_length=20000)
+    sql_hash: str | None = Field(default=None, max_length=128)
+    visualization: dict[str, object] | None = None
+
+
+class SavedReportResponse(BaseModel):
+    """A saved report returned to the workspace."""
+
+    id: UUID
+    workspace_id: UUID
+    name: str
+    question: str
+    database_connection_id: UUID
+    generated_sql: str
+    sql_hash: str | None
+    visualization: dict[str, object] | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SavedReportRunResponse(BaseModel):
+    """The fresh result of re-running a saved report."""
+
+    columns: list[str]
+    rows: list[dict[str, object]]
+    row_count: int
+    duration_ms: int
+
+
+class ReportScheduleCreateRequest(BaseModel):
+    """Payload for scheduling a recurring emailed digest of a saved report."""
+
+    saved_report_id: UUID
+    frequency: ScheduleFrequency
+    hour_utc: int = Field(ge=0, le=23)
+    minute_utc: int = Field(default=0, ge=0, le=45, multiple_of=15)
+    day_of_week: int | None = Field(default=None, ge=0, le=6)
+    day_of_month: int | None = Field(default=None, ge=1, le=28)
+    recipients: list[str] = Field(min_length=1, max_length=10)
+
+
+class ReportScheduleUpdateRequest(BaseModel):
+    """Payload for pausing or resuming a report schedule."""
+
+    is_active: bool
+
+
+class ReportScheduleResponse(BaseModel):
+    """A report schedule returned to the workspace."""
+
+    id: UUID
+    workspace_id: UUID
+    saved_report_id: UUID
+    frequency: ScheduleFrequency
+    hour_utc: int
+    minute_utc: int
+    day_of_week: int | None
+    day_of_month: int | None
+    recipients: list[str]
+    is_active: bool
+    next_run_at: datetime
+    last_run_at: datetime | None
+    last_status: ScheduleRunStatus | None
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime

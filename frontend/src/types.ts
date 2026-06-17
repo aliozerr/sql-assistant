@@ -369,3 +369,60 @@ export type DatabaseRoutinesMetadata = {
   snapshot_source: string | null;
   routine_hash: string | null;
 };
+
+export type SavedReport = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  question: string;
+  database_connection_id: string;
+  generated_sql: string;
+  sql_hash: string | null;
+  visualization: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SavedReportCreatePayload = {
+  name: string;
+  question: string;
+  database_connection_id: string;
+  generated_sql: string;
+  sql_hash: string | null;
+  visualization: Record<string, unknown> | null;
+};
+
+export type SavedReportRunResult = {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  duration_ms: number;
+};
+export type ScheduleFrequency = "daily" | "weekly" | "monthly";
+export type ReportSchedule = {
+  id: string;
+  workspace_id: string;
+  saved_report_id: string;
+  frequency: ScheduleFrequency;
+  hour_utc: number;
+  minute_utc: number;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  recipients: string[];
+  is_active: boolean;
+  next_run_at: string;
+  last_run_at: string | null;
+  last_status: "success" | "error" | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type ReportScheduleCreatePayload = {
+  saved_report_id: string;
+  frequency: ScheduleFrequency;
+  hour_utc: number;
+  minute_utc: number;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  recipients: string[];
+};
