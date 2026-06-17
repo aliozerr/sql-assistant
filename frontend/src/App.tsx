@@ -47,7 +47,7 @@ import { MemoryReviewPanel } from "./MemoryReviewPanel";
 import { MetricsDashboard } from "./MetricsDashboard";
 import { OperationalStatusPanel } from "./OperationalStatusPanel";
 import { RoutinesPanel, SchemaPanel } from "./MetadataPanels";
-import { SavedReportsPanel } from "./SavedReportsPanel";
+import { SavedReportsPanel, type ScheduleFormValues } from "./SavedReportsPanel";
 import { WorkspaceAccessPanel } from "./WorkspaceAccessPanel";
 import {
   ApiError,
@@ -75,6 +75,10 @@ import {
   deleteSavedReport,
   listSavedReports,
   runSavedReport,
+  createReportSchedule,
+  deleteReportSchedule,
+  listReportSchedules,
+  updateReportSchedule,
   listChatMessages,
   listChatSessions,
   listDatabaseConnections,
@@ -118,6 +122,7 @@ import type {
   QueryMemoryCandidateStatus,
   Workspace,
   WorkspaceMember,
+  ReportSchedule,
   SavedReport,
   SavedReportRunResult,
   WorkspaceMetricsSummary,
@@ -536,6 +541,9 @@ function Dashboard({
   );
   const [runningReportId, setRunningReportId] = useState<string | null>(null);
   const [deletingReportIds, setDeletingReportIds] = useState<string[]>([]);
+  const [reportSchedules, setReportSchedules] = useState<ReportSchedule[]>([]);
+  const [savingScheduleReportId, setSavingScheduleReportId] = useState<string | null>(null);
+  const [busyScheduleIds, setBusyScheduleIds] = useState<string[]>([]);
 
   async function handleRunReport(report: SavedReport): Promise<void> {
     if (selectedWorkspace === null) {
@@ -641,6 +649,87 @@ function Dashboard({
       );
     }
   }
+
+  async function handleCreateSchedule(
+    report: SavedReport,
+    values: ScheduleFormValues,
+  ): Promise<void> {
+    if (selectedWorkspace === null) {
+      return;
+    }
+    setSavingScheduleReportId(report.id);
+    setReportError(null);
+    try {
+      const schedule = await withAuthenticatedSession((token) =>
+        createReportSchedule(token, selectedWorkspace.id, {
+          saved_report_id: report.id,
+          frequency: values.frequency,
+          hour_utc: values.hour_utc,
+          day_of_week: values.day_of_week,
+          day_of_month: values.day_of_month,
+          recipients: values.recipients,
+        }),
+      );
+      setReportSchedules((schedules) => [schedule, ...schedules]);
+    } catch (error) {
+      setReportError(
+        error instanceof ApiError ? error.message : "Could not create the schedule.",
+      );
+    } finally {
+      setSavingScheduleReportId(null);
+    }
+  }
+
+  async function handleToggleSchedule(schedule: ReportSchedule): Promise<void> {
+    if (selectedWorkspace === null) {
+      return;
+    }
+    setBusyScheduleIds((ids) => [...ids, schedule.id]);
+    setReportError(null);
+    try {
+      const updated = await withAuthenticatedSession((token) =>
+        updateReportSchedule(token, selectedWorkspace.id, schedule.id, !schedule.is_active),
+      );
+      setReportSchedules((schedules) =>
+        schedules.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch (error) {
+      setReportError(
+        error instanceof ApiError ? error.message : "Could not update the schedule.",
+      );
+    } finally {
+      setBusyScheduleIds((ids) => ids.filter((id) => id !== schedule.id));
+    }
+  }
+
+  async function handleDeleteSchedule(schedule: ReportSchedule): Promise<void> {
+    if (selectedWorkspace === null) {
+      return;
+    }
+    const confirmed = await confirm({
+      title: "Delete schedule",
+      message: "Delete this email schedule? This can't be undone.",
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return;
+    }
+    setBusyScheduleIds((ids) => [...ids, schedule.id]);
+    setReportError(null);
+    try {
+      await withAuthenticatedSession((token) =>
+        deleteReportSchedule(token, selectedWorkspace.id, schedule.id),
+      );
+      setReportSchedules((schedules) => schedules.filter((item) => item.id !== schedule.id));
+    } catch (error) {
+      setReportError(
+        error instanceof ApiError ? error.message : "Could not delete the schedule.",
+      );
+    } finally {
+      setBusyScheduleIds((ids) => ids.filter((id) => id !== schedule.id));
+    }
+  }
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [auditLogError, setAuditLogError] = useState<string | null>(null);
   const [isLoadingAuditLogs, setIsLoadingAuditLogs] = useState(false);
@@ -720,11 +809,16 @@ function Dashboard({
     setReportError(null);
     void (async () => {
       try {
-        const reports = await withAuthenticatedSession((token) =>
-          listSavedReports(token, selectedWorkspace.id),
-        );
+        const data = await withAuthenticatedSession(async (token) => {
+          const [reports, schedules] = await Promise.all([
+            listSavedReports(token, selectedWorkspace.id),
+            listReportSchedules(token, selectedWorkspace.id),
+          ]);
+          return { reports, schedules };
+        });
         if (isMounted) {
-          setSavedReports(reports);
+          setSavedReports(data.reports);
+          setReportSchedules(data.schedules);
         }
       } catch (error) {
         if (isMounted) {
@@ -3405,15 +3499,21 @@ function Dashboard({
 
         {activeSection === "reports" ? (
           <SavedReportsPanel
+            busyScheduleIds={busyScheduleIds}
             databaseConnections={databaseConnections}
             deletingReportIds={deletingReportIds}
             error={reportError}
             isLoading={isLoadingReports}
+            onCreateSchedule={(report, values) => void handleCreateSchedule(report, values)}
             onDelete={(report) => void handleDeleteReport(report)}
+            onDeleteSchedule={(schedule) => void handleDeleteSchedule(schedule)}
             onRun={(report) => void handleRunReport(report)}
+            onToggleSchedule={(schedule) => void handleToggleSchedule(schedule)}
             reportRun={reportRun}
             reports={savedReports}
             runningReportId={runningReportId}
+            savingScheduleReportId={savingScheduleReportId}
+            schedules={reportSchedules}
           />
         ) : null}
 

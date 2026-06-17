@@ -19,6 +19,8 @@ import type {
   QueryMemoryReviewFilter,
   QueryMemoryCandidateStatus,
   RegistrationResponse,
+  ReportSchedule,
+  ReportScheduleCreatePayload,
   SavedReport,
   SavedReportCreatePayload,
   SavedReportRunResult,
@@ -852,6 +854,51 @@ export function deleteSavedReport(
   reportId: string,
 ): Promise<void> {
   return request<void>(`/workspaces/${workspaceId}/saved-reports/${reportId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listReportSchedules(
+  accessToken: string,
+  workspaceId: string,
+): Promise<ReportSchedule[]> {
+  return request<ReportSchedule[]>(`/workspaces/${workspaceId}/report-schedules`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createReportSchedule(
+  accessToken: string,
+  workspaceId: string,
+  payload: ReportScheduleCreatePayload,
+): Promise<ReportSchedule> {
+  return request<ReportSchedule>(`/workspaces/${workspaceId}/report-schedules`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateReportSchedule(
+  accessToken: string,
+  workspaceId: string,
+  scheduleId: string,
+  isActive: boolean,
+): Promise<ReportSchedule> {
+  return request<ReportSchedule>(`/workspaces/${workspaceId}/report-schedules/${scheduleId}`, {
+    method: "PATCH",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ is_active: isActive }),
+  });
+}
+
+export function deleteReportSchedule(
+  accessToken: string,
+  workspaceId: string,
+  scheduleId: string,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/report-schedules/${scheduleId}`, {
     method: "DELETE",
     headers: authHeaders(accessToken),
   });

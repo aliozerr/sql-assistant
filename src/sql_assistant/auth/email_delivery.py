@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import smtplib
+from datetime import UTC, datetime
 from email.message import EmailMessage
 from html import escape
 
 from sql_assistant.core.config import Settings
+
+# A scheduled digest email shows at most this many result rows inline; the rest
+# are summarised by the total row count so the message stays small.
+SAVED_REPORT_DIGEST_ROW_LIMIT = 50
 
 # Email-safe palette (inline styles only; email clients strip <style> blocks).
 _ACCENT = "#e85d3a"
@@ -224,3 +229,132 @@ def _send_email_message(settings: Settings, message: EmailMessage) -> bool:
         raise EmailDeliveryError("Could not send email.") from error
 
     return True
+
+
+def _digest_cell_text(value: object) -> str:
+    """Render a result cell as a plain string, treating SQL NULL as empty."""
+
+    return "" if value is None else str(value)
+
+
+def _digest_results_table_html(columns: list[str], rows: list[dict[str, object]]) -> str:
+    """Render the capped result set as an email-safe HTML table."""
+
+    header_cells = "".join(
+        '<th style="text-align:left;padding:8px 10px;border-bottom:2px solid ' + _BORDER + ";"
+        "font-family:monospace;font-size:12px;color:" + _MUTED + ';white-space:nowrap;">'
+        + escape(str(column))
+        + "</th>"
+        for column in columns
+    )
+    body_rows = "".join(
+        "<tr>"
+        + "".join(
+            '<td style="padding:7px 10px;border-bottom:1px solid ' + _BORDER + ";"
+            "font-size:13px;color:" + _TEXT + ';white-space:nowrap;">'
+            + escape(_digest_cell_text(row.get(column)))
+            + "</td>"
+            for column in columns
+        )
+        + "</tr>"
+        for row in rows[:SAVED_REPORT_DIGEST_ROW_LIMIT]
+    )
+    return (
+        '<table role="presentation" cellpadding="0" cellspacing="0" '
+        'style="width:100%;border-collapse:collapse;background:' + _SURFACE + ';">'
+        "<thead><tr>" + header_cells + "</tr></thead><tbody>" + body_rows + "</tbody></table>"
+    )
+
+
+def build_saved_report_digest_message(
+    settings: Settings,
+    *,
+    recipient_email: str,
+    report_name: str,
+    question: str,
+    columns: list[str],
+    rows: list[dict[str, object]],
+    row_count: int,
+    generated_at: datetime,
+) -> EmailMessage:
+    """Build the scheduled-report digest email for a single recipient."""
+
+    if not settings.email_from_address:
+        raise EmailDeliveryConfigurationError("EMAIL_FROM_ADDRESS must be configured.")
+
+    generated_label = generated_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    message = EmailMessage()
+    message["Subject"] = f"SQL Assistant report: {report_name}"
+    message["From"] = settings.email_from_address
+    message["To"] = recipient_email
+
+    text_lines = [
+        f"Scheduled report: {report_name}",
+        f"Question: {question}",
+        f"Rows: {row_count}",
+        f"Generated: {generated_label}",
+        "",
+        " | ".join(columns) if columns else "(no columns)",
+    ]
+    for row in rows[:SAVED_REPORT_DIGEST_ROW_LIMIT]:
+        text_lines.append(" | ".join(_digest_cell_text(row.get(column)) for column in columns))
+    message.set_content("\n".join(text_lines))
+
+    if columns and rows:
+        results_html = _digest_results_table_html(columns, rows)
+    else:
+        results_html = (
+            '<p style="margin:0;color:' + _MUTED + ';font-size:14px;">'
+            "This run returned no rows.</p>"
+        )
+    truncated_html = ""
+    if row_count > SAVED_REPORT_DIGEST_ROW_LIMIT:
+        truncated_html = (
+            '<p style="margin:14px 0 0;color:' + _MUTED + ';font-size:12px;">'
+            f"Showing the first {SAVED_REPORT_DIGEST_ROW_LIMIT} of {row_count} rows."
+            "</p>"
+        )
+    inner = (
+        '<p style="margin:0 0 8px;color:' + _TEXT + ';font-size:14px;line-height:1.5;">'
+        + escape(question)
+        + "</p>"
+        '<p style="margin:0 0 18px;color:' + _MUTED + ';font-size:12px;">'
+        + f"{row_count} row(s) &middot; {generated_label}"
+        + "</p>"
+        + results_html
+        + truncated_html
+    )
+    message.add_alternative(_email_shell(escape(report_name), inner), subtype="html")
+    return message
+
+
+def send_saved_report_digest_email(
+    settings: Settings,
+    *,
+    recipients: list[str],
+    report_name: str,
+    question: str,
+    columns: list[str],
+    rows: list[dict[str, object]],
+    row_count: int,
+    generated_at: datetime,
+) -> int:
+    """Send the digest to each recipient by SMTP, returning the number delivered."""
+
+    if not is_email_delivery_configured(settings):
+        raise EmailDeliveryConfigurationError("SMTP email delivery is not configured.")
+    delivered = 0
+    for recipient in recipients:
+        message = build_saved_report_digest_message(
+            settings,
+            recipient_email=recipient,
+            report_name=report_name,
+            question=question,
+            columns=columns,
+            rows=rows,
+            row_count=row_count,
+            generated_at=generated_at,
+        )
+        if _send_email_message(settings, message):
+            delivered += 1
+    return delivered

@@ -398,3 +398,29 @@ export type SavedReportRunResult = {
   row_count: number;
   duration_ms: number;
 };
+export type ScheduleFrequency = "daily" | "weekly" | "monthly";
+export type ReportSchedule = {
+  id: string;
+  workspace_id: string;
+  saved_report_id: string;
+  frequency: ScheduleFrequency;
+  hour_utc: number;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  recipients: string[];
+  is_active: boolean;
+  next_run_at: string;
+  last_run_at: string | null;
+  last_status: "success" | "error" | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type ReportScheduleCreatePayload = {
+  saved_report_id: string;
+  frequency: ScheduleFrequency;
+  hour_utc: number;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  recipients: string[];
+};
