@@ -332,11 +332,11 @@ export function ChatSessionShell({
                           />
                           {message.role === "assistant" && hasGeneratedSql(message) ? (
                             <button
-                              className="ghost-button compact"
+                              className="chat-save-report"
                               onClick={() => onSaveReport(message)}
                               type="button"
                             >
-                              <BookmarkPlus size={15} />
+                              <BookmarkPlus size={14} />
                               Save report
                             </button>
                           ) : null}
