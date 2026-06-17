@@ -5165,3 +5165,32 @@ h3 {
 .saved-report-table td {
   color: var(--muted);
 }
+
+/* Prompt dialog (themed window.prompt replacement) */
+.prompt-field {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 4px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.prompt-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-strong);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.prompt-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}

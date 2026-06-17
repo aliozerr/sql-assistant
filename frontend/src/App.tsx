@@ -98,7 +98,7 @@ import {
 } from "./lib/api";
 import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./lib/authStorage";
 import { canManageWorkspace, getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
-import { useConfirm } from "./ConfirmDialog";
+import { useConfirm, usePrompt } from "./ConfirmDialog";
 import type {
   AuthSession,
   AuditLog,
@@ -556,7 +556,16 @@ function Dashboard({
   }
 
   async function handleDeleteReport(report: SavedReport): Promise<void> {
-    if (selectedWorkspace === null || !globalThis.confirm(`Delete report "${report.name}"?`)) {
+    if (selectedWorkspace === null) {
+      return;
+    }
+    const confirmed = await confirm({
+      title: "Delete report",
+      message: `Delete report “${report.name}”? This can't be undone.`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!confirmed) {
       return;
     }
     setDeletingReportIds((ids) => [...ids, report.id]);
@@ -605,14 +614,19 @@ function Dashboard({
         .slice(0, messageIndex)
         .reverse()
         .find((item) => item.role === "user")?.content ?? "";
-    const name = globalThis.prompt("Report name", question.slice(0, 60) || "Saved report");
-    if (name === null || name.trim() === "") {
+    const name = await promptDialog({
+      title: "Save report",
+      label: "Report name",
+      defaultValue: question.slice(0, 60) || "Saved report",
+      confirmLabel: "Save",
+    });
+    if (name === null) {
       return;
     }
     try {
       await withAuthenticatedSession((token) =>
         createSavedReport(token, selectedWorkspace.id, {
-          name: name.trim(),
+          name,
           question,
           database_connection_id: connectionId,
           generated_sql: generatedSql,
@@ -860,6 +874,7 @@ function Dashboard({
       ? (chatThinkingPhaseBySession[selectedChatSessionId] ?? null)
       : null;
   const confirm = useConfirm();
+  const promptDialog = usePrompt();
 
   function resetLlmConnectionForm(): void {
     const firstProvider = capabilities?.llm_providers[0];
