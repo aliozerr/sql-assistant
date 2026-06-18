@@ -322,6 +322,26 @@ function buildSteps(): DocsStep[] {
       ),
     },
     {
+      title: "Save, schedule & assemble reports",
+      target: "reports",
+      targetLabel: "Open Reports",
+      body: (
+        <>
+          <p>
+            Got an answer worth keeping? Save it as a <strong>report</strong> — its question, SQL and
+            chart are stored so you can re-run it any time without spending another model call. From the{" "}
+            <strong>Reports</strong> tab you can export any result to CSV and schedule an emailed{" "}
+            <strong>digest</strong> (daily, weekly or monthly, down to 15-minute slots) with the full
+            result attached as a CSV file.
+          </p>
+          <p>
+            Group related reports into a <strong>Dashboard</strong> to see them side by side as a live
+            grid of charts and tables, each re-run on demand.
+          </p>
+        </>
+      ),
+    },
+    {
       title: "Reuse good answers (Memory)",
       target: "memory",
       targetLabel: "Open Memory",
