@@ -209,11 +209,15 @@ def register(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
-    except DuplicateUserEmailError:
-        # Do not reveal that the email is already registered; return the same
-        # shape as a fresh registration and leave the existing account untouched.
+    except DuplicateUserEmailError as error:
+        # Product decision (over the anti-enumeration default): tell the caller the
+        # email is already taken so the UI can send them to sign-in. This reveals
+        # account existence via the register form; accepted as a UX trade-off.
         session.rollback()
-        return RegistrationResponse(email_verification_required=True)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists. Please sign in instead.",
+        ) from error
 
     email_verification_code, _verification_record = create_email_verification_code(
         session,

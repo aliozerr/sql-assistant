@@ -5,6 +5,7 @@ import {
   Clock,
   Eye,
   EyeOff,
+  LogIn,
   MailCheck,
   Moon,
   RefreshCw,
@@ -56,6 +57,7 @@ export function AuthScreen({
     useState<PendingEmailVerification | null>(null);
   const [verificationCode, setVerificationCode] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [emailAlreadyRegistered, setEmailAlreadyRegistered] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResendingCode, setIsResendingCode] = useState(false);
   const mode: AuthMode = authView === "register" ? "register" : "login";
@@ -74,11 +76,13 @@ export function AuthScreen({
   function showAuthView(nextAuthView: AuthView): void {
     setAuthView(nextAuthView);
     setErrorMessage(null);
+    setEmailAlreadyRegistered(false);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setErrorMessage(null);
+    setEmailAlreadyRegistered(false);
     setIsSubmitting(true);
 
     try {
@@ -109,9 +113,14 @@ export function AuthScreen({
         user: response.user,
       });
     } catch (error) {
-      setErrorMessage(
-        error instanceof ApiError ? error.message : "Authentication failed. Please try again.",
-      );
+      if (error instanceof ApiError && error.status === 409 && mode === "register") {
+        // Email already has an account — steer the user to sign-in instead.
+        setEmailAlreadyRegistered(true);
+      } else {
+        setErrorMessage(
+          error instanceof ApiError ? error.message : "Authentication failed. Please try again.",
+        );
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -330,7 +339,10 @@ LIMIT  5;`}</pre>
                   Email
                   <input
                     autoComplete="email"
-                    onChange={(event) => setEmail(event.target.value)}
+                    onChange={(event) => {
+                      setEmail(event.target.value);
+                      setEmailAlreadyRegistered(false);
+                    }}
                     placeholder="you@company.com"
                     required
                     type="email"
@@ -365,6 +377,22 @@ LIMIT  5;`}</pre>
                         {requirement.label}
                       </div>
                     ))}
+                  </div>
+                ) : null}
+
+                {emailAlreadyRegistered ? (
+                  <div className="auth-session-notice" role="status">
+                    <LogIn size={16} aria-hidden />
+                    <span>
+                      <strong>This email is already registered.</strong>{" "}
+                      <button
+                        type="button"
+                        className="auth-inline-link"
+                        onClick={() => showAuthView("login")}
+                      >
+                        Sign in instead
+                      </button>
+                    </span>
                   </div>
                 ) : null}
 

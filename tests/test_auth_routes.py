@@ -95,7 +95,7 @@ def test_register_creates_unverified_user_and_requires_verification(
     )
 
 
-def test_register_does_not_reveal_existing_email(
+def test_register_rejects_existing_email(
     client: TestClient,
     session: Session,
 ) -> None:
@@ -107,12 +107,11 @@ def test_register_does_not_reveal_existing_email(
         json={"email": " ADA@EXAMPLE.COM ", "password": "Correct-password1!"},
     )
 
-    # Both responses are 201 with the same shape so registration does not reveal
-    # that the email already exists, and no second account is created.
+    # Product choice: a duplicate (matched on the normalized email) is reported as
+    # 409 so the UI can redirect to sign-in. No second account is created.
     assert first_response.status_code == 201
-    assert duplicate_response.status_code == 201
-    assert duplicate_response.json()["email_verification_required"] is True
-    assert "access_token" not in duplicate_response.json()
+    assert duplicate_response.status_code == 409
+    assert "already exists" in duplicate_response.json()["detail"]
     assert session.query(User).filter_by(email="ada@example.com").count() == 1
 
 
