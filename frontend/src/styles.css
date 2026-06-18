@@ -4358,12 +4358,18 @@ h3 {
 }
 
 .auth-footer-link button,
+.auth-inline-link,
 .verification-actions button:last-child {
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--accent);
   font-weight: 800;
+}
+
+.auth-inline-link {
+  cursor: pointer;
+  text-decoration: underline;
 }
 
 .verification-summary {
