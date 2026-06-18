@@ -49,6 +49,10 @@ human approval** before learned examples are reused.
   (no wasted LLM round-trips), with `seed`/`top_p` for reproducible generation.
 - 📊 **Safe visualization** — results are profiled deterministically and rendered as validated chart
   specs (bar / line / metric / pie / donut / histogram / table). The model never emits executable UI code.
+- 📤 **Saved reports, dashboards & scheduled digests** — save an answered question (SQL + chart) as a
+  re-runnable report, export any result to CSV, group reports into a live multi-chart **dashboard**, and
+  email **scheduled digests** (daily / weekly / monthly, 15-minute resolution) with the full result
+  attached as CSV — delivered by a cron-driven runner, never by the web process.
 - 🧪 **Quality signals** — deterministic safety + quality checks, optional non-blocking LLM judge, and
   user feedback feed the memory review queue.
 - 👥 **Workspaces, roles & invitations** — owner / admin / member roles, hashed-token invitations, and
@@ -258,11 +262,25 @@ GET   /health
 ```
 </details>
 
+<details>
+<summary><strong>Saved reports, schedules & dashboards</strong></summary>
+
+```text
+GET/POST     /workspaces/{id}/saved-reports · DELETE …/{saved_report_id}
+POST         /workspaces/{id}/saved-reports/{saved_report_id}/run
+
+GET/POST     /workspaces/{id}/report-schedules · PATCH/DELETE …/{schedule_id}
+
+GET/POST     /workspaces/{id}/dashboards · PATCH/DELETE …/{dashboard_id}
+```
+</details>
+
 ## CLI & operations
 
 ```bash
 uv run sql-assistant-prune-audit-logs [--retention-days N]   # audit retention
 uv run sql-assistant-cleanup-invitations                     # expire stale invitations
+uv run sql-assistant-run-scheduled-reports                   # email due report digests (cron, every 15 min)
 uv run sql-assistant-backfill-query-memory                   # backfill embeddings
 uv run sql-assistant-recalculate-query-memory                # recompute memory health
 uv run sql-assistant-evaluate-memory --top-k 5               # retrieval evaluation fixture
@@ -340,9 +358,10 @@ Detailed plans live in [`docs/remaining_phase_roadmap.md`](docs/remaining_phase_
 - ✅ Per-operation latency, token & status metrics
 - ✅ Production hardening — fail-closed config, security headers/CSP, CSRF defense, per-user rate
   limiting, connection pooling, startup health checks
+- ✅ Saved reports, multi-report dashboards, CSV export & cron-driven scheduled email digests
 - 🔜 Cross-database golden-result benchmarks (memory uplift, chart reliability)
 - 🔜 Horizontal-scale work — async request pipeline and a Redis-backed rate limiter
-- 🔜 Scheduled background jobs, and a deployment kit (containers, backups, monitoring runbook)
+- 🔜 A deployment kit (containers, backups, monitoring runbook)
 - 💤 MCP adapter (deferred until external agent access is an explicit goal)
 
 ## Not implemented yet
