@@ -48,9 +48,17 @@ def test_bundled_pagila_dataset_is_well_formed() -> None:
 def test_pagila_dataset_is_balanced_across_tiers() -> None:
     dataset = load_text2sql_dataset("pagila_text2sql.json")
     counts = {difficulty: len(dataset.by_difficulty(difficulty)) for difficulty in Difficulty}
-    assert counts[Difficulty.EASY] == 40
-    assert counts[Difficulty.MEDIUM] == 40
-    assert counts[Difficulty.HARD] == 40
+    assert counts[Difficulty.EASY] == 50
+    assert counts[Difficulty.MEDIUM] == 50
+    assert counts[Difficulty.HARD] == 50
+
+
+def test_northwind_dataset_is_balanced_across_tiers() -> None:
+    dataset = load_text2sql_dataset()
+    counts = {difficulty: len(dataset.by_difficulty(difficulty)) for difficulty in Difficulty}
+    assert counts[Difficulty.EASY] == 50
+    assert counts[Difficulty.MEDIUM] == 50
+    assert counts[Difficulty.HARD] == 50
 
 
 def test_pagila_canonical_sql_is_read_only_postgres() -> None:
