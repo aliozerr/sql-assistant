@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from typing import Any
+
 from sql_assistant.evaluation.query_profile import (
     QueryProfile,
     parse_postgres_explain,
     postgres_explain_sql,
+    profile_query,
 )
 
 # A trimmed but realistic EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) result: a hash
@@ -70,3 +73,86 @@ def test_parse_postgres_explain_degrades_on_unexpected_shape() -> None:
     assert profile == QueryProfile(dialect="postgresql", execution_ms=None)
     assert profile.disk_read_bytes is None
     assert profile.buffer_bytes is None
+
+
+def _executor_returning(payload: object) -> Any:
+    def _execute(_conn: Any, _settings: Any, sql: str, **_kwargs: Any) -> list[tuple[object, ...]]:
+        assert sql.startswith("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)")
+        return [(payload,)]
+
+    return _execute
+
+
+def test_profile_query_parses_postgres_plan() -> None:
+    profile = profile_query(
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        sql="SELECT 1",
+        dialect="postgres",
+        execute=_executor_returning(EXPLAIN_JSON),
+    )
+
+    assert profile is not None
+    assert profile.execution_ms == 7.89
+
+
+def test_profile_query_accepts_json_string_payload() -> None:
+    import json
+
+    profile = profile_query(
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        sql="SELECT 1",
+        dialect="postgres",
+        execute=_executor_returning(json.dumps(EXPLAIN_JSON)),
+    )
+
+    assert profile is not None and profile.total_cost == 123.45
+
+
+def test_profile_query_skips_non_postgres_dialects() -> None:
+    def _unreachable(*_args: Any, **_kwargs: Any) -> list[tuple[object, ...]]:
+        raise AssertionError("executor must not run for non-postgres dialects")
+
+    assert (
+        profile_query(
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            sql="SELECT 1",
+            dialect="sqlite",
+            execute=_unreachable,
+        )
+        is None
+    )
+
+
+def test_profile_query_skips_non_readonly_sql() -> None:
+    def _unreachable(*_args: Any, **_kwargs: Any) -> list[tuple[object, ...]]:
+        raise AssertionError("executor must not run for non-read-only SQL")
+
+    assert (
+        profile_query(
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            sql="DELETE FROM film",
+            dialect="postgres",
+            execute=_unreachable,
+        )
+        is None
+    )
+
+
+def test_profile_query_returns_none_on_executor_failure() -> None:
+    def _boom(*_args: Any, **_kwargs: Any) -> list[tuple[object, ...]]:
+        raise RuntimeError("connection lost")
+
+    assert (
+        profile_query(
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            sql="SELECT 1",
+            dialect="postgres",
+            execute=_boom,
+        )
+        is None
+    )

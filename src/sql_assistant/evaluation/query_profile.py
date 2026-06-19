@@ -14,9 +14,21 @@ plus the peak work_mem a sort/hash node held. That is what this module captures.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from sql_assistant.core.config import Settings
+from sql_assistant.platform.models import DatabaseConnection
+from sql_assistant.platform.query_execution_service import execute_trusted_readonly_sql
+from sql_assistant.sql.validator import validate_readonly_sql
+
 POSTGRES_BLOCK_BYTES = 8192
+
+# Sqlglot dialect string for the only engine with rich EXPLAIN accounting.
+_POSTGRES_DIALECT = "postgres"
+
+TrustedExecutor = Callable[..., list[tuple[object, ...]]]
 
 
 @dataclass(frozen=True)
@@ -131,3 +143,42 @@ def parse_postgres_explain(explain_json: object) -> QueryProfile:
         peak_memory_kb=peak_memory or None,
         plan_summary=_plan_summary(plan) if plan else None,
     )
+
+
+def profile_query(
+    connection: DatabaseConnection,
+    settings: Settings,
+    *,
+    sql: str,
+    dialect: str,
+    timeout_seconds: int = 10,
+    execute: TrustedExecutor = execute_trusted_readonly_sql,
+) -> QueryProfile | None:
+    """Profile a read-only query's efficiency, or ``None`` when unavailable.
+
+    Only PostgreSQL is profiled (via ``EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)``);
+    other dialects return ``None`` since the runner already has wall-clock time
+    and they expose no comparable cost/buffer accounting. The SQL is re-validated
+    read-only before the EXPLAIN actually runs it. Any failure returns ``None`` so
+    profiling never aborts a benchmark run. ``execute`` is injectable for tests.
+    """
+
+    if dialect != _POSTGRES_DIALECT:
+        return None
+    if not validate_readonly_sql(sql, dialect=dialect).is_valid:
+        return None
+    try:
+        rows = execute(
+            connection, settings, postgres_explain_sql(sql), timeout_seconds=timeout_seconds
+        )
+    except Exception:  # noqa: BLE001 - profiling is best-effort, never fatal
+        return None
+    if not rows or not rows[0]:
+        return None
+    raw = rows[0][0]
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    return parse_postgres_explain(raw)
