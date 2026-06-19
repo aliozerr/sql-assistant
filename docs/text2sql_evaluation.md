@@ -83,6 +83,15 @@ Additional rules:
 - **repaired** — whether the pipeline had to repair the SQL after an execution
   error.
 - **validation_passed** — whether the generated SQL passed read-only validation.
+- **proof data** — the model's generated SQL, the gold `canonical_sql`, both
+  result-row previews and row counts, so the report can show the model's answer
+  next to the ground truth.
+- **efficiency profile (model vs. gold)** — on **PostgreSQL**, an
+  `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` of both the model's SQL and the
+  canonical SQL: estimated plan cost, actual execution time, buffer (I/O)
+  traffic, and peak sort/hash `work_mem` — the defensible "how heavy is this
+  query" proxy. Dialects without that accounting (e.g. SQLite) report execution
+  time only.
 
 ### Aggregate (in the report)
 
@@ -121,9 +130,9 @@ Each case makes a **real model call** (the API generates the SQL) and runs
 `canonical_sql` — then compares the two result sets (see *How a case is
 graded*). So a run costs real tokens and takes real time:
 
-> The default **Northwind** dataset has **90 cases**, so `--repeats 3` is **270
-> model calls** (the **Pagila** dataset has **120**). Start with `--repeats 1`
-> to confirm everything works before a full run.
+> Each dataset has **150 cases** (50 easy / 50 medium / 50 hard), so `--repeats 3`
+> is **450 model calls**. Start with `--repeats 1` to confirm everything works
+> before a full run.
 
 ### Command
 
@@ -143,7 +152,7 @@ python -m sql_assistant.evaluation.text2sql_benchmark \
 - **`--limit N`** runs only the first N cases — use it for a quick check (e.g.
   `--limit 3`) before committing to the full run.
 - Progress is printed to **stderr** as each case finishes (e.g.
-  `[12/90] medium_revenue_per_category: pass (pass 100%, 4200ms)`), so a long run
+  `[12/150] medium_revenue_per_category: pass (pass 100%, 4200ms)`), so a long run
   isn't silent — and it stays out of the JSON report on stdout.
 - To compare models, run it once per LLM connection with a descriptive `--name`.
 
@@ -177,6 +186,38 @@ The runner's LLM usage events are **rolled back**, so an evaluation does not
 pollute the workspace's real usage metrics — the only persisted records are the
 evaluation/maintenance run when you pass `--store`.
 
+## Proof & efficiency reports (multi-model)
+
+`sql-assistant-benchmark-report` runs the dataset for **one or more** models and
+writes human- and machine-readable report files instead of a JSON blob:
+
+```bash
+sql-assistant-benchmark-report \
+  --workspace-id <WORKSPACE_UUID> \
+  --database-connection-id <DATABASE_CONNECTION_UUID> \
+  --llm-connection-id <MODEL_A_UUID> \
+  --llm-connection-id <MODEL_B_UUID> \
+  --dataset pagila \
+  --repeats 3 \
+  --report-dir benchmark_reports
+```
+
+For each model it writes, into `--report-dir`:
+
+- **`<model>_<dataset>.md`** — a **proof report**: per case, the question, the
+  gold `canonical_sql` and its result next to the model's SQL and its result, the
+  pass/fail reason, and the model-vs-gold efficiency line (time / cost / buffers /
+  peak memory). **Failures are listed first**, then a sample of passes, so "where
+  it did badly" is as visible as "where it did well".
+- **`<model>_<dataset>.csv`** — one row per case with the accuracy + efficiency
+  columns, for spreadsheets/plots.
+
+With **two or more** `--llm-connection-id`s it also writes
+**`comparison_<dataset>.md`** — a table ranking the models by accuracy (overall
+and per tier), median latency, and median model/gold execution-time ratio. Run it
+once with several `--llm-connection-id` flags to compare, e.g., DeepSeek vs. a
+local model on the same dataset and database.
+
 ## Interpreting results
 
 - **execution_accuracy** is the headline number; read it together with the
@@ -197,8 +238,8 @@ Two datasets ship with the harness; pick one with `--dataset` (default
 
 | Dataset | Dialect | Cases | Notes |
 | --- | --- | --- | --- |
-| [northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json) | SQLite | 90 (30 / 30 / 30) | Classic Northwind; PascalCase identifiers, `` `Order Details` `` with a space. |
-| [pagila_text2sql.json](../src/sql_assistant/evaluation/datasets/pagila_text2sql.json) | PostgreSQL | 120 (40 / 40 / 40) | Pagila / DVD-rental; lower-case snake_case, harder and more compositional. Date-bounded cases are **year-relative** so they hold regardless of how a copy is dated. |
+| [northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json) | SQLite | 150 (50 / 50 / 50) | Classic Northwind; PascalCase identifiers, `` `Order Details` `` with a space. |
+| [pagila_text2sql.json](../src/sql_assistant/evaluation/datasets/pagila_text2sql.json) | PostgreSQL | 150 (50 / 50 / 50) | Pagila / DVD-rental; lower-case snake_case, harder and more compositional. Date-bounded cases are **year-relative** so they hold regardless of how a copy is dated. |
 
 Each case:
 
@@ -262,7 +303,7 @@ Difficulty tiers:
 | --- | --- |
 | [result_comparison.py](../src/sql_assistant/evaluation/result_comparison.py) | Result-set equivalence (the grading core). |
 | [dataset.py](../src/sql_assistant/evaluation/dataset.py) | Dataset loading and validation. |
-| [datasets/northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json) | The 90-case Northwind (SQLite) dataset. |
-| [datasets/pagila_text2sql.json](../src/sql_assistant/evaluation/datasets/pagila_text2sql.json) | The 120-case Pagila (PostgreSQL) dataset. |
+| [datasets/northwind_text2sql.json](../src/sql_assistant/evaluation/datasets/northwind_text2sql.json) | The 150-case Northwind (SQLite) dataset (50/50/50). |
+| [datasets/pagila_text2sql.json](../src/sql_assistant/evaluation/datasets/pagila_text2sql.json) | The 150-case Pagila (PostgreSQL) dataset (50/50/50). |
 | [text2sql_runner.py](../src/sql_assistant/evaluation/text2sql_runner.py) | Runs the pipeline per case and grades it. |
 | [text2sql_benchmark.py](../src/sql_assistant/evaluation/text2sql_benchmark.py) | Aggregation, report, storage and CLI (`--dataset` selector). |
