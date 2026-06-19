@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from sql_assistant.evaluation.dataset import Difficulty
 from sql_assistant.evaluation.query_profile import QueryProfile
 from sql_assistant.evaluation.text2sql_report import (
@@ -106,3 +108,28 @@ def test_model_comparison_ranks_by_accuracy() -> None:
     # xiaomi (100%) should rank above deepseek (50%).
     assert table.index("xiaomi") < table.index("deepseek")
     assert "100.0%" in table and "50.0%" in table
+
+
+def test_write_reports_emits_per_model_files_and_comparison(tmp_path: Path) -> None:
+    from sql_assistant.evaluation.text2sql_report_cli import write_reports
+
+    written = write_reports(
+        [_results("deepseek", fail=True), _results("xiaomi", fail=False)],
+        report_dir=tmp_path,
+    )
+
+    names = {path.name for path in written}
+    assert {"deepseek_pagila.md", "deepseek_pagila.csv"} <= names
+    assert {"xiaomi_pagila.md", "xiaomi_pagila.csv"} <= names
+    assert "comparison_pagila.md" in names
+    assert (tmp_path / "deepseek_pagila.md").read_text(encoding="utf-8").startswith(
+        "# Text-to-SQL Benchmark"
+    )
+
+
+def test_write_reports_single_model_skips_comparison(tmp_path: Path) -> None:
+    from sql_assistant.evaluation.text2sql_report_cli import write_reports
+
+    written = write_reports([_results("solo", fail=False)], report_dir=tmp_path)
+
+    assert not any(path.name.startswith("comparison_") for path in written)
