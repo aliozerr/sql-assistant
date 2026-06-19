@@ -96,6 +96,7 @@ class CaseResult:
     difficulty: Difficulty
     tags: tuple[str, ...]
     question: str
+    canonical_sql: str
     attempts: tuple[CaseAttempt, ...]
 
     @property
@@ -349,6 +350,7 @@ def run_case(
         difficulty=case.difficulty,
         tags=case.tags,
         question=case.question,
+        canonical_sql=case.canonical_sql,
         attempts=attempts,
     )
 

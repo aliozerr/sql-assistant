@@ -38,6 +38,7 @@ def _case(
         difficulty=difficulty,
         tags=tags,
         question=f"question {case_id}",
+        canonical_sql="SELECT 1",
         attempts=tuple(_attempt(outcome) for outcome in outcomes),
     )
 
