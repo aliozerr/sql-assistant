@@ -80,6 +80,10 @@ bir uçta değil ters ifadede de çalıştığı görülür.
 | mimo-v2.5 | 75.3% | 92% | 74% | 60% | 3802 ms | 0.93× |
 | deepseek-v4-flash | 70.0% | 94% | 64% | 52% | 4483 ms | 1.00× |
 
+> *"Medyan latency"* = uçtan-uca cevap süresi (neredeyse tamamı model API çağrısı).
+> *"model/gold süre"* = üretilen SQL'in DB'de çalışma süresi ÷ gold SQL'in süresi; **0.93×
+> ≈ gold'dan %7 hızlı**, **1.0× = aynı**. Mutlak ms/MB/KB değerleri ve açıklaması **Bölüm 6**'da.
+
 **Okuma:**
 - northwind görece kolaydır; tüm modeller %90–94 bandında, fark küçüktür.
 - pagila belirgin daha zordur (daha çok join/CTE/window + partition'lı şema); doğruluk
@@ -230,25 +234,51 @@ etmesi.* Bu üç vaka, hataların üç farklı kaynağını temsil eder: **şema
 
 ## 6. Verimlilik Analizi (pagila — model SQL ne kadar optimize?)
 
-PostgreSQL'de her case için model ve gold SQL'in planı kıyaslandı. Aşağıda case başına
-**model/gold oranlarının medyanı** (1.0× = el yazımı gold kadar):
+### 6.1 Önce iki "süre"yi ayıralım
+- **Uçtan-uca gecikme (latency):** Kullanıcının soruyu sormasından cevaba kadar geçen
+  **toplam** süre — burada **3.8–8.9 saniye**. Bunun neredeyse tamamı **model API çağrısıdır**
+  (SQL'i üretmesi); SQL'in veritabanında çalışması bunun yanında ihmal edilebilir.
+- **SQL yürütme süresi:** Üretilen sorgunun **veritabanında** çalışma süresi — **milisaniye**
+  mertebesinde (~2–3 ms). Verimlilik karşılaştırması bunu kullanır, latency'yi değil.
 
-| Model | Yürütme süresi | Plan maliyeti | Buffer/IO | Maliyeti >%5 fazla olan case |
+### 6.2 Mutlak değerler (pagila, case başına medyan)
+`EXPLAIN (ANALYZE, BUFFERS)` ile model ve gold SQL ölçüldü. Sayılar **gerçek birimlerle**:
+
+| Model | SQL süresi (model → gold) | Okunan veri / IO (model → gold) | Tepe çalışma belleği (model → gold)* | Uçtan-uca gecikme |
 |---|---|---|---|---|
-| deepseek-v4-pro | 0.95× | 1.00× | 1.00× | 58/149 |
-| deepseek-v4-flash | 1.00× | 1.01× | 1.00× | 65/149 |
-| mimo-v2.5 | 0.93× | 1.00× | 1.00× | 44/148 |
-| mimo-v2.5-pro | 0.97× | 1.00× | 1.00× | 47/149 |
+| deepseek-v4-pro | 2.68 → 2.92 ms | 0.95 → 0.95 MB | 243 → 105 KB | 8.9 sn |
+| deepseek-v4-flash | 3.35 → 3.10 ms | 0.95 → 0.95 MB | 222 → 105 KB | 4.5 sn |
+| mimo-v2.5 | 2.75 → 2.63 ms | 0.95 → 0.95 MB | 105 → 105 KB | 3.8 sn |
+| mimo-v2.5-pro | 2.33 → 2.88 ms | 0.95 → 0.95 MB | 226 → 105 KB | 3.8 sn |
 
-**Çıkarımlar:**
-- **Medyanda dört model de gold kadar verimli** SQL üretiyor (maliyet 1.00×, süre 0.93–1.00×).
-  Yani "modelin ürettiği SQL optimize mi?" sorusunun cevabı genelde **evet — ideale yakın.**
-- Ancak dağılımın kuyruğunda fark var: case'lerin **~%30–44'ünde** model SQL gold'dan
-  **>%5 daha pahalı** bir plan üretiyor (gereksiz alt sorgu, fazladan join, UNION'lı
-  yaklaşımlar — bkz. Vaka 1). **mimo-v2.5 en az "ağır plan" üreten** (44/148), deepseek-v4-flash
-  en çok (65/149).
-- Verimlilik ile doğruluk **ayrı eksenler**: bir model doğru ama ağır, ya da yanlış ama hafif
-  SQL üretebilir; rapor ikisini case başına yan yana gösterir.
+\* Tepe çalışma belleği (work_mem): yalnız sıralama/hash adımı bellekte ölçülebilen
+case'lerde (~100/150) var; basit sorgularda bu satır boştur.
+
+### 6.3 "0.93×" ne demek?
+Bölüm 2'deki **"model/gold süre"** sütunu, case başına **(model SQL süresi ÷ gold SQL süresi)**
+oranının medyanıdır:
+- **1.0× = gold ile aynı hız**, **<1.0× = gold'dan hızlı**, **>1.0× = gold'dan yavaş**.
+- Örnek: mimo-v2.5 **0.93×** → ürettiği SQL, el yazımı gold sorgunun **%93'ü kadar sürede**
+  (yani ≈**%7 daha hızlı**) çalışıyor. Küçük olması iyidir. (Mutlak karşılığı: 2.75 ms vs 2.63 ms
+  — pratikte ikisi de ~3 ms.)
+
+### 6.4 Çıkarımlar (somut)
+- **SQL yürütme süreleri pratikte eşit:** hepsi **~2–3 ms**, gold da ~3 ms. Modellerin ürettiği
+  SQL, el yazımı SQL kadar hızlı çalışıyor — yürütmede ölçülebilir bir dezavantaj yok.
+- **Okunan veri (buffer/IO) medyanı birebir aynı: 0.95 MB.** Tipik sorguda model ve gold aynı
+  miktarda veri tarıyor.
+- **Çalışma belleği (work_mem):** medyanda model **~220–240 KB**, gold **105 KB** → model,
+  sıralama/hash gereken sorgularda **~2 kat fazla** geçici bellek tutabiliyor (genelde gereksiz
+  sıralama/alt-sorgu yüzünden). **mimo-v2.5 burada en iyi** (gold ile aynı, 105 KB).
+- **Asıl maliyet SQL değil, model çağrısı:** uçtan-uca 3.8–8.9 sn'nin neredeyse tamamı API'de
+  geçiyor. **deepseek-v4-pro 8.9 sn ile ~2 kat yavaş** ve ekstra doğruluk getirmiyor →
+  hız/maliyet açısından zayıf; mimo'lar ~3.8 sn ile hem hızlı hem doğru.
+- **Kuyrukta patolojik planlar var:** medyan iyi olsa da bazı case'lerde model çok daha ağır
+  plan kuruyor. En uç örnek: **mimo-v2.5, `hard_longest_film_per_category`'de gold'un 38 katı**
+  plan maliyeti (14515 vs 381) — gereksiz alt-sorgu/çapraz-join kaynaklı. Yani "ortalama iyi
+  ama nadiren çok kötü" bir dağılım.
+- **Verimlilik ve doğruluk ayrı eksenlerdir:** bir model doğru ama ağır, ya da yanlış ama hafif
+  SQL üretebilir; rapor ikisini her case için yan yana gösterir.
 
 ---
 
