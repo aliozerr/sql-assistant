@@ -189,7 +189,7 @@ def _sample_distinct_values(
     try:
         with engine.connect() as target_connection:
             rows = target_connection.execute(text(sql)).fetchall()
-    except SQLAlchemyError:
+    except Exception:  # noqa: BLE001 - sampling is best-effort; never break discovery
         return []
     if len(rows) > SAMPLE_MAX_DISTINCT_VALUES:
         return []
