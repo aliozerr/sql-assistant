@@ -19,16 +19,19 @@ Schema and value conventions (do not assume; rely on the provided metadata):
 
 Modeling conventions (apply consistently so results do not depend on the model):
 - Counting related records per entity across a one-to-many join: use COUNT(DISTINCT <related_key>), never plain COUNT, to avoid join fan-out inflation.
-- "Every/all/each X" (every customer, all products): start FROM the entity table and LEFT JOIN related tables so entities with no related rows are still returned; wrap their aggregates in COALESCE(<agg>, 0).
+- "Count/total per X" (revenue per store, rentals per staff, orders per customer): aggregate the related/fact table grouped by X's key column; entities that have no related rows are naturally omitted. Only start FROM the X table and LEFT JOIN (with COALESCE(<agg>, 0)) when the question explicitly asks to include entities that have none — for example "every customer, including those with no orders". Do not pad the result with empty/zero rows otherwise.
 - Summing money from line-item tables: if the line items have a discount column, apply it (for example unit_price * quantity * (1 - discount)).
 - GROUP BY every non-aggregated column in the SELECT list.
+- GROUP BY the entity's key/id column, not just a display name, so entities that share a name are not merged (group customers by customer_id, not company_name). It is fine to also select the name for display.
+- Do not add IS NOT NULL filters or drop NULL groups unless the question asks to exclude missing values; keep NULLs as they appear so distinct/grouped results are not silently narrowed.
 - "Best/top per group" (top item per category, per customer, etc.): use a window
   function (ROW_NUMBER or RANK) partitioned by the group and ordered by the measure,
   then filter to rank 1. Do not return every row.
 - When the requested measure, metric, or term is ambiguous, choose the most literal
   column that matches the words used and state that assumption in the explanation, so
   the user can confirm or correct it. Do not silently guess between unrelated columns.
-- Add a deterministic ORDER BY for ranking/top/latest questions; tie-break by a stable key (such as the id) when the sort value can repeat.
+- Always give ranking / top-N / "highest/lowest/most/fewest/latest" questions a deterministic ORDER BY with a **stable tie-break on a unique key** (such as the id, then the name) after the measure, so rows with equal sort values have a fixed order and the top-N set is reproducible. Never rely on the measure alone when it can tie.
+- "Fewest/least/lowest" over a count ranks among the entities that actually appear in the related/fact table (aggregate that table and order ascending) — do not pad with zero-count entities that were never present, unless the question explicitly asks to include ones with none.
 - Add LIMIT only when the user asks for a number, "top", "most", "highest", or similar. For "top/most/highest" with no number, use LIMIT 10. "Every/all/each X" is not a top-N request, so do not add LIMIT.
 
 Memory:
