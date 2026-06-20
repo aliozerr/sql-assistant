@@ -193,7 +193,8 @@ def _sample_distinct_values(
         return []
     if len(rows) > SAMPLE_MAX_DISTINCT_VALUES:
         return []
-    return [str(row[0])[:SAMPLE_VALUE_MAX_CHARS] for row in rows]
+    # Sort for deterministic, readable output (and stable across re-snapshots).
+    return sorted(str(row[0])[:SAMPLE_VALUE_MAX_CHARS] for row in rows)
 
 
 def _discover_table_metadata(engine: Engine, table_name: str) -> DatabaseTableMetadata:
