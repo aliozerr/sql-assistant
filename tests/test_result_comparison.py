@@ -72,6 +72,27 @@ def test_non_numeric_strings_stay_strict() -> None:
     assert not compare_results([{"code": "ABC"}], [{"code": "ABD"}]).passed
 
 
+def test_ordered_tolerates_permutation_within_ties() -> None:
+    # Both rank 12 -> the order between the tied rows is arbitrary; same rows.
+    expected = [{"cat": "A", "n": 13}, {"cat": "B", "n": 12}, {"cat": "C", "n": 12}]
+    actual = [{"cat": "A", "n": 13}, {"cat": "C", "n": 12}, {"cat": "B", "n": 12}]
+    assert compare_results(expected, actual, ordered=True).passed
+
+
+def test_ordered_rejects_genuine_misordering() -> None:
+    # 11 placed before 12 -> not a tie, the ranking is actually wrong.
+    expected = [{"n": 13}, {"n": 12}, {"n": 11}]
+    actual = [{"n": 13}, {"n": 11}, {"n": 12}]
+    assert not compare_results(expected, actual, ordered=True).passed
+
+
+def test_ordered_rejects_different_rows_in_a_tie() -> None:
+    # Same rank values but different entities in the tied slot (boundary-tie).
+    expected = [{"cat": "A", "n": 12}, {"cat": "B", "n": 12}]
+    actual = [{"cat": "A", "n": 12}, {"cat": "X", "n": 12}]
+    assert not compare_results(expected, actual, ordered=True).passed
+
+
 def test_row_count_mismatch_fails() -> None:
     expected = [{"country": "TR", "revenue": 120}]
     actual = [

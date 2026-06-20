@@ -133,6 +133,78 @@ def _has_perfect_matching(
     return True
 
 
+def _as_number(value: object) -> float | None:
+    """Parse a cell as a number (handles stringified Decimals); else None."""
+
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float, Decimal)):
+        try:
+            return float(value)
+        except (ValueError, ArithmeticError):
+            return None
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _rank_measure_sequence(rows: list[ResultRow], decimal_places: int) -> list[float] | None:
+    """Return the sorted (monotonic, with at least one tie) numeric column's value
+    sequence — the column the ORDER BY ranked on — or ``None`` if the rows are not
+    cleanly ranked by any single numeric column. Used to tell a tie (equal rank
+    value, order is free) apart from a genuine mis-ordering.
+    """
+
+    if len(rows) < 2:
+        return None
+    for column in rows[0]:
+        parsed = [_as_number(row.get(column)) for row in rows]
+        values = [value for value in parsed if value is not None]
+        if len(values) != len(parsed):
+            continue
+        non_increasing = all(values[i] >= values[i + 1] for i in range(len(values) - 1))
+        non_decreasing = all(values[i] <= values[i + 1] for i in range(len(values) - 1))
+        if (non_increasing or non_decreasing) and len(set(values)) < len(values):
+            return [round(value, decimal_places) for value in values]
+    return None
+
+
+def _ordered_matches_with_ties(
+    expected: list[ResultRow],
+    actual: list[ResultRow],
+    expected_values: list[RowValues],
+    actual_values: list[RowValues],
+    mode: ComparisonMode,
+    decimal_places: int,
+) -> bool:
+    """Ordered comparison that tolerates re-ordering *within* tied rank groups.
+
+    Both sides must rank on the same measure sequence (so a real mis-ordering is
+    still rejected); rows sharing a rank value are then matched as an unordered
+    bag. Returns False when ties cannot explain the difference.
+    """
+
+    expected_seq = _rank_measure_sequence(expected, decimal_places)
+    actual_seq = _rank_measure_sequence(actual, decimal_places)
+    if expected_seq is None or actual_seq is None or expected_seq != actual_seq:
+        return False
+    start = 0
+    total = len(expected_seq)
+    while start < total:
+        end = start
+        while end < total and expected_seq[end] == expected_seq[start]:
+            end += 1
+        if not _has_perfect_matching(
+            expected_values[start:end], actual_values[start:end], mode
+        ):
+            return False
+        start = end
+    return True
+
+
 def compare_results(
     expected: list[ResultRow],
     actual: list[ResultRow],
@@ -178,12 +250,20 @@ def compare_results(
         )
 
     if ordered:
-        for index, (expected_row, actual_row) in enumerate(
-            zip(expected_values, actual_values, strict=True)
+        strict_ok = all(
+            _row_matches(expected_row, actual_row, mode)
+            for expected_row, actual_row in zip(expected_values, actual_values, strict=True)
+        )
+        if strict_ok:
+            return _result(True, "all rows match in order")
+        # A different order is acceptable only when it is a permutation *within*
+        # tied rank groups (the question did not pin a tie-break); a genuine
+        # mis-ordering is still rejected.
+        if _ordered_matches_with_ties(
+            expected, actual, expected_values, actual_values, mode, decimal_places
         ):
-            if not _row_matches(expected_row, actual_row, mode):
-                return _result(False, f"row {index} differs from the expected result")
-        return _result(True, "all rows match in order")
+            return _result(True, "all rows match in order (ties permuted)")
+        return _result(False, "row order differs from the expected result")
 
     if not _has_perfect_matching(expected_values, actual_values, mode):
         return _result(False, "results contain rows that do not match the expected result")
