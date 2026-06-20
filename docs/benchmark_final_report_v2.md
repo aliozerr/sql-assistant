@@ -72,6 +72,47 @@ string'e çevrildiğinden karşılaştırıcı sayısal toleransı uygulayamıyo
 
 ---
 
+## 2b. Metrik Kataloğu — her metrik nereden gelir, nasıl hesaplanır, ne işe yarar
+
+Aşağıdaki her metrik, her case için kaydedilen ham veriden türetilir: modelin **ürettiği
+SQL**, **çalıştırılmış sonucu**, **gold SQL** ve onun sonucu, her ikisinin **yürütme süresi,
+plan maliyeti, okuduğu veri (I/O) ve tepe belleği** (PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)`).
+Veri `benchmark_reports_v2/*.csv` (case başına metrik) ve `*.trace.jsonl` (tam SQL + tam
+sonuç satırları) dosyalarında.
+
+### A. Doğruluk metrikleri (cevap doğru mu)
+| Metrik | Nereden / Nasıl hesaplanır | Ne işe yarar · nasıl yorumlanır |
+|---|---|---|
+| **execution_accuracy** | Modelin SQL sonucu ile gold `canonical_sql` sonucu **değer düzeyinde** kıyaslanır (kolon adı/sıra bağımsız, 2-ondalık tolerans). Geçen / toplam. | Ana metrik: "model doğru cevabı veriyor mu". SQL metnini değil sonucu ölçer — iki farklı ama doğru sorgu eşit sayılır. |
+| **by_difficulty** | Aynı, easy/medium/hard alt kümelerinde. | Modelin nerede zorlandığı; kalibrasyon kontrolü (kolay→zor düşmeli). |
+| **by_tag (SQL özelliği)** | Aynı, join/cte/window/date… etiketli case'lerde. | *Ne tür* SQL'in modeli zorladığı. |
+| **outcome** | Pipeline + yürütmeden: `pass`, `wrong_result` (çalıştı, yanlış), `no_sql`, `invalid_sql` (read-only ihlali), `exec_error`, `ground_truth_error`, `pipeline_error`. | Hatanın **kaynağı**: `wrong_result`=anlamsal, `invalid_sql`=güvenlik, `exec_error`=sözdizim. |
+| **row_count_match** | gold satır sayısı == model satır sayısı? | Başarısızlığı sınıflar: satır eşit→yakın-ıska (format/yuvarlama), farklı→mantık hatası. |
+
+### B. Verimlilik / optimalite metrikleri (model SQL vs gold SQL — yalnız PostgreSQL)
+Her case'te model ve gold SQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` ile profillenir.
+| Metrik | Nereden / Nasıl hesaplanır | Ne işe yarar · nasıl yorumlanır |
+|---|---|---|
+| **exec_ms (model/gold)** | EXPLAIN ANALYZE'ın "Execution Time" alanı. | Sorgunun DB'de fiilen çalışma süresi. Oran ~1.0× = gold kadar hızlı. |
+| **cost (model/gold)** | Planlayıcının "Total Cost" tahmini. | **Optimalitenin ana ölçütü** (veri-bağımsız plan kalitesi). Yüksek oran = model ağır/kötü plan kurmuş. Doğru sonuç + yüksek cost = "doğru ama verimsiz". |
+| **buffer_bytes / IO (model/gold)** | (Shared Hit + Read Blocks) × 8 KiB. | Okunan veri hacmi (I/O ağırlığı). Aynı = aynı miktarda veri taranıyor. |
+| **peak_memory_kb (model/gold)** | Sort/Hash node'larının "Sort Space Used"/"Peak Memory Usage" (work_mem). | Sorgunun **bellek tüketimi** proxy'si. model>gold = fazladan sıralama/hash. |
+| **suboptimality rate** | **Doğru** cevaplar içinde `model_cost / gold_cost > 2` olanların oranı. | "Model kaç sorguda doğru ama gereksiz pahalı yazdı" — optimalitenin özet metriği. |
+| **max cost ratio** | Bir model için en yüksek `model_cost/gold_cost`. | En kötü plan (patolojik anti-pattern göstergesi). |
+
+> "Optimal" burada **gold'a göreceli**: gold ispatlı-küresel-optimal değil ama yetkin bir el
+> yazımı referanstır. `cost` veri-bağımsız (planlayıcı tahmini), `exec_ms`/`buffer`/`peak_mem`
+> ise o anki veri+index durumuna bağlı **gerçekleşmiş** değerlerdir.
+
+### C. Maliyet / hız metrikleri
+| Metrik | Nereden / Nasıl | Ne işe yarar |
+|---|---|---|
+| **latency_ms (uçtan-uca)** | Pipeline duvar-saati (`perf_counter`). | Kullanıcının cevaba kadar beklediği süre — neredeyse tamamı model API çağrısı. |
+| **median / p95 latency** | Dağılımın medyanı / %95'i. | Tipik ve kuyruk gecikme. |
+| **(token)** | — | Pipeline ölçüyor ama bu artefakt CSV'sine yazılmadı; eklenebilir (bkz. Kısıtlar). |
+
+---
+
 ## 3. Doğruluk Analizi
 
 ### 3.1 Zorluk seviyesine göre (pagila)
@@ -88,6 +129,17 @@ ayrım **orta/zor**'da açılıyor.
 En zorlayanlar **window function, tarih, sıralama/limit ve CTE**; en güveniliri filter,
 projection, having, distinct, correlated subquery. Window'daki düşüklüğün bir kısmı gerçek
 mantık değil **çıktı-format** farkı (aşağıda).
+
+**Hangi türlerde en çok patladılar** (pagila, 4 model toplam başarısızlık oranı):
+
+| SQL özelliği | Başarısızlık | | SQL özelliği | Başarısızlık |
+|---|---|---|---|---|
+| window | **%35** (18/52) | | join | %23 (59/255) |
+| order_by | %31 (22/70) | | cte | %23 (18/78) |
+| limit | %30 (20/67) | | date | %21 (6/28) |
+
+Yani başarısızlıklar **sıralama/limit/pencere** etrafında yoğunlaşıyor — büyük kısmı
+"hesap doğru, çıktı sıralaması/biçimi farklı" yakın-ıskaları (bkz. §4.2).
 
 ### 3.3 İyileştirmelerin payı (pagila: baz → örnek-değerler → grading)
 
@@ -169,21 +221,64 @@ hard_customers_above_avg_spend (mimo-v2.5-pro, PASS)
 
 ---
 
-## 5. Verimlilik Analizi (pagila)
+## 5. Verimlilik & Optimalite Analizi (pagila)
 
-İki ayrı "süre": **uçtan-uca gecikme** (3.7–6.8 sn, neredeyse tamamı model API çağrısı) ve
-**SQL yürütme süresi** (~ms, verimlilik buradan).
+Soru: **modellerin yazdığı SQL ne kadar optimize — gold'u baz alarak?** Önce iki "süre"yi
+ayıralım: **uçtan-uca gecikme** (3.7–6.8 sn, neredeyse tamamı model API çağrısı) ve **SQL
+yürütme süresi** (~ms, verimlilik buradan).
+
+### 5.1 Mutlak değerler — model vs gold (case başına medyan)
+| Model | Yürütme süresi (model→gold) | Plan maliyeti (model→gold) | Okunan veri/IO (model→gold) | Tepe bellek (model→gold) |
+|---|---|---|---|---|
+| deepseek-v4-pro | 2.79 → 2.83 ms | 322 → 257 | 0.95 → 0.95 MB | 194 → 105 KB |
+| deepseek-v4-flash | 2.76 → 2.65 ms | 322 → 322 | 0.95 → 0.95 MB | 193 → 105 KB |
+| mimo-v2.5 | 2.36 → 2.53 ms | 278 → 311 | 0.75 → 0.95 MB | 105 → 105 KB |
+| mimo-v2.5-pro | 2.97 → 3.01 ms | 351 → 322 | 0.95 → 0.95 MB | 105 → 105 KB |
 
 ![Verimlilik](report_assets/05_efficiency.png)
 
-- **SQL yürütme süresi:** model ve gold ~**2–3 ms** — pratikte eşit. Model SQL'i el yazımı
-  kadar hızlı çalışıyor.
-- **Plan maliyeti / I/O:** medyanda model ≈ gold (cost ~eşit, okunan veri ~0.95 MB aynı).
-- **Çalışma belleği (work_mem):** model sıralama/hash gereken sorgularda gold'un ~2 katı
-  geçici bellek tutabiliyor (gereksiz sıralama/alt-sorgu); medyanda fark küçük.
-- **Kuyrukta patolojik plan:** nadiren çok ağır (en uç: bir mimo sorgusu gold'un **38×**
-  maliyeti) — "ortalama iyi, nadiren çok kötü".
+- **Yürütme süresi & I/O:** model ≈ gold (~2–3 ms, ~0.95 MB) — model SQL'i el yazımı kadar
+  hızlı çalışıyor, aynı veriyi tarıyor.
+- **Çalışma belleği:** deepseek'ler sıralama/hash gereken sorgularda gold'un ~2 katı work_mem
+  (194 vs 105 KB); **mimo'lar gold ile aynı (105 KB)** — bellek açısından mimo daha temiz.
 
+### 5.2 Optimalite — "doğru ama verimsiz" oranı
+En sağlam optimalite ölçütü: **cevabı doğru** sorgular içinde model planının gold'dan kaç kat
+pahalı olduğu (`model_cost / gold_cost`).
+
+![Suboptimal oran](report_assets/08_suboptimal.png)
+
+| Model | Doğru cevap | Medyan cost-oranı | En kötü | cost > 2× (suboptimal) |
+|---|---|---|---|---|
+| mimo-v2.5 | 126 | **1.00×** | **524×** | 3 (%2) |
+| deepseek-v4-flash | 133 | 1.00× | 5× | 4 (%3) |
+| deepseek-v4-pro | 130 | 1.00× | 4× | 6 (%5) |
+| mimo-v2.5-pro | 135 | 1.00× | 260× | 8 (%6) |
+
+- **Medyan tüm modellerde 1.00×** → tipik doğru sorgu **gold kadar optimal**.
+- Ama **kuyruk** farklı: deepseek'ler uniform (en kötü 4–5×); **mimo'lar nadiren felaket**
+  (524× / 260×) plan kuruyor. Yani deepseek "tutarlı verimli", mimo "genelde optimal ama
+  ara sıra çok kötü".
+
+**En kötü örnek — correlated-subquery anti-pattern'i:**
+```
+hard_repeat_customers_count (mimo-v2.5)  →  524× MALİYET, cevap DOĞRU
+GOLD : SELECT COUNT(*) FROM (SELECT customer_id FROM rental
+        GROUP BY customer_id HAVING COUNT(*) > 40) t      ← tek tarama + agregasyon
+MODEL: SELECT COUNT(*) FROM customer c
+        WHERE (SELECT COUNT(*) FROM rental r WHERE r.customer_id=c.customer_id) > 40
+        ← her müşteri için iç sorguyu yeniden çalıştırır = O(n²)
+```
+
+### 5.3 Hangi soru türleri ağır plan üretiyor?
+Tag başına medyan model/gold cost-oranı (doğru cevaplar):
+
+![Tag başına maliyet](report_assets/09_cost_by_tag.png)
+
+En ağır: **self_join (1.54×)**, **correlated_subquery (1.11×)**, **cte (1.03×)** — modeller
+bu yapılarda gold'dan biraz daha pahalı plan kuruyor; diğer özelliklerde ~1.00× (gold kadar).
+
+### 5.4 Gecikme
 ![Gecikme](report_assets/06_latency.png)
 
 **deepseek-v4-pro** uçtan-uca ~2 kat yavaş (~6.8 sn) ama ekstra doğruluk getirmiyor →
@@ -200,7 +295,10 @@ hız/maliyet açısından zayıf; **mimo'lar ~3.7 sn** ile hem hızlı hem doğr
    doğruluk olduğundan düşük görünüyordu; tam trace tutmak bunu yakalamayı sağladı.
 3. **Model seçimi göreve bağlı:** mimo-v2.5-pro genel en istikrarlı; deepseek-v4-flash en
    iyi hız/doğruluk dengesi; deepseek-v4-pro en doğru ama pahalı.
-4. **Üretilen SQL optimize:** yürütme ve I/O'da gold'la başa baş.
+4. **Üretilen SQL büyük ölçüde optimize:** medyan plan-maliyet oranı **1.00×** (gold kadar),
+   doğru sorguların yalnız **%2–6'sı** gold'dan 2 kat pahalı. deepseek'ler tutarlı verimli
+   (en kötü 4–5×); mimo'lar genelde optimal ama nadiren felaket (524× correlated-subquery).
+   En ağır yapılar: self-join, correlated-subquery, CTE.
 
 ## 7. Kısıtlar
 
