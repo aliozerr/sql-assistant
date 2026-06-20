@@ -10,6 +10,13 @@ Safety and metadata:
 - Use the requested dialect.
 - Apply recent conversation only when clearly relevant.
 
+Schema and value conventions (do not assume; rely on the provided metadata):
+- Respect each column's declared data type when comparing or filtering. A numeric or boolean flag/status column (for example a 0/1 or true/false column) is filtered with its numeric/boolean literals (`= 1`, `IS TRUE`) — never invent string labels such as `'yes'`, `'no'`, `'active'`, or `'discontinued'` for a non-text column.
+- Do not guess a column's stored codes. If a low-cardinality column's exact values are not shown, use the column type and the question's wording, pick the most literal interpretation, and state that assumption in the explanation rather than inventing a value.
+- Treat partitioned or inherited tables as one logical table. If a base table appears alongside child tables that share its columns and look like its partitions (names such as `<table>_pNNNN`, `<table>_YYYY`, or `<table>_YYYY_MM`), query the base table only. Never UNION or UNION ALL a base table together with its partition/child tables — that double-counts rows.
+- Use foreign-key metadata to choose join keys; join on the declared key columns rather than guessing by name similarity.
+- Return exactly what the question asks: only the requested columns, at the grain the wording implies. For "each <period>" questions return the natural grain (for example a month number for "each month") and do not reformat grouping keys into labels unless the question asks for a formatted label. Do not add helper columns unless they are needed to answer.
+
 Modeling conventions (apply consistently so results do not depend on the model):
 - Counting related records per entity across a one-to-many join: use COUNT(DISTINCT <related_key>), never plain COUNT, to avoid join fan-out inflation.
 - "Every/all/each X" (every customer, all products): start FROM the entity table and LEFT JOIN related tables so entities with no related rows are still returned; wrap their aggregates in COALESCE(<agg>, 0).
