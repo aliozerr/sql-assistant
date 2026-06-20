@@ -109,6 +109,7 @@ def serialize_database_schema_metadata(schema: DatabaseSchemaMetadata) -> dict[s
                         "data_type": column.data_type,
                         "is_nullable": column.is_nullable,
                         "default": column.default,
+                        "sample_values": column.sample_values,
                     }
                     for column in table.columns
                 ],
@@ -136,9 +137,41 @@ def serialize_database_schema_metadata(schema: DatabaseSchemaMetadata) -> dict[s
 
 
 def hash_schema_json(schema_json: dict[str, object]) -> str:
-    """Return a stable schema hash for a serialized schema snapshot."""
+    """Return a stable schema hash for a serialized schema snapshot.
 
-    return sha256(json.dumps(schema_json, sort_keys=True).encode("utf-8")).hexdigest()
+    The hash captures **structure** only (tables, columns, types, keys, indexes).
+    Sampled example values are data, not identity — they change as rows change —
+    so they are stripped before hashing to keep query-memory schema compatibility
+    stable across re-snapshots.
+    """
+
+    return sha256(
+        json.dumps(_structural_schema_json(schema_json), sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def _structural_schema_json(schema_json: dict[str, object]) -> dict[str, object]:
+    """Return a copy of the serialized schema without sampled column values."""
+
+    tables = schema_json.get("tables")
+    if not isinstance(tables, list):
+        return schema_json
+    structural_tables = []
+    for table in tables:
+        if not isinstance(table, dict):
+            structural_tables.append(table)
+            continue
+        table_copy = dict(table)
+        columns = table_copy.get("columns")
+        if isinstance(columns, list):
+            table_copy["columns"] = [
+                {key: value for key, value in column.items() if key != "sample_values"}
+                if isinstance(column, dict)
+                else column
+                for column in columns
+            ]
+        structural_tables.append(table_copy)
+    return {**schema_json, "tables": structural_tables}
 
 
 def _deserialize_table_metadata(payload: dict[str, object]) -> DatabaseTableMetadata:
@@ -166,6 +199,7 @@ def _deserialize_column_metadata(payload: dict[str, object]) -> DatabaseColumnMe
         data_type=_string_value(payload.get("data_type")),
         is_nullable=bool(payload.get("is_nullable", True)),
         default=_optional_string(payload.get("default")),
+        sample_values=_list_of_strings(payload.get("sample_values")),
     )
 
 

@@ -344,6 +344,13 @@ def build_schema_prompt_context(
                     "name": _sanitize_prompt_text(column.name),
                     "type": _sanitize_prompt_text(column.data_type),
                     "nullable": column.is_nullable,
+                    # Example values for low-cardinality columns, so the model uses
+                    # the real domain (e.g. a flag's 0/1) instead of guessing codes.
+                    **(
+                        {"example_values": _sanitize_prompt_text_list(column.sample_values)}
+                        if column.sample_values
+                        else {}
+                    ),
                 }
                 for column in table.columns
             ],
