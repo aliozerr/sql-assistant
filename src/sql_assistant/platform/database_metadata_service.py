@@ -52,9 +52,35 @@ _UNSAMPLEABLE_TYPE_TERMS = (
 )
 
 
+# Columns whose name suggests a secret or sensitive value are never sampled, even
+# if low-cardinality, so such values never reach the model's prompt.
+_SENSITIVE_COLUMN_TERMS = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "private_key",
+    "salt",
+    "ssn",
+    "social_security",
+    "credit_card",
+    "card_number",
+    "cvv",
+    "salary",
+    "compensation",
+)
+
+
 def _is_sampleable_type(data_type: str) -> bool:
     normalized = data_type.casefold()
     return not any(term in normalized for term in _UNSAMPLEABLE_TYPE_TERMS)
+
+
+def _is_sensitive_column_name(name: str) -> bool:
+    normalized = name.casefold()
+    return any(term in normalized for term in _SENSITIVE_COLUMN_TERMS)
 
 
 @dataclass(frozen=True)
@@ -153,7 +179,9 @@ def discover_database_schema(
         engine = create_engine(url, pool_pre_ping=True)
         inspector = inspect(engine)
         tables = [
-            _discover_table_metadata(engine, table_name)
+            _discover_table_metadata(
+                engine, table_name, sample_values=settings.schema_value_sampling_enabled
+            )
             for table_name in inspector.get_table_names()
         ]
     finally:
@@ -175,7 +203,7 @@ def _sample_distinct_values(
     discovery.
     """
 
-    if not _is_sampleable_type(data_type):
+    if not _is_sampleable_type(data_type) or _is_sensitive_column_name(column_name):
         return []
     preparer = engine.dialect.identifier_preparer
     qualified_column = preparer.quote(column_name)
@@ -197,7 +225,9 @@ def _sample_distinct_values(
     return sorted(str(row[0])[:SAMPLE_VALUE_MAX_CHARS] for row in rows)
 
 
-def _discover_table_metadata(engine: Engine, table_name: str) -> DatabaseTableMetadata:
+def _discover_table_metadata(
+    engine: Engine, table_name: str, *, sample_values: bool = True
+) -> DatabaseTableMetadata:
     """Discover metadata for a single target database table."""
 
     inspector = inspect(engine)
@@ -220,7 +250,7 @@ def _discover_table_metadata(engine: Engine, table_name: str) -> DatabaseTableMe
             default=_optional_string(column.get("default")),
             sample_values=(
                 []
-                if str(column["name"]) in skip_columns
+                if not sample_values or str(column["name"]) in skip_columns
                 else _sample_distinct_values(
                     engine, table_name, str(column["name"]), str(column["type"])
                 )
