@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings
 from sql_assistant.evaluation.dataset import Difficulty, Text2SqlCase, Text2SqlDataset
+from sql_assistant.evaluation.query_profile import QueryProfile, profile_query
 from sql_assistant.evaluation.result_comparison import compare_results
 from sql_assistant.llm.client import send_chat_request
 from sql_assistant.platform.models import (
@@ -42,6 +43,12 @@ from sql_assistant.platform.query_sql_analysis import get_sqlglot_dialect
 EVAL_ROW_LIMIT = 5000
 EVAL_TIMEOUT_SECONDS = 30
 DEFAULT_REPEATS = 3
+# Rows of each result kept for the proof report (gold vs. model side by side).
+PROOF_PREVIEW_ROWS = 5
+
+# An optional sink for the full per-case trace (gold + model SQL and their *full*
+# result rows), streamed out so callers can persist it without bloating memory.
+CaseTraceSink = Callable[["dict[str, object]"], None]
 
 
 class CaseOutcome(StrEnum):
@@ -58,7 +65,7 @@ class CaseOutcome(StrEnum):
 
 @dataclass(frozen=True)
 class CaseAttempt:
-    """Metrics and outcome for one run of one case."""
+    """Metrics, efficiency profile and proof data for one run of one case."""
 
     outcome: CaseOutcome
     latency_ms: int
@@ -69,6 +76,16 @@ class CaseAttempt:
     repaired: bool
     validation_passed: bool | None
     detail: str
+    # Proof + efficiency (populated once the SQL has run; defaults keep older
+    # call sites and tests that build attempts directly working).
+    generated_sql: str | None = None
+    gold_execution_ms: int | None = None
+    gold_row_count: int | None = None
+    model_row_count: int | None = None
+    gold_result_preview: tuple[dict[str, object], ...] = ()
+    model_result_preview: tuple[dict[str, object], ...] = ()
+    gold_profile: QueryProfile | None = None
+    model_profile: QueryProfile | None = None
 
     @property
     def passed(self) -> bool:
@@ -83,6 +100,7 @@ class CaseResult:
     difficulty: Difficulty
     tags: tuple[str, ...]
     question: str
+    canonical_sql: str
     attempts: tuple[CaseAttempt, ...]
 
     @property
@@ -112,6 +130,14 @@ class CaseResult:
     @property
     def repaired(self) -> bool:
         return any(attempt.repaired for attempt in self.attempts)
+
+    @property
+    def representative_attempt(self) -> CaseAttempt | None:
+        """One attempt to show as proof — a passing one if any, else the first."""
+
+        if not self.attempts:
+            return None
+        return next((a for a in self.attempts if a.passed), self.attempts[0])
 
 
 @dataclass(frozen=True)
@@ -163,6 +189,7 @@ def run_case_attempt(
     settings: Settings,
     dialect: str,
     send_llm_chat: LLMChatSender = send_chat_request,
+    on_trace: CaseTraceSink | None = None,
 ) -> CaseAttempt:
     """Run a single case once and grade it against the canonical ground truth."""
 
@@ -204,7 +231,17 @@ def run_case_attempt(
     repaired = "execution_repair" in metadata
 
     def _attempt(
-        outcome: CaseOutcome, *, detail: str, execution_ms: int | None = None
+        outcome: CaseOutcome,
+        *,
+        detail: str,
+        execution_ms: int | None = None,
+        gold_execution_ms: int | None = None,
+        gold_row_count: int | None = None,
+        model_row_count: int | None = None,
+        gold_result_preview: tuple[dict[str, object], ...] = (),
+        model_result_preview: tuple[dict[str, object], ...] = (),
+        gold_profile: QueryProfile | None = None,
+        model_profile: QueryProfile | None = None,
     ) -> CaseAttempt:
         return CaseAttempt(
             outcome=outcome,
@@ -216,6 +253,14 @@ def run_case_attempt(
             repaired=repaired,
             validation_passed=validation_passed,
             detail=detail,
+            generated_sql=generated_sql,
+            gold_execution_ms=gold_execution_ms,
+            gold_row_count=gold_row_count,
+            model_row_count=model_row_count,
+            gold_result_preview=gold_result_preview,
+            model_result_preview=model_result_preview,
+            gold_profile=gold_profile,
+            model_profile=model_profile,
         )
 
     if generated_sql is None:
@@ -254,7 +299,51 @@ def run_case_attempt(
         ordered=case.ordered,
     )
     outcome = CaseOutcome.PASS if comparison.passed else CaseOutcome.WRONG_RESULT
-    return _attempt(outcome, detail=comparison.reason, execution_ms=model_result.duration_ms)
+    if on_trace is not None:
+        # Stream the full gold + model result rows so callers can persist them and
+        # later audit whether a wrong_result was truly wrong or a grading artifact.
+        on_trace(
+            {
+                "case_id": case.id,
+                "difficulty": case.difficulty.value,
+                "tags": list(case.tags),
+                "question": case.question,
+                "comparison_mode": case.comparison_mode.value,
+                "ordered": case.ordered,
+                "outcome": outcome.value,
+                "reason": comparison.reason,
+                "canonical_sql": case.canonical_sql,
+                "generated_sql": generated_sql,
+                "gold_row_count": ground_truth.row_count,
+                "model_row_count": model_result.row_count,
+                "gold_rows": ground_truth.rows,
+                "model_rows": model_result.rows,
+            }
+        )
+    return _attempt(
+        outcome,
+        detail=comparison.reason,
+        execution_ms=model_result.duration_ms,
+        gold_execution_ms=ground_truth.duration_ms,
+        gold_row_count=ground_truth.row_count,
+        model_row_count=model_result.row_count,
+        gold_result_preview=tuple(ground_truth.rows[:PROOF_PREVIEW_ROWS]),
+        model_result_preview=tuple(model_result.rows[:PROOF_PREVIEW_ROWS]),
+        gold_profile=profile_query(
+            database_connection,
+            settings,
+            sql=case.canonical_sql,
+            dialect=dialect,
+            timeout_seconds=EVAL_TIMEOUT_SECONDS,
+        ),
+        model_profile=profile_query(
+            database_connection,
+            settings,
+            sql=generated_sql,
+            dialect=dialect,
+            timeout_seconds=EVAL_TIMEOUT_SECONDS,
+        ),
+    )
 
 
 def run_case(
@@ -267,6 +356,7 @@ def run_case(
     dialect: str,
     repeats: int = DEFAULT_REPEATS,
     send_llm_chat: LLMChatSender = send_chat_request,
+    on_trace: CaseTraceSink | None = None,
 ) -> CaseResult:
     """Run one case ``repeats`` times and aggregate the attempts."""
 
@@ -279,6 +369,7 @@ def run_case(
             settings=settings,
             dialect=dialect,
             send_llm_chat=send_llm_chat,
+            on_trace=on_trace,
         )
         for _ in range(max(repeats, 1))
     )
@@ -287,6 +378,7 @@ def run_case(
         difficulty=case.difficulty,
         tags=case.tags,
         question=case.question,
+        canonical_sql=case.canonical_sql,
         attempts=attempts,
     )
 
@@ -302,6 +394,7 @@ def run_text2sql_evaluation(
     limit: int | None = None,
     on_progress: Callable[[int, int, CaseResult], None] | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
+    on_trace: CaseTraceSink | None = None,
 ) -> EvaluationResults:
     """Run the dataset cases and return the aggregated results.
 
@@ -326,6 +419,7 @@ def run_text2sql_evaluation(
             dialect=dialect,
             repeats=repeats,
             send_llm_chat=send_llm_chat,
+            on_trace=on_trace,
         )
         results.append(result)
         if on_progress is not None:

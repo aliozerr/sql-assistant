@@ -1,0 +1,151 @@
+model,dataset,case_id,difficulty,tags,passed,pass_rate,outcome,reason,latency_ms,model_exec_ms,gold_exec_ms,model_rows,gold_rows,model_cost,gold_cost,model_buffer_bytes,gold_buffer_bytes,model_peak_kb,gold_peak_kb
+deepseek-v4-flash,pagila,easy_count_films,easy,aggregation,True,1.000,pass,all rows match,1926,0.102,0.264,1,1,76.51,76.51,524288,524288,,
+deepseek-v4-flash,pagila,easy_count_customers,easy,aggregation,True,1.000,pass,all rows match,2667,0.105,0.141,1,1,16.5,16.5,73728,73728,,
+deepseek-v4-flash,pagila,easy_count_actors,easy,aggregation,True,1.000,pass,all rows match,2435,0.056,0.057,1,1,4.51,4.51,16384,16384,,
+deepseek-v4-flash,pagila,easy_count_rentals,easy,aggregation,True,1.000,pass,all rows match,2514,2.257,2.541,1,1,350.56,350.56,1228800,1228800,,
+deepseek-v4-flash,pagila,easy_count_payments,easy,aggregation,True,1.000,pass,all rows match,10254,3.929,3.312,1,1,401.87,401.87,991232,991232,,
+deepseek-v4-flash,pagila,easy_count_categories,easy,aggregation,True,1.000,pass,all rows match,4478,0.023,0.022,1,1,24.14,24.14,8192,8192,,
+deepseek-v4-flash,pagila,easy_count_stores,easy,aggregation,True,1.000,pass,all rows match,2324,0.116,0.114,1,1,10.26,10.26,32768,32768,,
+deepseek-v4-flash,pagila,easy_count_staff,easy,aggregation,True,1.000,pass,all rows match,2321,0.236,0.287,1,1,49.76,49.76,253952,253952,,
+deepseek-v4-flash,pagila,easy_count_cities,easy,aggregation,True,1.000,pass,all rows match,4294,0.088,0.094,1,1,12.51,12.51,40960,40960,,
+deepseek-v4-flash,pagila,easy_count_countries,easy,aggregation,True,1.000,pass,all rows match,3128,0.042,0.045,1,1,2.37,2.37,8192,8192,,
+deepseek-v4-flash,pagila,easy_distinct_ratings,easy,distinct,True,1.000,pass,all rows match,2185,0.44,0.442,5,5,76.55,76.55,524288,524288,24,24
+deepseek-v4-flash,pagila,easy_distinct_rental_rates,easy,distinct,True,1.000,pass,all rows match,2768,0.325,0.404,3,3,76.53,76.53,524288,524288,24,24
+deepseek-v4-flash,pagila,easy_distinct_rental_durations,easy,distinct,True,1.000,pass,all rows match,3021,0.41,0.408,5,5,76.55,76.55,524288,524288,24,24
+deepseek-v4-flash,pagila,easy_films_rated_pg,easy,filter,True,1.000,pass,all rows match,2751,0.328,0.489,194,194,76.5,76.5,524288,524288,,
+deepseek-v4-flash,pagila,easy_films_rated_r,easy,filter,True,1.000,pass,all rows match,2271,0.689,0.577,195,195,76.5,76.5,524288,524288,,
+deepseek-v4-flash,pagila,easy_max_film_length,easy,aggregation,True,1.000,pass,all rows match,2804,0.52,0.383,1,1,76.51,76.51,524288,524288,,
+deepseek-v4-flash,pagila,easy_min_film_length,easy,aggregation,True,1.000,pass,all rows match,2463,0.682,0.619,1,1,76.51,76.51,524288,524288,,
+deepseek-v4-flash,pagila,easy_avg_rental_rate,easy,aggregation,True,1.000,pass,all rows match,2318,0.598,0.393,1,1,76.51,76.51,524288,524288,,
+deepseek-v4-flash,pagila,easy_avg_payment_amount,easy,aggregation,True,1.000,pass,all rows match,3941,6.931,4.385,1,1,803.73,401.87,1982464,991232,,
+deepseek-v4-flash,pagila,easy_max_payment_amount,easy,aggregation,True,1.000,pass,all rows match,6821,8.839,4.348,1,1,803.73,401.87,1982464,991232,,
+deepseek-v4-flash,pagila,easy_total_payment_amount,easy,aggregation,False,0.000,wrong_result,results contain rows that do not match the expected result,7874,8.766,4.344,1,1,803.73,401.87,1982464,991232,,
+deepseek-v4-flash,pagila,easy_long_films_count,easy,aggregation|filter,True,1.000,pass,all rows match,2326,0.207,0.415,1,1,76.61,76.61,524288,524288,,
+deepseek-v4-flash,pagila,easy_active_customers,easy,filter,False,0.000,wrong_result,"row count mismatch: expected 584, got 599",3058,0.132,0.159,599,584,14.99,16.49,73728,73728,,
+deepseek-v4-flash,pagila,easy_budget_films_count,easy,aggregation|filter,True,1.000,pass,all rows match,2663,0.27,0.251,1,1,77.36,77.36,524288,524288,,
+deepseek-v4-flash,pagila,easy_category_names,easy,projection,True,1.000,pass,all rows match,2291,0.018,0.019,16,16,21.3,21.3,8192,8192,,
+deepseek-v4-flash,pagila,easy_country_names,easy,projection,True,1.000,pass,all rows match,2025,0.03,0.051,109,109,2.09,2.09,8192,8192,,
+deepseek-v4-flash,pagila,easy_films_title_starts_a,easy,filter,True,1.000,pass,all rows match,2429,0.2,0.255,46,46,76.5,76.5,524288,524288,,
+deepseek-v4-flash,pagila,easy_distinct_districts,easy,distinct,True,1.000,pass,all rows match,2636,0.275,0.414,378,378,19.32,19.32,65536,65536,45,45
+deepseek-v4-flash,pagila,easy_payments_over_5_count,easy,aggregation|filter,True,1.000,pass,all rows match,4336,2.569,2.599,1,1,351.29,351.29,991232,991232,,
+deepseek-v4-flash,pagila,easy_films_nc17_count,easy,aggregation|filter,True,1.000,pass,all rows match,2731,0.238,0.475,1,1,77.04,77.04,524288,524288,,
+deepseek-v4-flash,pagila,easy_avg_film_length,easy,aggregation,True,1.000,pass,all rows match,2628,0.349,0.357,1,1,76.51,76.51,524288,524288,,
+deepseek-v4-flash,pagila,easy_max_replacement_cost,easy,aggregation,True,1.000,pass,all rows match,2845,0.292,0.32,1,1,76.51,76.51,524288,524288,,
+deepseek-v4-flash,pagila,easy_staff_emails,easy,projection,True,1.000,pass,all rows match,2437,0.3,0.452,1500,1500,46.0,46.0,253952,253952,,
+deepseek-v4-flash,pagila,easy_customers_store_1_count,easy,aggregation|filter,True,1.000,pass,all rows match,2201,0.141,0.142,1,1,17.31,17.31,73728,73728,,
+deepseek-v4-flash,pagila,easy_unreturned_rentals_count,easy,aggregation|filter,True,1.000,pass,all rows match,3152,1.313,1.222,1,1,310.91,310.91,1228800,1228800,,
+deepseek-v4-flash,pagila,easy_distinct_actor_last_names,easy,distinct,True,1.000,pass,all rows match,2737,0.106,0.137,121,121,5.71,5.71,16384,16384,40,40
+deepseek-v4-flash,pagila,easy_films_under_60_min_count,easy,aggregation|filter,True,1.000,pass,all rows match,2214,0.161,0.18,1,1,76.73,76.73,524288,524288,,
+deepseek-v4-flash,pagila,easy_replacement_cost_over_25_count,easy,aggregation|filter,True,1.000,pass,all rows match,2234,0.264,0.322,1,1,77.1,77.1,524288,524288,,
+deepseek-v4-flash,pagila,easy_distinct_customer_active,easy,aggregation|distinct,True,1.000,pass,all rows match,2606,0.2,0.229,1,1,45.63,45.63,73728,73728,25,25
+deepseek-v4-flash,pagila,easy_payments_amount_zero_count,easy,aggregation|filter,False,0.000,wrong_result,results contain rows that do not match the expected result,4942,2.885,1.643,1,1,644.2,321.8,1982464,991232,,
+deepseek-v4-flash,pagila,medium_films_per_category,medium,join|group_by,True,1.000,pass,all rows match,3071,1.258,1.503,16,16,100.31,101.47,114688,114688,40,73
+deepseek-v4-flash,pagila,medium_rentals_per_customer,medium,aggregation|group_by,True,1.000,pass,all rows match,5380,12.681,5.136,599,599,1622.31,396.65,1302528,1228800,761,105
+deepseek-v4-flash,pagila,medium_total_paid_per_customer,medium,aggregation|group_by,False,0.000,wrong_result,results contain rows that do not match the expected result,10705,15.518,6.624,599,599,1027.91,444.48,2056192,991232,297,313
+deepseek-v4-flash,pagila,medium_top5_customers_by_spend,medium,join|group_by|order_by|limit,False,0.000,wrong_result,row 0 differs from the expected result,9967,12.323,7.191,5,5,1008.74,524.34,2056192,1064960,297,297
+deepseek-v4-flash,pagila,medium_revenue_per_category,medium,join|aggregation|group_by,False,0.000,wrong_result,results contain rows that do not match the expected result,17520,21.635,13.678,16,16,3111.17,1881.72,4096000,2580480,755,755
+deepseek-v4-flash,pagila,medium_films_per_actor,medium,join|aggregation|group_by,True,1.000,pass,all rows match,6374,3.785,3.105,200,200,467.02,135.07,163840,262144,,64
+deepseek-v4-flash,pagila,medium_rentals_per_store,medium,join|aggregation|group_by,False,0.000,wrong_result,"row count mismatch: expected 2, got 500",5838,8.039,6.147,500,2,652.28,565.91,1507328,1474560,243,243
+deepseek-v4-flash,pagila,medium_top10_films_by_rentals,medium,join|group_by|order_by|limit,False,0.000,wrong_result,row 2 differs from the expected result,5846,11.916,8.414,10,10,1887.08,726.32,1998848,1998848,1051,243
+deepseek-v4-flash,pagila,medium_avg_amount_per_staff,medium,aggregation|group_by,True,1.000,pass,all rows match,10996,9.329,5.294,2,2,894.6,444.48,1982464,991232,40,40
+deepseek-v4-flash,pagila,medium_payments_by_month_recent_year,medium,aggregation|group_by|date|subquery,True,1.000,pass,all rows match,8864,9.051,12.354,7,7,413.2,808.52,1015808,1982464,385,385
+deepseek-v4-flash,pagila,medium_categories_many_films,medium,join|group_by|having,True,1.000,pass,all rows match,5017,1.38,1.542,16,16,104.29,104.29,114688,114688,73,73
+deepseek-v4-flash,pagila,medium_actors_many_films,medium,join|group_by|having,True,1.000,pass,all rows match,3994,2.341,3.044,56,56,263.14,135.57,155648,262144,32,64
+deepseek-v4-flash,pagila,medium_customers_per_country,medium,join|aggregation|group_by,False,0.000,wrong_result,"row count mismatch: expected 108, got 109",7551,1.595,1.493,109,108,71.4,67.39,188416,188416,32,32
+deepseek-v4-flash,pagila,medium_films_per_language,medium,join|aggregation|group_by,True,1.000,pass,all rows match,5679,1.76,1.203,6,6,160.6,111.97,532480,622592,71,49
+deepseek-v4-flash,pagila,medium_top5_categories_by_revenue,medium,join|aggregation|group_by|order_by|limit,False,0.000,wrong_result,row 0 differs from the expected result,7510,21.522,13.468,5,5,2826.4,1900.51,3424256,2580480,755,755
+deepseek-v4-flash,pagila,medium_avg_length_per_rating,medium,aggregation|group_by,True,1.000,pass,all rows match,2825,0.422,0.406,5,5,79.13,79.06,524288,524288,25,24
+deepseek-v4-flash,pagila,medium_film_count_per_rating,medium,aggregation|group_by,True,1.000,pass,all rows match,2493,0.556,0.483,5,5,79.12,79.05,524288,524288,25,24
+deepseek-v4-flash,pagila,medium_revenue_per_store,medium,join|aggregation|group_by,False,0.000,wrong_result,results contain rows that do not match the expected result,7648,14.046,6.449,2,2,1163.33,554.92,2269184,1245184,75,75
+deepseek-v4-flash,pagila,medium_rentals_per_rating,medium,join|aggregation|group_by,True,1.000,pass,all rows match,10786,11.869,7.273,5,5,1855.5,694.74,1998848,1998848,762,243
+deepseek-v4-flash,pagila,medium_top5_actors_by_film_count,medium,join|group_by|order_by|limit,True,1.000,pass,all rows match in order,3095,2.373,2.853,5,5,263.78,138.4,155648,262144,32,64
+deepseek-v4-flash,pagila,medium_payments_per_year,medium,aggregation|group_by|date,True,1.000,pass,all rows match,5611,6.639,7.644,1,1,492.75,484.6,991232,991232,40,40
+deepseek-v4-flash,pagila,medium_customers_per_store,medium,aggregation|group_by,True,1.000,pass,all rows match,2998,0.183,0.177,2,2,18.02,18.0,73728,73728,25,24
+deepseek-v4-flash,pagila,medium_avg_rental_rate_per_category,medium,join|aggregation|group_by,True,1.000,pass,all rows match,3500,2.191,2.319,16,16,193.55,197.03,638976,638976,51,73
+deepseek-v4-flash,pagila,medium_film_count_per_release_year,medium,aggregation|group_by,True,1.000,pass,all rows match,2772,0.209,0.233,19,19,79.64,79.19,524288,524288,25,24
+deepseek-v4-flash,pagila,medium_rentals_per_staff,medium,aggregation|group_by,True,1.000,pass,all rows match,2711,3.766,4.165,2,2,390.69,390.68,1228800,1228800,25,24
+deepseek-v4-flash,pagila,medium_customers_min_30_rentals,medium,aggregation|group_by|having,True,1.000,pass,all rows match,3638,4.438,5.354,178,178,398.15,398.15,1228800,1228800,105,105
+deepseek-v4-flash,pagila,medium_top10_cities_by_customers,medium,join|group_by|order_by|limit,True,1.000,pass,all rows match in order,3832,0.933,1.002,10,10,80.18,80.18,180224,180224,105,105
+deepseek-v4-flash,pagila,medium_films_with_category,medium,join|projection,True,1.000,pass,all rows match,2930,4.148,2.2,2367,2367,309.64,171.07,638976,638976,194,60
+deepseek-v4-flash,pagila,medium_distinct_films_rented_per_category,medium,join|aggregation|distinct|group_by,True,1.000,pass,all rows match,14066,14.285,17.708,16,16,4297.67,4254.62,1589248,1589248,2426,2798
+deepseek-v4-flash,pagila,medium_total_revenue_per_customer_named,medium,join|aggregation|group_by,True,1.000,pass,all rows match,7750,9.959,11.639,599,599,543.5,514.37,1064960,1064960,297,297
+deepseek-v4-flash,pagila,medium_avg_payment_per_rating,medium,join|aggregation|group_by,False,0.000,wrong_result,results contain rows that do not match the expected result,11266,15.967,10.809,5,5,1784.79,1299.22,3833856,2990080,755,755
+deepseek-v4-flash,pagila,medium_cities_per_country,medium,join|aggregation|group_by,True,1.000,pass,all rows match,5126,0.763,0.484,109,109,24.15,20.18,49152,49152,29,24
+deepseek-v4-flash,pagila,medium_inventory_per_store,medium,aggregation|group_by,True,1.000,pass,all rows match,2626,3.037,1.259,2,2,388.75,98.73,245760,245760,300,24
+deepseek-v4-flash,pagila,medium_films_per_actor_named_filter,medium,join|filter,True,1.000,pass,all rows match,3860,0.064,0.07,19,19,19.29,19.29,507904,507904,,
+deepseek-v4-flash,pagila,medium_revenue_per_staff,medium,join|aggregation|group_by,False,0.000,wrong_result,"row count mismatch: expected 2, got 1500",6350,12.701,8.018,1500,2,1064.01,567.73,2088960,1245184,833,92
+deepseek-v4-flash,pagila,medium_categories_avg_length_over_120,medium,join|aggregation|group_by|having,True,1.000,pass,all rows match,4697,2.158,2.235,1,1,188.1,199.85,638976,638976,48,73
+deepseek-v4-flash,pagila,medium_top5_films_by_revenue,medium,join|aggregation|group_by|order_by|limit,False,0.000,wrong_result,row 0 differs from the expected result,8325,17.379,11.813,5,5,1813.78,1328.28,3833856,2990080,755,755
+deepseek-v4-flash,pagila,medium_count_rentals_per_film,medium,join|aggregation|group_by,False,0.000,wrong_result,"row count mismatch: expected 958, got 1000",5340,12.064,9.476,1000,958,1917.78,704.69,1998848,1998848,1053,243
+deepseek-v4-flash,pagila,medium_payments_above_avg_count,medium,subquery|aggregation,False,0.000,wrong_result,results contain rows that do not match the expected result,4008,14.056,5.893,1,1,2515.63,763.61,1982464,1982464,,
+deepseek-v4-flash,pagila,medium_total_revenue_per_country,medium,join|aggregation|group_by,False,0.000,wrong_result,results contain rows that do not match the expected result,7794,17.222,9.342,108,108,1297.36,680.39,2170880,1179648,80,80
+deepseek-v4-flash,pagila,hard_customers_above_avg_spend,hard,cte|subquery|aggregation,False,0.000,wrong_result,"row count mismatch: expected 285, got 282",8823,5.548,3.236,282,285,834.99,453.49,1835008,991232,313,313
+deepseek-v4-flash,pagila,hard_top_film_per_category_by_revenue,hard,cte|window|join|aggregation,False,0.000,wrong_result,results contain rows that do not match the expected result,20566,30.834,13.435,16,16,15837.84,4053.0,3620864,3358720,755,1809
+deepseek-v4-flash,pagila,hard_films_above_category_avg_rate,hard,correlated_subquery|join|filter,True,1.000,pass,all rows match,3857,1.089,360.647,1138,1138,277.93,250.85,1261568,1493696512,66,66
+deepseek-v4-flash,pagila,hard_customer_with_most_rentals,hard,join|group_by|order_by|limit,True,1.000,pass,all rows match,3740,6.788,7.529,1,1,464.54,464.54,1302528,1302528,105,105
+deepseek-v4-flash,pagila,hard_films_never_rented,hard,subquery|anti_join,True,1.000,pass,all rows match,6665,6.468,7.794,42,42,766.74,766.74,1998848,1998848,693,693
+deepseek-v4-flash,pagila,hard_films_not_in_inventory,hard,join|anti_join,False,0.000,no_sql,model produced no SQL,2592,,,,,,,,,,
+deepseek-v4-flash,pagila,hard_categories_above_avg_film_count,hard,cte|subquery|join,True,1.000,pass,all rows match,5501,3.33,0.591,9,9,450.22,74.3,221184,253952,175,24
+deepseek-v4-flash,pagila,hard_percentage_films_rated_r,hard,aggregation|conditional,False,0.000,wrong_result,results contain rows that do not match the expected result,2818,0.309,0.403,1,1,81.52,81.52,524288,524288,,
+deepseek-v4-flash,pagila,hard_revenue_share_per_category,hard,window|join|aggregation,False,0.000,wrong_result,results contain rows that do not match the expected result,19186,26.833,12.885,16,16,4441.37,1901.5,3948544,2580480,755,755
+deepseek-v4-flash,pagila,hard_second_most_rented_film,hard,join|group_by|order_by|limit|offset,True,1.000,pass,all rows match,6612,8.232,9.494,1,1,714.69,714.69,1998848,1998848,243,243
+deepseek-v4-flash,pagila,hard_customers_above_avg_rental_count,hard,cte|subquery|aggregation,True,1.000,pass,all rows match,4181,3.351,2.916,296,296,439.25,425.12,1228800,1228800,105,105
+deepseek-v4-flash,pagila,hard_avg_rental_duration_days_per_film,hard,join|aggregation|date|group_by,True,1.000,pass,all rows match,5719,13.33,18.647,958,958,876.59,824.26,1998848,1998848,577,577
+deepseek-v4-flash,pagila,hard_staff_above_avg_revenue,hard,cte|subquery|join|aggregation,True,1.000,pass,all rows match,7296,6.352,6.012,1,1,522.07,517.88,1245184,1245184,40,40
+deepseek-v4-flash,pagila,hard_top5_customers_by_rentals,hard,join|group_by|order_by|limit,False,0.000,wrong_result,row 2 differs from the expected result,3244,10.983,5.827,5,5,1632.27,471.51,1302528,1302528,1023,105
+deepseek-v4-flash,pagila,hard_percentage_unreturned_rentals,hard,aggregation|conditional,True,1.000,pass,all rows match,3410,2.894,2.985,1,1,390.68,390.68,1228800,1228800,,
+deepseek-v4-flash,pagila,hard_avg_payment_per_customer_country,hard,cte|join|aggregation|group_by,False,0.000,wrong_result,results contain rows that do not match the expected result,19240,9.953,6.367,108,108,964.17,510.46,2170880,1179648,313,313
+deepseek-v4-flash,pagila,hard_highest_revenue_category,hard,join|aggregation|group_by|order_by|limit,True,1.000,pass,all rows match,9392,13.769,14.659,1,1,1944.33,1887.38,3104768,2580480,755,755
+deepseek-v4-flash,pagila,hard_actors_in_category_documentary,hard,join|distinct|filter,True,1.000,pass,all rows match,3348,1.532,1.622,198,198,81.16,81.16,8683520,8683520,48,48
+deepseek-v4-flash,pagila,hard_top3_countries_by_revenue,hard,join|aggregation|group_by|order_by|limit,False,0.000,wrong_result,row 0 differs from the expected result,6749,18.653,10.64,3,3,1294.82,681.81,2170880,1179648,80,80
+deepseek-v4-flash,pagila,hard_films_above_avg_rental_rate,hard,subquery|filter,True,1.000,pass,all rows match,3062,0.679,1.119,659,659,153.01,153.01,1048576,1048576,,
+deepseek-v4-flash,pagila,hard_monthly_revenue_recent_year,hard,aggregation|group_by|date|subquery,False,0.000,wrong_result,results contain rows that do not match the expected result,11983,20.664,11.071,7,7,2417.73,808.72,1982464,1982464,1771,886
+deepseek-v4-flash,pagila,hard_top_actor_per_category,hard,cte|window|join|aggregation,False,0.000,wrong_result,results contain rows that do not match the expected result,4505,13.088,5.539,16,16,2486.87,766.64,376832,376832,1046,369
+deepseek-v4-flash,pagila,hard_customers_spend_over_150,hard,join|aggregation|group_by|having,False,0.000,wrong_result,"row count mismatch: expected 46, got 561",4240,12.673,7.386,561,46,1008.42,515.87,2056192,1064960,297,297
+deepseek-v4-flash,pagila,hard_revenue_rank_per_store,hard,join|aggregation|group_by|order_by,False,0.000,wrong_result,"row count mismatch: expected 2, got 500",14875,15.116,7.261,500,2,1086.35,577.22,2121728,1245184,297,75
+deepseek-v4-flash,pagila,hard_films_in_both_stores,hard,join|group_by|having|distinct,True,1.000,pass,all rows match,4921,3.392,4.03,563,563,357.54,499.81,663552,770048,60,383
+deepseek-v4-flash,pagila,hard_avg_films_per_actor,hard,subquery|aggregation,True,1.000,pass,all rows match,7915,2.471,1.425,1,1,137.58,116.44,262144,245760,48,48
+deepseek-v4-flash,pagila,hard_most_popular_category_per_store,hard,cte|window|join|aggregation,False,0.000,wrong_result,"row count mismatch: expected 2, got 500",13690,20.531,10.113,500,2,4416.03,1326.48,2195456,1613824,2723,261
+deepseek-v4-flash,pagila,hard_customers_above_median_proxy,hard,cte|subquery|aggregation,True,1.000,pass,all rows match,6124,5.067,5.311,296,296,462.25,425.12,1302528,1228800,105,105
+deepseek-v4-flash,pagila,hard_revenue_per_rating_share,hard,window|join|aggregation,False,0.000,wrong_result,results contain rows that do not match the expected result,10793,17.405,11.312,5,5,1867.98,1299.31,3981312,2990080,755,755
+deepseek-v4-flash,pagila,hard_longest_film_per_category,hard,cte|window|join,False,0.000,wrong_result,results contain rows that do not match the expected result,8722,3.47,3.163,16,16,386.81,380.65,638976,638976,222,213
+deepseek-v4-flash,pagila,hard_repeat_customers_count,hard,subquery|group_by|having|aggregation,True,1.000,pass,all rows match,5476,9.921,4.314,1,1,1561.42,400.66,1228800,1228800,761,105
+deepseek-v4-flash,pagila,hard_films_with_above_avg_actor_count,hard,cte|subquery|join,True,1.000,pass,all rows match,6242,4.946,3.098,456,456,295.12,256.64,770048,770048,193,129
+deepseek-v4-flash,pagila,hard_top_spending_customer_per_country,hard,cte|window|join|aggregation,True,1.000,pass,all rows match,8583,11.798,13.118,108,108,2763.01,2722.88,1179648,1179648,1041,1041
+deepseek-v4-flash,pagila,hard_film_count_by_length_band,hard,conditional|aggregation|group_by,True,1.000,pass,all rows match,4489,0.596,0.538,3,3,94.29,86.1,524288,524288,40,40
+deepseek-v4-flash,pagila,hard_actors_never_in_r_film,hard,correlated_subquery|anti_join|filter,True,1.000,pass,all rows match,4816,1.501,1.588,1,1,196.53,196.51,786432,786432,53,53
+deepseek-v4-flash,pagila,hard_avg_payment_per_month_recent_year,hard,aggregation|group_by|date|subquery,True,1.000,pass,all rows match,18193,13.283,12.574,7,7,853.38,808.72,1982464,1982464,886,886
+deepseek-v4-flash,pagila,hard_top5_films_by_actor_count,hard,join|group_by|order_by|limit,False,0.000,wrong_result,row 1 differs from the expected result,3181,5.548,3.659,5,5,592.16,239.45,770048,770048,420,193
+deepseek-v4-flash,pagila,hard_category_revenue_rank,hard,cte|window|join,False,0.000,wrong_result,results contain rows that do not match the expected result,16793,23.686,14.043,16,16,3128.12,1970.1,4096000,2580480,755,755
+deepseek-v4-flash,pagila,hard_actor_pair_most_films,hard,self_join|group_by|order_by|limit,True,1.000,pass,all rows match,7765,13.512,15.499,1,1,943.41,943.41,355450880,355450880,1169,1169
+deepseek-v4-flash,pagila,hard_customers_many_categories,hard,join|aggregation|distinct|group_by|having,True,1.000,pass,all rows match,4509,19.351,27.728,599,599,4327.22,4209.15,2113536,1581056,2426,2426
+deepseek-v4-flash,pagila,easy_min_payment_amount,easy,aggregation,True,1.000,pass,all rows match,4405,9.828,3.982,1,1,803.73,401.87,1982464,991232,,
+deepseek-v4-flash,pagila,easy_min_replacement_cost,easy,aggregation,True,1.000,pass,all rows match,2634,0.545,0.639,1,1,76.51,76.51,524288,524288,,
+deepseek-v4-flash,pagila,easy_films_rated_g,easy,filter|aggregation,True,1.000,pass,all rows match,2502,0.505,0.573,1,1,76.95,76.95,524288,524288,,
+deepseek-v4-flash,pagila,easy_inactive_customers,easy,filter|aggregation,True,1.000,pass,all rows match,2528,0.12,0.121,1,1,16.54,16.54,73728,73728,,
+deepseek-v4-flash,pagila,easy_returned_rentals_count,easy,filter|aggregation,True,1.000,pass,all rows match,2354,4.163,4.085,1,1,350.1,350.1,1228800,1228800,,
+deepseek-v4-flash,pagila,easy_customers_store_2_count,easy,filter|aggregation,True,1.000,pass,all rows match,2405,0.154,0.155,1,1,17.18,17.18,73728,73728,,
+deepseek-v4-flash,pagila,easy_count_languages,easy,aggregation,True,1.000,pass,all rows match,3044,0.035,0.027,1,1,18.14,18.14,8192,8192,,
+deepseek-v4-flash,pagila,easy_actors_lastname_s,easy,filter|aggregation,True,1.000,pass,all rows match,2125,0.053,0.111,1,1,4.53,4.53,16384,16384,,
+deepseek-v4-flash,pagila,easy_films_length_90_120,easy,filter|aggregation,True,1.000,pass,all rows match,2800,0.259,0.32,1,1,79.58,79.58,524288,524288,,
+deepseek-v4-flash,pagila,easy_avg_replacement_cost,easy,aggregation,True,1.000,pass,all rows match,3099,0.378,0.394,1,1,76.51,76.51,524288,524288,,
+deepseek-v4-flash,pagila,medium_min_rental_rate_per_category,medium,join|group_by|aggregation,True,1.000,pass,all rows match,6126,2.667,3.037,16,16,254.33,194.2,638976,638976,73,73
+deepseek-v4-flash,pagila,medium_customers_per_city,medium,join|group_by|aggregation,False,0.000,wrong_result,"row count mismatch: expected 597, got 600",10618,1.681,1.119,600,597,125.79,67.21,180224,180224,51,105
+deepseek-v4-flash,pagila,medium_max_payment_per_customer,medium,group_by|aggregation,True,1.000,pass,all rows match,4722,12.485,7.527,599,599,894.1,443.98,1982464,991232,121,121
+deepseek-v4-flash,pagila,medium_bottom5_films_by_rentals,medium,join|group_by|order_by|limit,False,0.000,wrong_result,results contain rows that do not match the expected result,6685,11.278,8.539,5,5,1882.07,721.31,1998848,1998848,1053,243
+deepseek-v4-flash,pagila,medium_bottom5_categories_by_revenue,medium,join|group_by|order_by|limit,False,0.000,wrong_result,results contain rows that do not match the expected result,6220,12.704,16.308,5,5,3036.46,1900.51,8683520,2580480,755,755
+deepseek-v4-flash,pagila,medium_avg_payment_per_customer,medium,group_by|aggregation,True,1.000,pass,all rows match,6755,12.47,7.672,599,599,894.6,444.48,1982464,991232,313,313
+deepseek-v4-flash,pagila,medium_avg_replacement_cost_per_category,medium,join|group_by|aggregation,True,1.000,pass,all rows match,3311,2.549,2.846,16,16,257.15,197.03,638976,638976,73,73
+deepseek-v4-flash,pagila,medium_rentals_per_category,medium,join|group_by|aggregation,True,1.000,pass,all rows match,12162,11.164,12.3,16,16,1407.61,1274.25,2113536,1589248,243,243
+deepseek-v4-flash,pagila,medium_payments_count_per_staff,medium,group_by|aggregation,False,0.000,wrong_result,"row count mismatch: expected 2, got 1500",20916,9.681,5.285,1500,2,949.13,443.98,2031616,991232,40,40
+deepseek-v4-flash,pagila,medium_longest_film_per_rating,medium,group_by|aggregation,True,1.000,pass,all rows match,3050,0.481,0.464,5,5,79.12,79.05,524288,524288,25,24
+deepseek-v4-flash,pagila,hard_lowest_revenue_category,hard,join|group_by|order_by|limit,True,1.000,pass,all rows match,8700,13.626,14.513,1,1,1960.6,1887.38,3104768,2580480,755,755
+deepseek-v4-flash,pagila,hard_shortest_film_per_category,hard,cte|window|join,False,0.000,wrong_result,"row count mismatch: expected 16, got 23",5078,4.87,3.347,23,16,226.31,386.57,58916864,638976,48,211
+deepseek-v4-flash,pagila,hard_running_total_monthly_payments,hard,cte|window|date,False,0.000,wrong_result,results contain rows that do not match the expected result,29972,22.391,9.755,7,7,2271.19,809.94,1982464,1982464,1771,886
+deepseek-v4-flash,pagila,hard_rank_customers_by_spend,hard,cte|window|aggregation,False,0.000,wrong_result,results contain rows that do not match the expected result,13038,13.971,6.806,599,599,995.18,455.62,1908736,991232,297,313
+deepseek-v4-flash,pagila,hard_films_below_category_avg_rate,hard,correlated_subquery|join|filter,True,1.000,pass,all rows match,4020,335.77,346.269,1133,1133,250.85,250.85,1493696512,1493696512,66,66
+deepseek-v4-flash,pagila,hard_pct_revenue_per_store,hard,cte|window|join,False,0.000,wrong_result,"row count mismatch: expected 2, got 500",13217,1.992,15.882,500,2,158.15,1170.42,327680,2465792,32,755
+deepseek-v4-flash,pagila,hard_top2_films_per_category_by_rentals,hard,cte|window|join,True,1.000,pass,all rows match,13067,11.123,13.407,32,32,4581.56,6313.47,2113536,2113536,1041,1809
+deepseek-v4-flash,pagila,hard_customers_below_avg_spend,hard,cte|subquery|aggregation,False,0.000,wrong_result,"row count mismatch: expected 314, got 317",5438,13.154,4.593,317,314,969.03,453.49,1908736,991232,297,313
+deepseek-v4-flash,pagila,hard_month_over_month_payments,hard,cte|window|date,False,0.000,wrong_result,results contain rows that do not match the expected result,13059,8.275,14.08,7,7,410.49,809.94,1015808,1982464,886,886
+deepseek-v4-flash,pagila,hard_least_rented_film,hard,join|group_by|order_by|limit,False,0.000,wrong_result,results contain rows that do not match the expected result,9847,7.364,8.882,1,1,709.69,709.69,1998848,1998848,243,243

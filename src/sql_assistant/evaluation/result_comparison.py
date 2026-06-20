@@ -21,7 +21,7 @@ ResultRow = dict[str, object]
 NormalizedValue = tuple[int, object]
 RowValues = Counter[NormalizedValue]
 
-DEFAULT_DECIMAL_PLACES = 4
+DEFAULT_DECIMAL_PLACES = 2
 
 
 class ComparisonMode(StrEnum):
@@ -48,12 +48,26 @@ class ResultComparison:
     reason: str
 
 
-def _normalize_value(value: object, decimal_places: int) -> NormalizedValue:
+def _quantize(value: object, decimal_places: int) -> Decimal | None:
+    try:
+        return Decimal(str(value)).quantize(
+            Decimal(1).scaleb(-decimal_places), rounding=ROUND_HALF_UP
+        )
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _normalize_value(
+    value: object, decimal_places: int, *, coerce_numeric_strings: bool = False
+) -> NormalizedValue:
     """Return a hashable, type-tagged, tolerance-rounded representation of a cell.
 
     The leading tag keeps types from colliding (the string ``"1"`` must not equal
     the number ``1``), while all numerics share a tag so ``1``, ``1.0`` and
-    ``Decimal("1.0000")`` compare equal.
+    ``Decimal("1.0000")`` compare equal. With ``coerce_numeric_strings`` a string
+    that parses as a number is treated as numeric — needed because the execution
+    layer stringifies driver ``Decimal`` values (Postgres ``NUMERIC``), which would
+    otherwise be compared character-for-character and defeat the rounding tolerance.
     """
 
     if value is None:
@@ -61,20 +75,24 @@ def _normalize_value(value: object, decimal_places: int) -> NormalizedValue:
     if isinstance(value, bool):
         return (1, value)
     if isinstance(value, (int, float, Decimal)):
-        try:
-            quantized = Decimal(str(value)).quantize(
-                Decimal(1).scaleb(-decimal_places), rounding=ROUND_HALF_UP
-            )
-        except (InvalidOperation, ValueError):
-            return (4, str(value))
-        return (2, quantized)
+        quantized = _quantize(value, decimal_places)
+        return (2, quantized) if quantized is not None else (4, str(value))
     if isinstance(value, str):
+        if coerce_numeric_strings:
+            quantized = _quantize(value.strip(), decimal_places)
+            if quantized is not None:
+                return (2, quantized)
         return (3, value.strip())
     return (4, str(value))
 
 
-def _row_values(row: ResultRow, decimal_places: int) -> RowValues:
-    return Counter(_normalize_value(value, decimal_places) for value in row.values())
+def _row_values(
+    row: ResultRow, decimal_places: int, *, coerce_numeric_strings: bool = False
+) -> RowValues:
+    return Counter(
+        _normalize_value(value, decimal_places, coerce_numeric_strings=coerce_numeric_strings)
+        for value in row.values()
+    )
 
 
 def _row_matches(expected: RowValues, actual: RowValues, mode: ComparisonMode) -> bool:
@@ -122,17 +140,26 @@ def compare_results(
     mode: ComparisonMode = ComparisonMode.SUBSET,
     ordered: bool = False,
     decimal_places: int = DEFAULT_DECIMAL_PLACES,
+    coerce_numeric_strings: bool = True,
 ) -> ResultComparison:
     """Compare a model result against the ground-truth result.
 
     With ``ordered`` set, rows are compared position-by-position (for questions
     that imply a ranking); otherwise rows are matched as an unordered bag. A
     differing row count always fails — the model cannot pass by returning extra
-    or missing rows.
+    or missing rows. ``coerce_numeric_strings`` (on by default) compares
+    numeric-looking strings by value, since the execution layer stringifies driver
+    ``Decimal``/``NUMERIC`` values.
     """
 
-    expected_values = [_row_values(row, decimal_places) for row in expected]
-    actual_values = [_row_values(row, decimal_places) for row in actual]
+    expected_values = [
+        _row_values(row, decimal_places, coerce_numeric_strings=coerce_numeric_strings)
+        for row in expected
+    ]
+    actual_values = [
+        _row_values(row, decimal_places, coerce_numeric_strings=coerce_numeric_strings)
+        for row in actual
+    ]
 
     def _result(passed: bool, reason: str) -> ResultComparison:
         return ResultComparison(

@@ -99,6 +99,95 @@ def test_discover_database_schema_returns_tables_columns_and_keys(
     assert orders.indexes[0].column_names == ["customer_id"]
 
 
+def test_discover_samples_low_cardinality_column_values(
+    tmp_path: Path,
+    session: Session,
+    settings: Settings,
+) -> None:
+    target_database_path = tmp_path / "sampled.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE products (
+                    id INTEGER PRIMARY KEY,
+                    sku TEXT UNIQUE,
+                    status TEXT,
+                    discontinued INTEGER,
+                    name TEXT,
+                    api_token TEXT
+                )
+                """
+            )
+        )
+        for index in range(40):
+            connection.execute(
+                text(
+                    "INSERT INTO products (sku, status, discontinued, name, api_token) "
+                    "VALUES (:sku, :status, :disc, :name, :tok)"
+                ),
+                {
+                    "sku": f"SKU-{index}",
+                    "status": "active" if index % 2 == 0 else "archived",
+                    "disc": index % 2,
+                    "name": f"Product number {index}",
+                    "tok": "tok-a" if index % 2 == 0 else "tok-b",
+                },
+            )
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Sampled SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    schema = discover_database_schema(database_connection, settings)
+    columns = {column.name: column for column in schema.tables[0].columns}
+
+    # Low-cardinality categorical/flag columns get their real domain...
+    assert set(columns["status"].sample_values) == {"active", "archived"}
+    assert set(columns["discontinued"].sample_values) == {"0", "1"}
+    # ...while ids (PK), unique columns, and high-cardinality text are skipped.
+    assert columns["id"].sample_values == []
+    assert columns["sku"].sample_values == []
+    assert columns["name"].sample_values == []
+    # ...and a sensitively-named column is skipped even though it is low-cardinality.
+    assert columns["api_token"].sample_values == []
+
+
+def test_value_sampling_can_be_disabled_by_settings(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    target_database_path = tmp_path / "nosample.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE t (id INTEGER PRIMARY KEY, status TEXT)"))
+        connection.execute(text("INSERT INTO t (status) VALUES ('a'), ('b'), ('a')"))
+
+    settings = Settings(fernet_key="test-fernet-key", schema_value_sampling_enabled=False)
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="No-sample SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    schema = discover_database_schema(database_connection, settings)
+    columns = {column.name: column for column in schema.tables[0].columns}
+    assert columns["status"].sample_values == []
+
+
 def test_try_discover_database_schema_returns_failure_for_unsupported_provider(
     session: Session,
     settings: Settings,

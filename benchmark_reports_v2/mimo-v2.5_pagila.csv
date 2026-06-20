@@ -1,0 +1,151 @@
+model,dataset,case_id,difficulty,tags,passed,pass_rate,outcome,reason,latency_ms,model_exec_ms,gold_exec_ms,model_rows,gold_rows,model_cost,gold_cost,model_buffer_bytes,gold_buffer_bytes,model_peak_kb,gold_peak_kb
+mimo-v2.5,pagila,easy_count_films,easy,aggregation,True,1.000,pass,all rows match,6174,0.216,0.253,1,1,76.51,76.51,524288,524288,,
+mimo-v2.5,pagila,easy_count_customers,easy,aggregation,False,0.000,pipeline_error,pipeline raised TokenError,5268,,,,,,,,,,
+mimo-v2.5,pagila,easy_count_actors,easy,aggregation,True,1.000,pass,all rows match,2852,0.058,0.107,1,1,4.51,4.51,16384,16384,,
+mimo-v2.5,pagila,easy_count_rentals,easy,aggregation,True,1.000,pass,all rows match,2456,1.631,1.671,1,1,350.56,350.56,1228800,1228800,,
+mimo-v2.5,pagila,easy_count_payments,easy,aggregation,True,1.000,pass,all rows match,3205,3.918,3.615,1,1,401.87,401.87,991232,991232,,
+mimo-v2.5,pagila,easy_count_categories,easy,aggregation,True,1.000,pass,all rows match,2664,0.031,0.054,1,1,24.14,24.14,8192,8192,,
+mimo-v2.5,pagila,easy_count_stores,easy,aggregation,True,1.000,pass,all rows match,5330,0.133,0.132,1,1,10.26,10.26,32768,32768,,
+mimo-v2.5,pagila,easy_count_staff,easy,aggregation,True,1.000,pass,all rows match,3652,0.384,0.25,1,1,49.76,49.76,253952,253952,,
+mimo-v2.5,pagila,easy_count_cities,easy,aggregation,True,1.000,pass,all rows match,3524,0.223,0.111,1,1,12.51,12.51,40960,40960,,
+mimo-v2.5,pagila,easy_count_countries,easy,aggregation,True,1.000,pass,all rows match,2715,0.114,0.069,1,1,6.33,2.37,8192,8192,25,
+mimo-v2.5,pagila,easy_distinct_ratings,easy,distinct,True,1.000,pass,all rows match,2842,0.558,0.49,5,5,76.55,76.55,524288,524288,24,24
+mimo-v2.5,pagila,easy_distinct_rental_rates,easy,distinct,True,1.000,pass,all rows match,3420,0.728,0.79,3,3,76.53,76.53,524288,524288,24,24
+mimo-v2.5,pagila,easy_distinct_rental_durations,easy,distinct,True,1.000,pass,all rows match,3534,0.537,0.735,5,5,76.55,76.55,524288,524288,24,24
+mimo-v2.5,pagila,easy_films_rated_pg,easy,filter,True,1.000,pass,all rows match,3704,0.539,0.49,194,194,76.5,76.5,524288,524288,,
+mimo-v2.5,pagila,easy_films_rated_r,easy,filter,True,1.000,pass,all rows match,3866,0.336,0.405,195,195,76.5,76.5,524288,524288,,
+mimo-v2.5,pagila,easy_max_film_length,easy,aggregation,True,1.000,pass,all rows match,4018,0.72,0.494,1,1,76.51,76.51,524288,524288,,
+mimo-v2.5,pagila,easy_min_film_length,easy,aggregation,True,1.000,pass,all rows match,3226,0.716,0.353,1,1,76.51,76.51,524288,524288,,
+mimo-v2.5,pagila,easy_avg_rental_rate,easy,aggregation,True,1.000,pass,all rows match,4105,0.588,0.728,1,1,76.51,76.51,524288,524288,,
+mimo-v2.5,pagila,easy_avg_payment_amount,easy,aggregation,True,1.000,pass,all rows match,3321,4.49,4.99,1,1,401.87,401.87,991232,991232,,
+mimo-v2.5,pagila,easy_max_payment_amount,easy,aggregation,True,1.000,pass,all rows match,5297,4.838,4.54,1,1,401.87,401.87,991232,991232,,
+mimo-v2.5,pagila,easy_total_payment_amount,easy,aggregation,False,0.000,wrong_result,"row count mismatch: expected 1, got 8",6589,7.724,5.052,8,1,723.61,401.87,1982464,991232,,
+mimo-v2.5,pagila,easy_long_films_count,easy,aggregation|filter,True,1.000,pass,all rows match,3059,0.454,0.593,1,1,76.61,76.61,524288,524288,,
+mimo-v2.5,pagila,easy_active_customers,easy,filter,False,0.000,wrong_result,"row count mismatch: expected 584, got 599",4014,0.2,0.173,599,584,14.99,16.49,73728,73728,,
+mimo-v2.5,pagila,easy_budget_films_count,easy,aggregation|filter,True,1.000,pass,all rows match,3515,0.517,0.535,1,1,77.36,77.36,524288,524288,,
+mimo-v2.5,pagila,easy_category_names,easy,projection,True,1.000,pass,all rows match,4177,0.025,0.023,16,16,21.3,21.3,8192,8192,,
+mimo-v2.5,pagila,easy_country_names,easy,projection,True,1.000,pass,all rows match,5172,0.034,0.046,109,109,2.09,2.09,8192,8192,,
+mimo-v2.5,pagila,easy_films_title_starts_a,easy,filter,True,1.000,pass,all rows match,6471,0.349,0.266,46,46,76.5,76.5,524288,524288,,
+mimo-v2.5,pagila,easy_distinct_districts,easy,distinct,True,1.000,pass,all rows match,4714,0.341,0.453,378,378,19.32,19.32,65536,65536,45,45
+mimo-v2.5,pagila,easy_payments_over_5_count,easy,aggregation|filter,True,1.000,pass,all rows match,3890,1.549,1.442,1,1,351.29,351.29,991232,991232,,
+mimo-v2.5,pagila,easy_films_nc17_count,easy,aggregation|filter,True,1.000,pass,all rows match,5784,0.518,0.502,1,1,77.04,77.04,524288,524288,,
+mimo-v2.5,pagila,easy_avg_film_length,easy,aggregation,True,1.000,pass,all rows match,3039,0.57,0.402,1,1,76.51,76.51,524288,524288,,
+mimo-v2.5,pagila,easy_max_replacement_cost,easy,aggregation,True,1.000,pass,all rows match,3923,0.429,0.418,1,1,76.51,76.51,524288,524288,,
+mimo-v2.5,pagila,easy_staff_emails,easy,projection,True,1.000,pass,all rows match,3384,0.376,0.234,1500,1500,46.0,46.0,253952,253952,,
+mimo-v2.5,pagila,easy_customers_store_1_count,easy,aggregation|filter,True,1.000,pass,all rows match,2629,0.147,0.16,1,1,17.31,17.31,73728,73728,,
+mimo-v2.5,pagila,easy_unreturned_rentals_count,easy,aggregation|filter,True,1.000,pass,all rows match,5540,1.543,1.083,1,1,310.91,310.91,1228800,1228800,,
+mimo-v2.5,pagila,easy_distinct_actor_last_names,easy,distinct,True,1.000,pass,all rows match,3007,0.104,0.149,121,121,5.71,5.71,16384,16384,40,40
+mimo-v2.5,pagila,easy_films_under_60_min_count,easy,aggregation|filter,True,1.000,pass,all rows match,3242,0.367,0.336,1,1,76.73,76.73,524288,524288,,
+mimo-v2.5,pagila,easy_replacement_cost_over_25_count,easy,aggregation|filter,True,1.000,pass,all rows match,2982,0.618,0.779,1,1,77.1,77.1,524288,524288,,
+mimo-v2.5,pagila,easy_distinct_customer_active,easy,aggregation|distinct,True,1.000,pass,all rows match,3283,0.203,0.218,1,1,45.63,45.63,73728,73728,25,25
+mimo-v2.5,pagila,easy_payments_amount_zero_count,easy,aggregation|filter,True,1.000,pass,all rows match,3047,1.823,1.818,1,1,321.8,321.8,991232,991232,,
+mimo-v2.5,pagila,medium_films_per_category,medium,join|group_by,True,1.000,pass,all rows match,5352,1.238,1.191,16,16,100.31,101.47,114688,114688,40,73
+mimo-v2.5,pagila,medium_rentals_per_customer,medium,aggregation|group_by,True,1.000,pass,all rows match,3097,5.05,5.272,599,599,396.65,396.65,1228800,1228800,105,105
+mimo-v2.5,pagila,medium_total_paid_per_customer,medium,aggregation|group_by,True,1.000,pass,all rows match,3850,7.712,7.986,599,599,444.48,444.48,991232,991232,313,313
+mimo-v2.5,pagila,medium_top5_customers_by_spend,medium,join|group_by|order_by|limit,True,1.000,pass,all rows match in order,4550,7.524,9.003,5,5,524.34,524.34,1064960,1064960,297,297
+mimo-v2.5,pagila,medium_revenue_per_category,medium,join|aggregation|group_by,True,1.000,pass,all rows match,8686,13.056,14.01,16,16,1870.1,1881.72,2580480,2580480,755,755
+mimo-v2.5,pagila,medium_films_per_actor,medium,join|aggregation|group_by,True,1.000,pass,all rows match,6337,2.933,2.823,200,200,143.21,135.07,262144,262144,64,64
+mimo-v2.5,pagila,medium_rentals_per_store,medium,join|aggregation|group_by,True,1.000,pass,all rows match,7944,6.26,7.626,2,2,565.93,565.91,1474560,1474560,243,243
+mimo-v2.5,pagila,medium_top10_films_by_rentals,medium,join|group_by|order_by|limit,True,1.000,pass,all rows match in order,4396,8.226,10.065,10,10,726.32,726.32,1998848,1998848,243,243
+mimo-v2.5,pagila,medium_avg_amount_per_staff,medium,aggregation|group_by,True,1.000,pass,all rows match,3670,5.723,6.321,2,2,444.48,444.48,991232,991232,40,40
+mimo-v2.5,pagila,medium_payments_by_month_recent_year,medium,aggregation|group_by|date|subquery,True,1.000,pass,all rows match,4707,7.427,13.933,7,7,368.54,808.52,1015808,1982464,385,385
+mimo-v2.5,pagila,medium_categories_many_films,medium,join|group_by|having,True,1.000,pass,all rows match,4126,1.098,1.384,16,16,121.37,104.29,114688,114688,73,73
+mimo-v2.5,pagila,medium_actors_many_films,medium,join|group_by|having,True,1.000,pass,all rows match,4224,2.795,2.813,56,56,135.57,135.57,262144,262144,64,64
+mimo-v2.5,pagila,medium_customers_per_country,medium,join|aggregation|group_by,True,1.000,pass,all rows match,6313,1.168,1.233,108,108,67.39,67.39,188416,188416,32,32
+mimo-v2.5,pagila,medium_films_per_language,medium,join|aggregation|group_by,True,1.000,pass,all rows match,6576,0.901,1.226,6,6,107.47,111.97,622592,622592,40,49
+mimo-v2.5,pagila,medium_top5_categories_by_revenue,medium,join|aggregation|group_by|order_by|limit,False,0.000,wrong_result,row 0 differs from the expected result,8587,22.958,13.691,5,5,2882.95,1900.51,3948544,2580480,755,755
+mimo-v2.5,pagila,medium_avg_length_per_rating,medium,aggregation|group_by,True,1.000,pass,all rows match,3289,0.835,0.943,5,5,79.06,79.06,524288,524288,24,24
+mimo-v2.5,pagila,medium_film_count_per_rating,medium,aggregation|group_by,True,1.000,pass,all rows match,5683,0.596,0.649,5,5,79.12,79.05,524288,524288,25,24
+mimo-v2.5,pagila,medium_revenue_per_store,medium,join|aggregation|group_by,False,0.000,wrong_result,results contain rows that do not match the expected result,4526,6.037,5.336,2,2,594.54,554.92,1097728,1245184,49,75
+mimo-v2.5,pagila,medium_rentals_per_rating,medium,join|aggregation|group_by,True,1.000,pass,all rows match,8622,8.083,10.038,5,5,694.81,694.74,1998848,1998848,243,243
+mimo-v2.5,pagila,medium_top5_actors_by_film_count,medium,join|group_by|order_by|limit,True,1.000,pass,all rows match in order,5226,3.008,2.528,5,5,138.4,138.4,262144,262144,64,64
+mimo-v2.5,pagila,medium_payments_per_year,medium,aggregation|group_by|date,True,1.000,pass,all rows match,5888,4.698,6.029,1,1,492.75,484.6,991232,991232,40,40
+mimo-v2.5,pagila,medium_customers_per_store,medium,aggregation|group_by,True,1.000,pass,all rows match,4241,0.393,0.444,2,2,18.02,18.0,73728,73728,25,24
+mimo-v2.5,pagila,medium_avg_rental_rate_per_category,medium,join|aggregation|group_by,True,1.000,pass,all rows match,5302,3.229,3.184,16,16,185.4,197.03,638976,638976,51,73
+mimo-v2.5,pagila,medium_film_count_per_release_year,medium,aggregation|group_by,True,1.000,pass,all rows match,3546,0.666,0.673,19,19,79.19,79.19,524288,524288,24,24
+mimo-v2.5,pagila,medium_rentals_per_staff,medium,aggregation|group_by,True,1.000,pass,all rows match,8472,3.49,4.225,2,2,390.68,390.68,1228800,1228800,24,24
+mimo-v2.5,pagila,medium_customers_min_30_rentals,medium,aggregation|group_by|having,True,1.000,pass,all rows match,7937,4.37,4.325,178,178,398.15,398.15,1228800,1228800,105,105
+mimo-v2.5,pagila,medium_top10_cities_by_customers,medium,join|group_by|order_by|limit,False,0.000,wrong_result,row 0 differs from the expected result,7512,1.487,1.959,10,10,80.18,80.18,180224,180224,105,105
+mimo-v2.5,pagila,medium_films_with_category,medium,join|projection,True,1.000,pass,all rows match,6657,1.645,1.763,2367,2367,171.07,171.07,638976,638976,60,60
+mimo-v2.5,pagila,medium_distinct_films_rented_per_category,medium,join|aggregation|distinct|group_by,False,0.000,wrong_result,results contain rows that do not match the expected result,4877,1.191,23.71,16,16,300.17,4254.62,114688,1589248,175,2798
+mimo-v2.5,pagila,medium_total_revenue_per_customer_named,medium,join|aggregation|group_by,True,1.000,pass,all rows match,4432,11.168,10.995,599,599,543.5,514.37,1064960,1064960,297,297
+mimo-v2.5,pagila,medium_avg_payment_per_rating,medium,join|aggregation|group_by,True,1.000,pass,all rows match,8523,11.772,14.381,5,5,1299.22,1299.22,2990080,2990080,755,755
+mimo-v2.5,pagila,medium_cities_per_country,medium,join|aggregation|group_by,True,1.000,pass,all rows match,3391,0.599,0.517,109,109,24.15,20.18,49152,49152,28,24
+mimo-v2.5,pagila,medium_inventory_per_store,medium,aggregation|group_by,True,1.000,pass,all rows match,4592,1.345,1.564,2,2,98.73,98.73,245760,245760,24,24
+mimo-v2.5,pagila,medium_films_per_actor_named_filter,medium,join|filter,True,1.000,pass,all rows match,3771,0.184,0.166,19,19,19.29,19.29,507904,507904,,
+mimo-v2.5,pagila,medium_revenue_per_staff,medium,join|aggregation|group_by,False,0.000,wrong_result,"row count mismatch: expected 2, got 1500",6814,11.955,8.083,1500,2,981.13,567.73,2088960,1245184,833,92
+mimo-v2.5,pagila,medium_categories_avg_length_over_120,medium,join|aggregation|group_by|having,True,1.000,pass,all rows match,6489,2.363,2.177,1,1,185.9,199.85,638976,638976,48,73
+mimo-v2.5,pagila,medium_top5_films_by_revenue,medium,join|aggregation|group_by|order_by|limit,False,0.000,wrong_result,row 0 differs from the expected result,6578,3.355,18.431,5,5,622.44,1328.28,2048000,2990080,297,755
+mimo-v2.5,pagila,medium_count_rentals_per_film,medium,join|aggregation|group_by,True,1.000,pass,all rows match,5158,9.862,13.387,958,958,704.69,704.69,1998848,1998848,243,243
+mimo-v2.5,pagila,medium_payments_above_avg_count,medium,subquery|aggregation,True,1.000,pass,all rows match,6204,4.716,5.446,1,1,763.61,763.61,1982464,1982464,,
+mimo-v2.5,pagila,medium_total_revenue_per_country,medium,join|aggregation|group_by,True,1.000,pass,all rows match,6133,13.199,15.858,108,108,684.35,680.39,1179648,1179648,80,80
+mimo-v2.5,pagila,hard_customers_above_avg_spend,hard,cte|subquery|aggregation,True,1.000,pass,all rows match,7141,6.862,7.805,285,285,457.69,453.49,991232,991232,313,313
+mimo-v2.5,pagila,hard_top_film_per_category_by_revenue,hard,cte|window|join|aggregation,True,1.000,pass,all rows match,7406,15.798,17.998,16,16,3935.73,4053.0,3358720,3358720,1809,1809
+mimo-v2.5,pagila,hard_films_above_category_avg_rate,hard,correlated_subquery|join|filter,True,1.000,pass,all rows match,3671,383.381,414.224,1138,1138,250.85,250.85,1493696512,1493696512,66,66
+mimo-v2.5,pagila,hard_customer_with_most_rentals,hard,join|group_by|order_by|limit,True,1.000,pass,all rows match,4084,4.714,5.084,1,1,464.54,464.54,1302528,1302528,105,105
+mimo-v2.5,pagila,hard_films_never_rented,hard,subquery|anti_join,True,1.000,pass,all rows match,8853,6.1,7.313,42,42,766.74,766.74,1998848,1998848,693,693
+mimo-v2.5,pagila,hard_films_not_in_inventory,hard,join|anti_join,True,1.000,pass,all rows match,3541,1.869,2.186,42,42,213.59,174.39,770048,770048,226,60
+mimo-v2.5,pagila,hard_categories_above_avg_film_count,hard,cte|subquery|join,True,1.000,pass,all rows match,3732,2.217,1.332,9,9,142.04,74.3,221184,253952,40,24
+mimo-v2.5,pagila,hard_percentage_films_rated_r,hard,aggregation|conditional,True,1.000,pass,all rows match,4830,0.369,0.504,1,1,81.52,81.52,524288,524288,,
+mimo-v2.5,pagila,hard_revenue_share_per_category,hard,window|join|aggregation,False,0.000,wrong_result,results contain rows that do not match the expected result,7627,30.108,13.277,16,16,4098.2,1901.5,5783552,2580480,755,755
+mimo-v2.5,pagila,hard_second_most_rented_film,hard,join|group_by|order_by|limit|offset,True,1.000,pass,all rows match,4682,9.04,10.402,1,1,714.69,714.69,1998848,1998848,243,243
+mimo-v2.5,pagila,hard_customers_above_avg_rental_count,hard,cte|subquery|aggregation,True,1.000,pass,all rows match,5936,10.853,4.998,296,296,868.69,425.12,2531328,1228800,105,105
+mimo-v2.5,pagila,hard_avg_rental_duration_days_per_film,hard,join|aggregation|date|group_by,True,1.000,pass,all rows match,4251,7.389,18.475,958,958,824.26,824.26,1998848,1998848,577,577
+mimo-v2.5,pagila,hard_staff_above_avg_revenue,hard,cte|subquery|join|aggregation,True,1.000,pass,all rows match,3848,12.105,5.498,1,1,1018.47,517.88,2236416,1245184,92,40
+mimo-v2.5,pagila,hard_top5_customers_by_rentals,hard,join|group_by|order_by|limit,True,1.000,pass,all rows match in order,3961,6.841,7.81,5,5,471.51,471.51,1302528,1302528,105,105
+mimo-v2.5,pagila,hard_percentage_unreturned_rentals,hard,aggregation|conditional,True,1.000,pass,all rows match,5417,2.881,3.464,1,1,390.68,390.68,1228800,1228800,,
+mimo-v2.5,pagila,hard_avg_payment_per_customer_country,hard,cte|join|aggregation|group_by,True,1.000,pass,all rows match,4293,5.111,7.338,108,108,510.46,510.46,1179648,1179648,313,313
+mimo-v2.5,pagila,hard_highest_revenue_category,hard,join|aggregation|group_by|order_by|limit,True,1.000,pass,all rows match,4796,14.669,16.421,1,1,1871.1,1887.38,2580480,2580480,755,755
+mimo-v2.5,pagila,hard_actors_in_category_documentary,hard,join|distinct|filter,True,1.000,pass,all rows match,3708,1.931,2.24,198,198,81.16,81.16,8683520,8683520,48,48
+mimo-v2.5,pagila,hard_top3_countries_by_revenue,hard,join|aggregation|group_by|order_by|limit,False,0.000,wrong_result,row 0 differs from the expected result,4087,1.001,16.716,3,3,93.32,681.81,237568,1179648,80,80
+mimo-v2.5,pagila,hard_films_above_avg_rental_rate,hard,subquery|filter,True,1.000,pass,all rows match,5167,0.764,0.93,659,659,153.01,153.01,1048576,1048576,,
+mimo-v2.5,pagila,hard_monthly_revenue_recent_year,hard,aggregation|group_by|date|subquery,True,1.000,pass,all rows match,3428,8.382,8.276,7,7,808.72,808.72,1982464,1982464,886,886
+mimo-v2.5,pagila,hard_top_actor_per_category,hard,cte|window|join|aggregation,False,0.000,wrong_result,results contain rows that do not match the expected result,4797,15.859,3.809,16,16,2484.79,766.64,376832,376832,944,369
+mimo-v2.5,pagila,hard_customers_spend_over_150,hard,join|aggregation|group_by|having,True,1.000,pass,all rows match,6385,8.132,10.185,46,46,515.87,515.87,1064960,1064960,297,297
+mimo-v2.5,pagila,hard_revenue_rank_per_store,hard,join|aggregation|group_by|order_by,False,0.000,exec_error,generated SQL failed: Read-only SQL execution failed: ProgrammingError,13038,,,,,,,,,,
+mimo-v2.5,pagila,hard_films_in_both_stores,hard,join|group_by|having|distinct,True,1.000,pass,all rows match,4860,2.534,1.93,563,563,348.72,499.81,663552,770048,158,383
+mimo-v2.5,pagila,hard_avg_films_per_actor,hard,subquery|aggregation,True,1.000,pass,all rows match,3245,1.698,1.909,1,1,116.44,116.44,245760,245760,48,48
+mimo-v2.5,pagila,hard_most_popular_category_per_store,hard,cte|window|join|aggregation,False,0.000,wrong_result,"row count mismatch: expected 2, got 32",6000,11.644,11.481,32,2,1453.41,1326.48,2113536,1613824,261,261
+mimo-v2.5,pagila,hard_customers_above_median_proxy,hard,cte|subquery|aggregation,True,1.000,pass,all rows match,4041,8.524,5.19,296,296,803.8,425.12,2457600,1228800,105,105
+mimo-v2.5,pagila,hard_revenue_per_rating_share,hard,window|join|aggregation,False,0.000,exec_error,generated SQL failed: Read-only SQL execution failed: ProgrammingError,12967,,,,,,,,,,
+mimo-v2.5,pagila,hard_longest_film_per_category,hard,cte|window|join,False,0.000,wrong_result,"row count mismatch: expected 16, got 27",7460,355.636,0.992,27,16,14625.87,380.65,1510989824,638976,62,213
+mimo-v2.5,pagila,hard_repeat_customers_count,hard,subquery|group_by|having|aggregation,True,1.000,pass,all rows match,3723,188.125,1.425,1,1,210042.87,400.66,736124928,1228800,,105
+mimo-v2.5,pagila,hard_films_with_above_avg_actor_count,hard,cte|subquery|join,True,1.000,pass,all rows match,3775,6.048,3.546,456,456,362.2,256.64,1015808,770048,193,129
+mimo-v2.5,pagila,hard_top_spending_customer_per_country,hard,cte|window|join|aggregation,True,1.000,pass,all rows match,5938,12.511,14.47,108,108,2725.61,2722.88,1179648,1179648,1041,1041
+mimo-v2.5,pagila,hard_film_count_by_length_band,hard,conditional|aggregation|group_by,True,1.000,pass,all rows match,6782,1.091,0.621,3,3,97.14,86.1,524288,524288,40,40
+mimo-v2.5,pagila,hard_actors_never_in_r_film,hard,correlated_subquery|anti_join|filter,True,1.000,pass,all rows match,4834,1.829,1.786,1,1,186.46,196.51,786432,786432,24,53
+mimo-v2.5,pagila,hard_avg_payment_per_month_recent_year,hard,aggregation|group_by|date|subquery,True,1.000,pass,all rows match,6764,7.826,13.256,7,7,368.75,808.72,1015808,1982464,886,886
+mimo-v2.5,pagila,hard_top5_films_by_actor_count,hard,join|group_by|order_by|limit,True,1.000,pass,all rows match in order,5306,3.348,4.005,5,5,239.45,239.45,770048,770048,193,193
+mimo-v2.5,pagila,hard_category_revenue_rank,hard,cte|window|join,True,1.000,pass,all rows match,4477,13.612,15.404,16,16,2051.72,1970.1,3104768,2580480,755,755
+mimo-v2.5,pagila,hard_actor_pair_most_films,hard,self_join|group_by|order_by|limit,False,0.000,exec_error,generated SQL failed: Read-only SQL execution failed: ProgrammingError,11313,,,,,,,,,,
+mimo-v2.5,pagila,hard_customers_many_categories,hard,join|aggregation|distinct|group_by|having,True,1.000,pass,all rows match,5101,19.352,25.804,599,599,4274.04,4209.15,1654784,1581056,2426,2426
+mimo-v2.5,pagila,easy_min_payment_amount,easy,aggregation,True,1.000,pass,all rows match,3284,4.551,4.907,1,1,401.87,401.87,991232,991232,,
+mimo-v2.5,pagila,easy_min_replacement_cost,easy,aggregation,True,1.000,pass,all rows match,3501,0.42,0.367,1,1,76.51,76.51,524288,524288,,
+mimo-v2.5,pagila,easy_films_rated_g,easy,filter|aggregation,True,1.000,pass,all rows match,3473,0.311,0.472,1,1,76.95,76.95,524288,524288,,
+mimo-v2.5,pagila,easy_inactive_customers,easy,filter|aggregation,True,1.000,pass,all rows match,3780,0.144,0.24,1,1,16.54,16.54,73728,73728,,
+mimo-v2.5,pagila,easy_returned_rentals_count,easy,filter|aggregation,True,1.000,pass,all rows match,4635,3.35,4.019,1,1,350.1,350.1,1228800,1228800,,
+mimo-v2.5,pagila,easy_customers_store_2_count,easy,filter|aggregation,True,1.000,pass,all rows match,3274,0.181,0.13,1,1,28.91,17.18,73728,73728,25,
+mimo-v2.5,pagila,easy_count_languages,easy,aggregation,True,1.000,pass,all rows match,2574,0.037,0.024,1,1,18.14,18.14,8192,8192,,
+mimo-v2.5,pagila,easy_actors_lastname_s,easy,filter|aggregation,True,1.000,pass,all rows match,3000,0.08,0.089,1,1,4.53,4.53,16384,16384,,
+mimo-v2.5,pagila,easy_films_length_90_120,easy,filter|aggregation,True,1.000,pass,all rows match,3607,0.226,0.266,1,1,79.58,79.58,524288,524288,,
+mimo-v2.5,pagila,easy_avg_replacement_cost,easy,aggregation,True,1.000,pass,all rows match,2776,0.304,0.362,1,1,76.51,76.51,524288,524288,,
+mimo-v2.5,pagila,medium_min_rental_rate_per_category,medium,join|group_by|aggregation,True,1.000,pass,all rows match,3624,2.3,2.401,16,16,184.9,194.2,638976,638976,51,73
+mimo-v2.5,pagila,medium_customers_per_city,medium,join|group_by|aggregation,True,1.000,pass,all rows match,4820,0.996,1.173,597,597,67.21,67.21,180224,180224,105,105
+mimo-v2.5,pagila,medium_max_payment_per_customer,medium,group_by|aggregation,True,1.000,pass,all rows match,3132,6.085,7.381,599,599,443.98,443.98,991232,991232,121,121
+mimo-v2.5,pagila,medium_bottom5_films_by_rentals,medium,join|group_by|order_by|limit,False,0.000,wrong_result,results contain rows that do not match the expected result,4774,8.689,9.515,5,5,721.31,721.31,1998848,1998848,243,243
+mimo-v2.5,pagila,medium_bottom5_categories_by_revenue,medium,join|group_by|order_by|limit,True,1.000,pass,all rows match,4852,12.95,14.517,5,5,1900.51,1900.51,2580480,2580480,755,755
+mimo-v2.5,pagila,medium_avg_payment_per_customer,medium,group_by|aggregation,True,1.000,pass,all rows match,4235,6.829,7.666,599,599,444.48,444.48,991232,991232,313,313
+mimo-v2.5,pagila,medium_avg_replacement_cost_per_category,medium,join|group_by|aggregation,True,1.000,pass,all rows match,3433,2.3,2.485,16,16,257.15,197.03,638976,638976,73,73
+mimo-v2.5,pagila,medium_rentals_per_category,medium,join|group_by|aggregation,True,1.000,pass,all rows match,4997,10.519,11.073,16,16,1273.1,1274.25,1589248,1589248,243,243
+mimo-v2.5,pagila,medium_payments_count_per_staff,medium,group_by|aggregation,True,1.000,pass,all rows match,5044,4.282,4.449,2,2,443.98,443.98,991232,991232,40,40
+mimo-v2.5,pagila,medium_longest_film_per_rating,medium,group_by|aggregation,True,1.000,pass,all rows match,3433,0.866,1.204,5,5,79.05,79.05,524288,524288,24,24
+mimo-v2.5,pagila,hard_lowest_revenue_category,hard,join|group_by|order_by|limit,False,0.000,wrong_result,results contain rows that do not match the expected result,4652,3.188,19.145,1,1,639.04,1887.38,1892352,2580480,40,755
+mimo-v2.5,pagila,hard_shortest_film_per_category,hard,cte|window|join,False,0.000,wrong_result,results contain rows that do not match the expected result,4526,1.864,2.448,16,16,380.9,386.57,638976,638976,213,211
+mimo-v2.5,pagila,hard_running_total_monthly_payments,hard,cte|window|date,False,0.000,wrong_result,results contain rows that do not match the expected result,5531,7.615,13.866,7,7,410.08,809.94,1015808,1982464,886,886
+mimo-v2.5,pagila,hard_rank_customers_by_spend,hard,cte|window|aggregation,True,1.000,pass,all rows match,5884,7.317,8.656,599,599,581.62,455.62,1064960,991232,297,313
+mimo-v2.5,pagila,hard_films_below_category_avg_rate,hard,correlated_subquery|join|filter,True,1.000,pass,all rows match,4002,1.068,361.62,1133,1133,277.93,250.85,1261568,1493696512,66,66
+mimo-v2.5,pagila,hard_pct_revenue_per_store,hard,cte|window|join,False,0.000,wrong_result,results contain rows that do not match the expected result,13010,1.861,14.047,2,2,180.54,1170.42,303104,2465792,49,755
+mimo-v2.5,pagila,hard_top2_films_per_category_by_rentals,hard,cte|window|join,False,0.000,wrong_result,results contain rows that do not match the expected result,4921,12.344,11.783,32,32,5838.77,6313.47,2113536,2113536,1809,1809
+mimo-v2.5,pagila,hard_customers_below_avg_spend,hard,cte|subquery|aggregation,True,1.000,pass,all rows match,5335,12.991,8.33,314,314,891.97,453.49,1982464,991232,313,313
+mimo-v2.5,pagila,hard_month_over_month_payments,hard,cte|window|date,True,1.000,pass,all rows match,5065,6.877,14.514,7,7,574.94,809.94,991232,1982464,40,886
+mimo-v2.5,pagila,hard_least_rented_film,hard,join|group_by|order_by|limit,False,0.000,wrong_result,results contain rows that do not match the expected result,3152,7.957,9.823,1,1,709.69,709.69,1998848,1998848,243,243

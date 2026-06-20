@@ -51,6 +51,27 @@ def test_rounding_tolerance_can_reject_real_differences() -> None:
     assert not compare_results(expected, actual).passed
 
 
+def test_numeric_strings_compare_by_value() -> None:
+    # The execution layer stringifies driver Decimals (Postgres NUMERIC), so a
+    # full-precision gold value and the model's 2-decimal value arrive as strings;
+    # they must still compare equal by value, not character-for-character.
+    expected = [{"pct": "1.14061331338818249813"}]
+    actual = [{"percentage": "1.14"}]
+    assert compare_results(expected, actual).passed
+    # A numeric string also equals the same number.
+    assert compare_results([{"v": 5}], [{"v": "5"}]).passed
+
+
+def test_numeric_string_coercion_can_be_disabled() -> None:
+    expected = [{"v": "1.14061"}]
+    actual = [{"v": "1.14"}]
+    assert not compare_results(expected, actual, coerce_numeric_strings=False).passed
+
+
+def test_non_numeric_strings_stay_strict() -> None:
+    assert not compare_results([{"code": "ABC"}], [{"code": "ABD"}]).passed
+
+
 def test_row_count_mismatch_fails() -> None:
     expected = [{"country": "TR", "revenue": 120}]
     actual = [

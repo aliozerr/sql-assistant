@@ -204,6 +204,39 @@ def count_readonly_rows(
     return counts
 
 
+def execute_trusted_readonly_sql(
+    connection: DatabaseConnection,
+    settings: Settings,
+    sql: str,
+    *,
+    timeout_seconds: int = 10,
+) -> list[tuple[object, ...]]:
+    """Execute an internally-constructed read-only statement and return raw rows.
+
+    Unlike :func:`execute_readonly_query` this bypasses the SQL validator, so it
+    is only for **trusted, internally-built** statements (e.g. an ``EXPLAIN`` of
+    already-validated SQL in the evaluation harness) — never raw user SQL. The
+    read-only session guard is still applied.
+    """
+
+    engine: Engine | None = None
+    should_dispose = False
+    try:
+        url = build_sqlalchemy_url(connection, settings)
+        engine, should_dispose = _acquire_engine(connection, settings, url)
+        with engine.connect() as target_connection:
+            _configure_readonly_session(
+                target_connection,
+                connection.provider_type,
+                timeout_seconds=timeout_seconds,
+            )
+            result = target_connection.execute(text(sql))
+            return [tuple(row) for row in result.fetchall()]
+    finally:
+        if engine is not None and should_dispose:
+            engine.dispose()
+
+
 def _configure_readonly_session(
     target_connection: Any,
     provider_type: DatabaseProviderType,

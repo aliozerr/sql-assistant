@@ -20,6 +20,67 @@ class DatabaseColumnMetadata:
     data_type: str
     is_nullable: bool
     default: str | None = None
+    # A few example values for low-cardinality (categorical/flag) columns, so the
+    # model knows a column's real domain (e.g. a flag holds 0/1, not 'yes'/'no').
+    # Empty for high-cardinality columns, ids, or unsampleable types.
+    sample_values: list[str] = field(default_factory=list)
+
+
+# Sampling bounds: a column counts as low-cardinality only if it has at most this
+# many distinct values within the first SAMPLE_SCAN_ROWS rows; each value string
+# is truncated so the prompt stays small.
+SAMPLE_MAX_DISTINCT_VALUES = 10
+SAMPLE_SCAN_ROWS = 1000
+SAMPLE_VALUE_MAX_CHARS = 60
+# Types that cannot be meaningfully (or safely/cheaply) sampled as categories.
+_UNSAMPLEABLE_TYPE_TERMS = (
+    "blob",
+    "byte",
+    "binary",
+    "json",
+    "xml",
+    "uuid",
+    "geometry",
+    "geography",
+    "vector",
+    "array",
+    "clob",
+    "lob",
+    "raw",
+    "image",
+    "tsvector",
+)
+
+
+# Columns whose name suggests a secret or sensitive value are never sampled, even
+# if low-cardinality, so such values never reach the model's prompt.
+_SENSITIVE_COLUMN_TERMS = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "private_key",
+    "salt",
+    "ssn",
+    "social_security",
+    "credit_card",
+    "card_number",
+    "cvv",
+    "salary",
+    "compensation",
+)
+
+
+def _is_sampleable_type(data_type: str) -> bool:
+    normalized = data_type.casefold()
+    return not any(term in normalized for term in _UNSAMPLEABLE_TYPE_TERMS)
+
+
+def _is_sensitive_column_name(name: str) -> bool:
+    normalized = name.casefold()
+    return any(term in normalized for term in _SENSITIVE_COLUMN_TERMS)
 
 
 @dataclass(frozen=True)
@@ -118,7 +179,9 @@ def discover_database_schema(
         engine = create_engine(url, pool_pre_ping=True)
         inspector = inspect(engine)
         tables = [
-            _discover_table_metadata(engine, table_name)
+            _discover_table_metadata(
+                engine, table_name, sample_values=settings.schema_value_sampling_enabled
+            )
             for table_name in inspector.get_table_names()
         ]
     finally:
@@ -128,21 +191,74 @@ def discover_database_schema(
     return DatabaseSchemaMetadata(tables=tables)
 
 
-def _discover_table_metadata(engine: Engine, table_name: str) -> DatabaseTableMetadata:
+def _sample_distinct_values(
+    engine: Engine, table_name: str, column_name: str, data_type: str
+) -> list[str]:
+    """Return up to N distinct values for a low-cardinality column, else empty.
+
+    Bounded read-only probe: it scans at most ``SAMPLE_SCAN_ROWS`` rows and keeps
+    the values only when the column has at most ``SAMPLE_MAX_DISTINCT_VALUES``
+    distinct non-null values in that window (so ids/free text/continuous numbers
+    are skipped). Any failure degrades to an empty list — sampling never breaks
+    discovery.
+    """
+
+    if not _is_sampleable_type(data_type) or _is_sensitive_column_name(column_name):
+        return []
+    preparer = engine.dialect.identifier_preparer
+    qualified_column = preparer.quote(column_name)
+    qualified_table = preparer.quote(table_name)
+    sql = (
+        f"SELECT DISTINCT {qualified_column} AS sample_value FROM "
+        f"(SELECT {qualified_column} FROM {qualified_table} "
+        f"WHERE {qualified_column} IS NOT NULL LIMIT {SAMPLE_SCAN_ROWS}) sampled "
+        f"LIMIT {SAMPLE_MAX_DISTINCT_VALUES + 1}"
+    )
+    try:
+        with engine.connect() as target_connection:
+            rows = target_connection.execute(text(sql)).fetchall()
+    except Exception:  # noqa: BLE001 - sampling is best-effort; never break discovery
+        return []
+    if len(rows) > SAMPLE_MAX_DISTINCT_VALUES:
+        return []
+    # Sort for deterministic, readable output (and stable across re-snapshots).
+    return sorted(str(row[0])[:SAMPLE_VALUE_MAX_CHARS] for row in rows)
+
+
+def _discover_table_metadata(
+    engine: Engine, table_name: str, *, sample_values: bool = True
+) -> DatabaseTableMetadata:
     """Discover metadata for a single target database table."""
 
     inspector = inspect(engine)
+    raw_columns = cast(list[dict[str, Any]], inspector.get_columns(table_name))
+    primary_key = cast(dict[str, Any], inspector.get_pk_constraint(table_name))
+    indexes_raw = cast(list[dict[str, Any]], inspector.get_indexes(table_name))
+
+    # High-cardinality by construction: skip primary-key and unique-index columns
+    # (ids) so we neither waste probes nor leak per-row identifiers.
+    skip_columns = set(_string_list(primary_key.get("constrained_columns")))
+    for index in indexes_raw:
+        if index.get("unique"):
+            skip_columns.update(_string_list(index.get("column_names")))
+
     columns = [
         DatabaseColumnMetadata(
             name=str(column["name"]),
             data_type=str(column["type"]),
             is_nullable=bool(column.get("nullable", True)),
             default=_optional_string(column.get("default")),
+            sample_values=(
+                []
+                if not sample_values or str(column["name"]) in skip_columns
+                else _sample_distinct_values(
+                    engine, table_name, str(column["name"]), str(column["type"])
+                )
+            ),
         )
-        for column in cast(list[dict[str, Any]], inspector.get_columns(table_name))
+        for column in raw_columns
     ]
 
-    primary_key = cast(dict[str, Any], inspector.get_pk_constraint(table_name))
     foreign_keys = [
         DatabaseForeignKeyMetadata(
             constrained_columns=_string_list(foreign_key.get("constrained_columns")),
@@ -157,7 +273,7 @@ def _discover_table_metadata(engine: Engine, table_name: str) -> DatabaseTableMe
             column_names=_string_list(index.get("column_names")),
             is_unique=bool(index.get("unique", False)),
         )
-        for index in cast(list[dict[str, Any]], inspector.get_indexes(table_name))
+        for index in indexes_raw
     ]
 
     return DatabaseTableMetadata(
