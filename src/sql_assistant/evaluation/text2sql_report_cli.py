@@ -9,10 +9,12 @@ artifacts (files on disk) rather than a stored evaluation run.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TextIO
 from uuid import UUID
 
 from sql_assistant.core.config import get_settings
@@ -100,6 +102,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     dataset = load_text2sql_dataset(dataset_file)
 
     settings = get_settings()
+    args.report_dir.mkdir(parents=True, exist_ok=True)
     runs: list[EvaluationResults] = []
     with get_session_factory()() as session:
         workspace = get_workspace_by_id(session, args.workspace_id)
@@ -115,18 +118,27 @@ def main(argv: Sequence[str] | None = None) -> None:
             if llm_connection is None:
                 raise SystemExit(f"LLM connection {llm_connection_id} was not found.")
             model = llm_connection.default_model or str(llm_connection_id)
-            runs.append(
-                run_text2sql_evaluation(
-                    session,
-                    dataset=dataset,
-                    llm_connection=llm_connection,
-                    database_connection=database_connection,
-                    settings=settings,
-                    repeats=args.repeats,
-                    limit=args.limit,
-                    on_progress=_print_progress(model),
+            # Stream the full per-case trace (gold + model SQL and their *full*
+            # result rows) to a JSONL file for later manual auditing.
+            trace_path = args.report_dir / f"{_slug(model)}_{_slug(dataset.schema)}.trace.jsonl"
+            with trace_path.open("w", encoding="utf-8") as trace_file:
+
+                def _write_trace(record: dict[str, object], sink: TextIO = trace_file) -> None:
+                    sink.write(json.dumps(record, default=str) + "\n")
+
+                runs.append(
+                    run_text2sql_evaluation(
+                        session,
+                        dataset=dataset,
+                        llm_connection=llm_connection,
+                        database_connection=database_connection,
+                        settings=settings,
+                        repeats=args.repeats,
+                        limit=args.limit,
+                        on_progress=_print_progress(model),
+                        on_trace=_write_trace,
+                    )
                 )
-            )
             # Drop the run's uncommitted usage events before the next model.
             session.rollback()
 

@@ -46,6 +46,10 @@ DEFAULT_REPEATS = 3
 # Rows of each result kept for the proof report (gold vs. model side by side).
 PROOF_PREVIEW_ROWS = 5
 
+# An optional sink for the full per-case trace (gold + model SQL and their *full*
+# result rows), streamed out so callers can persist it without bloating memory.
+CaseTraceSink = Callable[["dict[str, object]"], None]
+
 
 class CaseOutcome(StrEnum):
     """Outcome of a single evaluation attempt."""
@@ -185,6 +189,7 @@ def run_case_attempt(
     settings: Settings,
     dialect: str,
     send_llm_chat: LLMChatSender = send_chat_request,
+    on_trace: CaseTraceSink | None = None,
 ) -> CaseAttempt:
     """Run a single case once and grade it against the canonical ground truth."""
 
@@ -294,6 +299,27 @@ def run_case_attempt(
         ordered=case.ordered,
     )
     outcome = CaseOutcome.PASS if comparison.passed else CaseOutcome.WRONG_RESULT
+    if on_trace is not None:
+        # Stream the full gold + model result rows so callers can persist them and
+        # later audit whether a wrong_result was truly wrong or a grading artifact.
+        on_trace(
+            {
+                "case_id": case.id,
+                "difficulty": case.difficulty.value,
+                "tags": list(case.tags),
+                "question": case.question,
+                "comparison_mode": case.comparison_mode.value,
+                "ordered": case.ordered,
+                "outcome": outcome.value,
+                "reason": comparison.reason,
+                "canonical_sql": case.canonical_sql,
+                "generated_sql": generated_sql,
+                "gold_row_count": ground_truth.row_count,
+                "model_row_count": model_result.row_count,
+                "gold_rows": ground_truth.rows,
+                "model_rows": model_result.rows,
+            }
+        )
     return _attempt(
         outcome,
         detail=comparison.reason,
@@ -330,6 +356,7 @@ def run_case(
     dialect: str,
     repeats: int = DEFAULT_REPEATS,
     send_llm_chat: LLMChatSender = send_chat_request,
+    on_trace: CaseTraceSink | None = None,
 ) -> CaseResult:
     """Run one case ``repeats`` times and aggregate the attempts."""
 
@@ -342,6 +369,7 @@ def run_case(
             settings=settings,
             dialect=dialect,
             send_llm_chat=send_llm_chat,
+            on_trace=on_trace,
         )
         for _ in range(max(repeats, 1))
     )
@@ -366,6 +394,7 @@ def run_text2sql_evaluation(
     limit: int | None = None,
     on_progress: Callable[[int, int, CaseResult], None] | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
+    on_trace: CaseTraceSink | None = None,
 ) -> EvaluationResults:
     """Run the dataset cases and return the aggregated results.
 
@@ -390,6 +419,7 @@ def run_text2sql_evaluation(
             dialect=dialect,
             repeats=repeats,
             send_llm_chat=send_llm_chat,
+            on_trace=on_trace,
         )
         results.append(result)
         if on_progress is not None:
