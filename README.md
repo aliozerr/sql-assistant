@@ -18,6 +18,22 @@ Ask questions in plain language. Get answers grounded in validated, read-only SQ
 
 ---
 
+## Contents
+
+- [Overview](#overview)
+- [Highlights](#highlights)
+- [How it works](#how-it-works)
+- [Architecture](#architecture)
+- [Tech stack](#tech-stack)
+- [Getting started](#getting-started) — **install in ~5 minutes**
+- [Configuration](#configuration)
+- [API reference](#api-reference)
+- [CLI & operations](#cli--operations)
+- [Evaluation benchmark](#evaluation-benchmark)
+- [Development](#development)
+- [Security & deployment](#security--deployment-notes)
+- [Roadmap](#roadmap) · [Contributing](#contributing) · [License](#license)
+
 ## Overview
 
 SQL Assistant lets a user sign in, create a workspace, connect their own LLM provider and database
@@ -55,6 +71,10 @@ human approval** before learned examples are reused.
   attached as CSV — delivered by a cron-driven runner, never by the web process.
 - 🧪 **Quality signals** — deterministic safety + quality checks, optional non-blocking LLM judge, and
   user feedback feed the memory review queue.
+- 📐 **Built-in text-to-SQL benchmark** — grade generated SQL by its **execution result** against
+  bundled northwind/pagila datasets (150 cases each), with per-case proof reports, model-vs-gold
+  **efficiency** (plan cost / time / memory) and a multi-model comparison — see
+  [Evaluation benchmark](#evaluation-benchmark).
 - 👥 **Workspaces, roles & invitations** — owner / admin / member roles, hashed-token invitations, and
   workspace-scoped audit logs.
 - 📈 **Observability** — per-operation latency (p50/p95), token usage, and operation status, scoped per
@@ -117,43 +137,91 @@ the frontend, and any future integration reuse the **same safety contract**.
 
 **Frontend** — React 19 · TypeScript · Vite · Vitest · Recharts · lucide-react
 
-## Quick start
+## Getting started
+
+Local setup takes ~5 minutes. Every command below is run from the repository root.
 
 ### Prerequisites
 
-- Python 3.12 and [`uv`](https://docs.astral.sh/uv/)
-- Docker (for local PostgreSQL + pgvector)
-- Node.js (for the frontend)
-- An LLM provider API key, and an embedding endpoint (e.g. local LM Studio) for query memory
+| Tool | Version | Used for |
+|---|---|---|
+| [Python](https://www.python.org/) + [`uv`](https://docs.astral.sh/uv/) | 3.12 | Backend & CLI |
+| [Docker](https://www.docker.com/) (with Compose) | any recent | Local PostgreSQL + pgvector |
+| [Node.js](https://nodejs.org/) | 18+ | Frontend (Vite) |
+| An **LLM provider API key** | — | Generating SQL (OpenAI / Anthropic / Google / Groq / any OpenAI-compatible endpoint). Added later in the UI, not in `.env`. |
 
-### 1 · Install & configure
+> An embedding endpoint (e.g. local [LM Studio](https://lmstudio.ai/) or Ollama) is **optional** — it
+> only powers query-memory retrieval. Everything else works without it.
+
+### 1 · Clone & install
 
 ```bash
-uv sync --locked
+git clone https://github.com/aliozerr/sql-assistant.git
+cd sql-assistant
+uv sync --locked            # creates .venv and installs the backend
+```
+
+### 2 · Configure environment
+
+```bash
 cp .env.example .env
+```
 
-# generate strong local secrets and paste them into .env
+Then set the two secrets in `.env` (the defaults are placeholders the app refuses to run with outside
+local). Generate strong values:
+
+```bash
 python -c "import secrets; print('JWT_SECRET_KEY=' + secrets.token_urlsafe(48))"
-python -c "from cryptography.fernet import Fernet; print('FERNET_KEY=' + Fernet.generate_key().decode())"
+python -c "import secrets; print('FERNET_KEY='     + secrets.token_urlsafe(48))"
 ```
 
-### 2 · Start PostgreSQL & run migrations
+Paste each line into `.env`. The default `DATABASE_URL` already points at the Docker Postgres below;
+leave the rest as-is for local development.
+
+### 3 · Start the database
 
 ```bash
-docker compose up -d postgres      # published on host port 5433 to avoid clashing with a local Postgres
-uv run alembic upgrade head
+docker compose up -d              # PostgreSQL 17 + pgvector, published on host port 5433
+uv run alembic upgrade head       # create the schema
 ```
 
-### 3 · Run the backend & frontend
+The image ships pgvector, so the vector extension migration just works. Port **5433** is used so it
+won't clash with a Postgres you may already run on 5432.
+
+### 4 · Run the app (two terminals)
 
 ```bash
-uv run sql-assistant                                              # API on http://127.0.0.1:8000
-npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173     # UI  on http://127.0.0.1:5173
+# terminal 1 — backend API on http://127.0.0.1:8000
+uv run sql-assistant
+
+# terminal 2 — frontend UI on http://127.0.0.1:5173
+cd frontend && npm install && npm run dev
 ```
 
-Register a user, verify the email code (returned inline in local/test environments), create a
-workspace, connect a provider and a database, and start asking questions. A full `curl` walkthrough
-lives in [`docs/backend_smoke_test.md`](docs/backend_smoke_test.md).
+### 5 · First use
+
+Open **http://127.0.0.1:5173** and:
+
+1. **Register** — in local mode the email verification code is returned inline (shown by the app /
+   visible in the `/auth/register` response), so no SMTP is needed.
+2. **Create a workspace.**
+3. **Connect an LLM provider** (your API key) and a **database** (your own DB, or try the bundled
+   SQLite sample at `docs/northwind.db`) in the **Connections** tab.
+4. **Ask a question** in the Chat tab — you get a grounded answer, a chart, and the full read-only SQL
+   trace.
+
+A scripted `curl` walkthrough of the same flow lives in
+[`docs/backend_smoke_test.md`](docs/backend_smoke_test.md).
+
+### Troubleshooting
+
+- **Backend won't start / DB errors** — confirm the container is healthy: `docker compose ps`
+  (status should be `healthy`), then re-run `uv run alembic upgrade head`.
+- **Port 5433 already in use** — change the host port in `docker-compose.yml` and the port in
+  `DATABASE_URL` to match.
+- **`.env` changes not taking effect** — settings are read once at startup; restart `uv run
+  sql-assistant` after editing `.env`.
+- **No verification email** — expected in local mode; use the inline code from the register response.
 
 ## Configuration
 
@@ -285,18 +353,40 @@ uv run sql-assistant-backfill-query-memory                   # backfill embeddin
 uv run sql-assistant-recalculate-query-memory                # recompute memory health
 uv run sql-assistant-evaluate-memory --top-k 5               # retrieval evaluation fixture
 uv run sql-assistant-evaluate-judge                          # LLM-judge contract fixture
-uv run sql-assistant-benchmark                               # cross-database benchmark
+uv run sql-assistant-benchmark                               # text-to-SQL accuracy benchmark (stores a run)
+uv run sql-assistant-benchmark-report                        # multi-model proof + efficiency report files
 ```
-
-The **text-to-SQL accuracy harness** grades generated SQL by its **execution
-result** (not string match) against a bundled dataset — `--dataset northwind`
-(SQLite, 90 cases) or `--dataset pagila` (PostgreSQL, 120 cases). Run it with
-`python -m sql_assistant.evaluation.text2sql_benchmark …`; full instructions are
-in [`docs/text2sql_evaluation.md`](docs/text2sql_evaluation.md).
 
 Migrations are managed with Alembic (`uv run alembic upgrade head`). Migration `0015_embedding_vectors`
 runs `CREATE EXTENSION IF NOT EXISTS vector` — make sure the migration role can create extensions, or
 have a DBA enable `pgvector` first.
+
+## Evaluation benchmark
+
+A built-in harness measures how well a connected model turns questions into SQL, graded by the
+**executed result** (not string match) against a hand-written ground-truth query per case.
+
+- **Datasets** — bundled [northwind](src/sql_assistant/evaluation/datasets/northwind_text2sql.json)
+  (SQLite) and [pagila](src/sql_assistant/evaluation/datasets/pagila_text2sql.json) (PostgreSQL),
+  **150 cases each** (50 easy / 50 medium / 50 hard), covering joins, CTEs, window functions,
+  date logic and contrast pairs.
+- **What it measures** — execution accuracy (overall, per difficulty, per SQL feature), latency, and —
+  on PostgreSQL — **model-vs-gold efficiency** (`EXPLAIN (ANALYZE, BUFFERS)`: plan cost, time, I/O,
+  peak memory) so you can see whether the generated SQL is as optimal as the reference.
+- **Reports** — `sql-assistant-benchmark-report` runs one or more models and writes, per model, a
+  Markdown proof report (gold vs. model SQL and results, failures first), a per-case CSV, a full JSONL
+  trace, and a multi-model comparison table.
+
+```bash
+uv run sql-assistant-benchmark-report \
+  --workspace-id <WS> --database-connection-id <DB> \
+  --llm-connection-id <MODEL_A> --llm-connection-id <MODEL_B> \
+  --dataset pagila --repeats 1 --report-dir benchmark_reports
+```
+
+Methodology and how to extend the datasets are in
+[`docs/text2sql_evaluation.md`](docs/text2sql_evaluation.md); a worked report with charts is in
+[`docs/benchmark_final_report_v2.md`](docs/benchmark_final_report_v2.md).
 
 ## Development
 
