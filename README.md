@@ -225,8 +225,73 @@ A scripted `curl` walkthrough of the same flow lives in
 
 ## Configuration
 
-All settings are environment variables (see [`.env.example`](.env.example) for the complete list).
-The most impactful knobs:
+All settings are environment variables. Copy [`.env.example`](.env.example) and edit it — every value
+there is a working local default **except the two secrets you must set yourself**. LLM provider and
+database credentials are **not** in `.env`; you add those in the app's Connections tab (encrypted at
+rest). The deeper LLM/pipeline tuning knobs are documented in the sub-sections after this reference.
+
+### Environment variables
+
+**You must set these** (the app refuses to start with the placeholder values outside local):
+
+| Variable | Example | What it is |
+|---|---|---|
+| `JWT_SECRET_KEY` | `9f3c…` (≥32 chars) | Signs access tokens. Generate: `python -c "import secrets;print(secrets.token_urlsafe(48))"` |
+| `FERNET_KEY` | `a1b2…` (any strong string) | Encrypts stored provider/DB credentials (a real key is derived from it via SHA-256). Generate the same way. Rotating it later: keep the old value in `ADDITIONAL_FERNET_KEYS`. |
+
+**App & server**
+
+| Variable | Example / default | What it does |
+|---|---|---|
+| `APP_ENV` | `local` | `local` relaxes checks; any other value enables fail-closed production guards (real secrets, no localhost CORS, HSTS, …). |
+| `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | Where the backend listens. |
+| `RELOAD` | `true` | Auto-reload on code change (turn off in prod). |
+| `ENABLE_DOCS` | `true` | Serve `/docs` and `/redoc` (turn off in prod). |
+| `FRONTEND_BASE_URL` | `http://127.0.0.1:5173` | Used in invitation/verification links. |
+| `CORS_ALLOWED_ORIGINS` | `["http://127.0.0.1:5173"]` | JSON array of allowed browser origins. In prod set your real frontend origin. |
+| `CORS_ALLOWED_ORIGIN_REGEX` | `^http://(127\.0\.0\.1\|localhost):\d+$` | Convenience for any localhost port in dev; **clear it in prod**. |
+
+**Platform database** (the app's own Postgres — not the databases users query)
+
+| Variable | Example / default | What it does |
+|---|---|---|
+| `DATABASE_URL` | `postgresql+psycopg://postgres:postgres@localhost:5433/sql_assistant` | Connection string. Matches the Docker Compose Postgres out of the box. |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `10` / `20` | Connection pool. Keep `replicas × (pool + overflow)` under Postgres `max_connections`. |
+| `USER_DB_POOL_SIZE` / `USER_DB_MAX_OVERFLOW` / `USER_DB_ENGINE_CACHE_SIZE` | `5` / `5` / `32` | Pools for the **user** databases (many can be cached at once, so keep each small). |
+
+**Auth & sessions**
+
+| Variable | Example / default | What it does |
+|---|---|---|
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access-token lifetime. |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `14` | Refresh-token (httpOnly cookie) lifetime. |
+| `REFRESH_TOKEN_COOKIE_SAMESITE` | `lax` | `lax` for same-site/local; `none` (forces Secure) when frontend and API are on different sites. |
+
+**Email / SMTP** — optional locally (the verification code is returned inline); required to actually
+send verification codes and workspace invitations.
+
+| Variable | Example | What it does |
+|---|---|---|
+| `EMAIL_FROM_ADDRESS` | `noreply@yourapp.com` | Sender address (leave blank to disable sending). |
+| `SMTP_HOST` / `SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP server. Gmail needs an **app password**, not your login password. |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | `…` / `…` | SMTP credentials. |
+| `SMTP_USE_TLS` | `true` | STARTTLS. |
+
+**Embeddings & query memory** — optional; only powers retrieval of approved example queries. Leave the
+defaults if you have no embedding endpoint (memory retrieval is simply empty).
+
+| Variable | Example / default | What it does |
+|---|---|---|
+| `EMBEDDING_PROVIDER_TYPE` | `local_http` | `local_http` (LM Studio/Ollama-style) or `openai`. |
+| `EMBEDDING_BASE_URL` | `http://127.0.0.1:1234/v1` | Embedding API endpoint. |
+| `EMBEDDING_API_KEY` | `` | Key if the endpoint needs one (blank for local). |
+| `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS` | `text-embedding-bge-m3` / `1024` | Model and its vector size — `DIMENSIONS` must match the model (and the stored vectors). |
+
+**Rate limiting** — `CHAT_RATE_LIMIT_REQUESTS` (default `30`) per `CHAT_RATE_LIMIT_WINDOW_SECONDS`
+(`60`) per user on chat endpoints; set requests to `0` to disable.
+
+The remaining variables tune the LLM pipeline itself (timeouts, answer step, judge, visualization,
+determinism, retries) and are covered next.
 
 ### Performance & latency
 
