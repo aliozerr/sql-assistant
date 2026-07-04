@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 
 import { copyCsv, downloadCsv } from "./lib/csvExport";
+import { downloadXlsx } from "./lib/xlsxExport";
 
 type ResultExportActionsProps = {
   name: string;
@@ -32,6 +33,12 @@ export function ResultExportActions({
     }
   };
 
+  const handleXlsxDownload = (): void => {
+    void downloadXlsx(name, columns, rows).catch(() => {
+      // Nothing useful to recover into; the click simply produces no file.
+    });
+  };
+
   return (
     <div className="result-export-actions" aria-label="Export results">
       <button
@@ -40,6 +47,9 @@ export function ResultExportActions({
         onClick={() => downloadCsv(name, columns, rows)}
       >
         Download CSV
+      </button>
+      <button type="button" className="result-export-button" onClick={handleXlsxDownload}>
+        Download XLSX
       </button>
       <button type="button" className="result-export-button" onClick={handleCopy}>
         {copied ? "Copied" : "Copy"}
