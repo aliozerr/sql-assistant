@@ -18,7 +18,8 @@
     "react-dom": "19.2.6",
     "recharts": "^3.8.1",
     "sql-formatter": "^15.8.1",
-    "vite": "8.0.14"
+    "vite": "8.0.14",
+    "write-excel-file": "^4.1.1"
   },
   "devDependencies": {
     "@types/react": "19.2.15",
