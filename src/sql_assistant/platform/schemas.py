@@ -193,6 +193,28 @@ class ChatQuestionResponse(BaseModel):
     assistant_message: ChatMessageResponse
 
 
+class ChatSqlRerunRequest(BaseModel):
+    """Payload for re-running user-edited SQL from an assistant message."""
+
+    sql: str = Field(min_length=1, max_length=20000)
+
+    @field_validator("sql")
+    @classmethod
+    def normalize_sql(cls, value: str) -> str:
+        """Normalize edited SQL text and reject blank input."""
+
+        normalized_value = value.strip()
+        if not normalized_value:
+            raise ValueError("SQL cannot be blank.")
+        return normalized_value
+
+
+class ChatSqlRerunResponse(BaseModel):
+    """Assistant message produced by re-running user-edited SQL."""
+
+    assistant_message: ChatMessageResponse
+
+
 class ChatMessageFeedbackUpsertRequest(BaseModel):
     """Payload for creating or updating feedback for an assistant message."""
 

@@ -6,6 +6,7 @@ import type {
   ChatMessage,
   ChatQuestionResponse,
   ChatSession,
+  ChatSqlRerunResponse,
   ConnectionTestResponse,
   Dashboard,
   DashboardCreatePayload,
@@ -440,6 +441,23 @@ export async function askChatQuestionStream(
     throw new ApiError(500, "The assistant did not return a result.");
   }
   return state.result;
+}
+
+export function rerunChatMessageSql(
+  accessToken: string,
+  workspaceId: string,
+  chatSessionId: string,
+  messageId: string,
+  payload: { sql: string },
+): Promise<ChatSqlRerunResponse> {
+  return request<ChatSqlRerunResponse>(
+    `/workspaces/${workspaceId}/sessions/${chatSessionId}/messages/${messageId}/rerun-sql`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function upsertChatMessageFeedback(

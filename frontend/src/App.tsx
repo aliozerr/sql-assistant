@@ -93,6 +93,7 @@ import {
   logout,
   refreshAuth,
   removeWorkspaceMember,
+  rerunChatMessageSql,
   reviewQueryMemoryCandidate,
   revokeWorkspaceInvitation,
   testDatabaseConnection,
@@ -2760,6 +2761,49 @@ function Dashboard({
     return "unclear";
   }
 
+  // Returns null on success or the error text the inline SQL editor should show
+  // (validation and safety rejections come back from the API as 400 details).
+  async function handleRerunChatMessageSql(
+    message: ChatMessage,
+    sql: string,
+  ): Promise<string | null> {
+    if (
+      selectedWorkspace === null ||
+      selectedChatSession === null ||
+      message.role !== "assistant"
+    ) {
+      return "Select a chat session before running edited SQL.";
+    }
+    const workspaceAtSubmit = selectedWorkspace;
+    const chatSessionAtSubmit = selectedChatSession;
+
+    try {
+      const response = await withAuthenticatedSession((accessToken) =>
+        rerunChatMessageSql(
+          accessToken,
+          workspaceAtSubmit.id,
+          chatSessionAtSubmit.id,
+          message.id,
+          { sql },
+        ),
+      );
+      if (isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        setChatMessages((currentMessages) => [
+          ...currentMessages,
+          response.assistant_message,
+        ]);
+        markChatSessionActive(
+          chatSessionAtSubmit.id,
+          response.assistant_message.updated_at,
+        );
+        await refreshAuditLogs(workspaceAtSubmit);
+      }
+      return null;
+    } catch (error) {
+      return error instanceof ApiError ? error.message : "Could not run the edited SQL.";
+    }
+  }
+
   async function handleReviewQueryMemoryCandidate(
     candidate: QueryMemoryCandidate,
     status: QueryMemoryCandidateStatus,
@@ -3556,6 +3600,7 @@ function Dashboard({
               onChatMessageFeedback={(message, rating) =>
                 void handleChatMessageFeedback(message, rating)
               }
+              onRerunSql={handleRerunChatMessageSql}
               onSaveReport={(message) => void handleSaveReport(message)}
               onClearChatMessages={() => void handleClearChatMessages()}
               onCreateChatMessage={handleCreateChatMessage}

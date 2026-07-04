@@ -4,6 +4,8 @@ import {
   Copy,
   MessageSquareText,
   MinusCircle,
+  Pencil,
+  Play,
   Plus,
   Send,
   ThumbsDown,
@@ -52,9 +54,15 @@ const LazyVisualizationChart = lazy(() =>
   })),
 );
 
+// Raw generated SQL carried by an assistant message's metadata; this is the
+// text that gets edited and re-run through the backend's read-only gate.
+export function getEditableGeneratedSql(metadata: Record<string, unknown>): string | null {
+  const sqlGeneration = objectMetadata(metadata, "sql_generation");
+  return sqlGeneration ? stringMetadata(sqlGeneration, "sql") : null;
+}
+
 function hasGeneratedSql(message: ChatMessage): boolean {
-  const sqlGeneration = objectMetadata(message.metadata, "sql_generation");
-  return sqlGeneration !== null && stringMetadata(sqlGeneration, "sql") !== null;
+  return getEditableGeneratedSql(message.metadata) !== null;
 }
 
 type QueryResultPreview = {
@@ -114,6 +122,8 @@ type ChatSessionShellProps = {
   messageError: string | null;
   onChatMessageDraftChange: (message: string) => void;
   onChatMessageFeedback: (message: ChatMessage, rating: ChatMessageFeedbackRating) => void;
+  // Resolves to null on success or to an error message the editor shows inline.
+  onRerunSql: (message: ChatMessage, sql: string) => Promise<string | null>;
   onSaveReport: (message: ChatMessage) => void;
   onClearChatMessages: () => void;
   onChatSessionTitleChange: (title: string) => void;
@@ -149,6 +159,7 @@ export function ChatSessionShell({
   messageError,
   onChatMessageDraftChange,
   onChatMessageFeedback,
+  onRerunSql,
   onSaveReport,
   onClearChatMessages,
   onCreateChatMessage,
@@ -324,7 +335,7 @@ export function ChatSessionShell({
                         <div className="chat-message-content">
                           {renderChatMessageContent(message)}
                         </div>
-                        <QueryTrace message={message} />
+                        <QueryTrace message={message} onRerunSql={onRerunSql} />
                         <div className="chat-message-toolbar">
                           <ChatMessageFeedbackControls
                             isSaving={feedbackingChatMessageIds.includes(message.id)}
@@ -615,15 +626,25 @@ function formatStatusValue(status: string): string {
     .join(" ");
 }
 
-function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
+function QueryTrace({
+  message,
+  onRerunSql,
+}: {
+  message: ChatMessage;
+  onRerunSql: (message: ChatMessage, sql: string) => Promise<string | null>;
+}): ReactNode {
   const [didCopySql, setDidCopySql] = useState(false);
+  const [isEditingSql, setIsEditingSql] = useState(false);
+  const [sqlDraft, setSqlDraft] = useState("");
+  const [isRunningSql, setIsRunningSql] = useState(false);
+  const [sqlEditError, setSqlEditError] = useState<string | null>(null);
 
   if (message.role !== "assistant") {
     return null;
   }
 
   const sqlGeneration = objectMetadata(message.metadata, "sql_generation");
-  const generatedSql = sqlGeneration ? stringMetadata(sqlGeneration, "sql") : null;
+  const generatedSql = getEditableGeneratedSql(message.metadata);
   // Pretty-print so the trace always reads as formatted SQL, regardless of
   // whether the model returned it on one line or already indented.
   const formattedSql = generatedSql ? formatSqlForDisplay(generatedSql) : null;
@@ -649,6 +670,33 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
       setDidCopySql(true);
       window.setTimeout(() => setDidCopySql(false), 1600);
     });
+  }
+
+  function startEditingSql(): void {
+    setSqlDraft(formattedSql ?? generatedSql ?? "");
+    setSqlEditError(null);
+    setIsEditingSql(true);
+  }
+
+  function cancelEditingSql(): void {
+    setIsEditingSql(false);
+    setSqlEditError(null);
+  }
+
+  async function runEditedSql(): Promise<void> {
+    const editedSql = sqlDraft.trim();
+    if (!editedSql || isRunningSql) {
+      return;
+    }
+    setIsRunningSql(true);
+    setSqlEditError(null);
+    const errorMessage = await onRerunSql(message, editedSql);
+    setIsRunningSql(false);
+    if (errorMessage === null) {
+      setIsEditingSql(false);
+    } else {
+      setSqlEditError(errorMessage);
+    }
   }
 
   if (
@@ -690,15 +738,53 @@ function QueryTrace({ message }: { message: ChatMessage }): ReactNode {
                 {confidence !== null ? (
                   <small>{Math.round(confidence * 100)}% confidence</small>
                 ) : null}
-                {generatedSql ? (
-                  <button onClick={copyGeneratedSql} type="button">
-                    <Copy size={14} />
-                    {didCopySql ? "Copied" : "Copy"}
-                  </button>
+                {generatedSql && !isEditingSql ? (
+                  <>
+                    <button onClick={copyGeneratedSql} type="button">
+                      <Copy size={14} />
+                      {didCopySql ? "Copied" : "Copy"}
+                    </button>
+                    <button onClick={startEditingSql} type="button">
+                      <Pencil size={14} />
+                      Edit SQL
+                    </button>
+                  </>
                 ) : null}
               </div>
             </div>
-            {formattedSql ? <pre>{formattedSql}</pre> : null}
+            {isEditingSql ? (
+              <div className="chat-sql-editor">
+                <textarea
+                  aria-label="Edit generated SQL"
+                  disabled={isRunningSql}
+                  onChange={(event) => setSqlDraft(event.target.value)}
+                  spellCheck={false}
+                  value={sqlDraft}
+                />
+                {sqlEditError ? <p className="form-error">{sqlEditError}</p> : null}
+                <div className="chat-sql-editor-actions">
+                  <button
+                    className="primary-button compact"
+                    disabled={!sqlDraft.trim() || isRunningSql}
+                    onClick={() => void runEditedSql()}
+                    type="button"
+                  >
+                    <Play size={15} />
+                    {isRunningSql ? "Running" : "Run"}
+                  </button>
+                  <button
+                    className="ghost-button compact"
+                    disabled={isRunningSql}
+                    onClick={cancelEditingSql}
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>{formattedSql ? <pre>{formattedSql}</pre> : null}</>
+            )}
             {!generatedSql && sqlExplanation ? <p>{sqlExplanation}</p> : null}
           </section>
         ) : null}

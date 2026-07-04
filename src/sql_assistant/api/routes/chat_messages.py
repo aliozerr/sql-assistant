@@ -34,6 +34,13 @@ from sql_assistant.platform.chat_message_service import (
     delete_chat_messages,
     list_chat_messages,
 )
+from sql_assistant.platform.chat_sql_rerun_service import (
+    ChatSqlRerunExecutionError,
+    ChatSqlRerunResult,
+    ChatSqlRerunValidationError,
+    rerun_edited_sql,
+    resolve_rerun_row_limit,
+)
 from sql_assistant.platform.database_connection_service import get_database_connection
 from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
 from sql_assistant.platform.models import (
@@ -48,6 +55,7 @@ from sql_assistant.platform.models import (
 )
 from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
 from sql_assistant.platform.query_pipeline_service import run_sql_pipeline_skeleton
+from sql_assistant.platform.query_safety_service import serialize_query_safety_metadata
 from sql_assistant.platform.rate_limit_service import enforce_chat_rate_limit
 from sql_assistant.platform.schemas import (
     ChatMessageCreateRequest,
@@ -56,6 +64,8 @@ from sql_assistant.platform.schemas import (
     ChatMessageResponse,
     ChatQuestionRequest,
     ChatQuestionResponse,
+    ChatSqlRerunRequest,
+    ChatSqlRerunResponse,
 )
 from sql_assistant.platform.session_service import (
     WorkspaceAccessError,
@@ -254,6 +264,98 @@ def _is_public_cell_value(value: object) -> bool:
     """Return whether a cell value can be rendered directly in chat."""
 
     return value is None or isinstance(value, str | int | float | bool)
+
+
+def get_message_generated_sql(message: ChatMessage) -> str | None:
+    """Return the generated SQL carried by an assistant message, if any."""
+
+    sql_generation = message.metadata_json.get("sql_generation")
+    if not isinstance(sql_generation, dict):
+        return None
+    sql = sql_generation.get("sql")
+    if isinstance(sql, str) and sql.strip():
+        return sql
+    return None
+
+
+def get_message_database_connection_id(message: ChatMessage) -> UUID | None:
+    """Return the database connection id recorded on a chat message, if any."""
+
+    raw_connection_id = message.metadata_json.get("database_connection_id")
+    if not isinstance(raw_connection_id, str):
+        return None
+    try:
+        return UUID(raw_connection_id)
+    except ValueError:
+        return None
+
+
+def build_chat_sql_rerun_message_metadata(
+    *,
+    source_message: ChatMessage,
+    database_connection_id: UUID,
+    rerun_result: ChatSqlRerunResult,
+) -> dict[str, object]:
+    """Build assistant message metadata for a user-edited SQL rerun.
+
+    Shaped like the pipeline's assistant metadata (``sql_generation``,
+    ``sql_validation``, ``query_safety``, ``sql_execution``) so the existing
+    chat result rendering works unchanged, plus ``sql_source: "user_edited"``
+    to mark that the SQL came from a manual edit instead of the model.
+    """
+
+    execution = rerun_result.execution
+    return {
+        "database_connection_id": str(database_connection_id),
+        "source_message_id": str(source_message.id),
+        "sql_source": "user_edited",
+        "query_pipeline_status": "answered",
+        "sql_generation": {
+            "sql": rerun_result.sql,
+            "sql_hash": rerun_result.sql_hash,
+            "confidence": None,
+            "explanation": "User-edited SQL re-executed through the read-only gate.",
+        },
+        "sql_validation": {
+            "is_valid": True,
+            "errors": [],
+        },
+        "query_safety": serialize_query_safety_metadata(rerun_result.query_safety),
+        "sql_execution_status": "succeeded",
+        "sql_execution": {
+            "columns": execution.columns,
+            "rows": execution.rows,
+            "row_count": execution.row_count,
+            "row_limit": execution.row_limit,
+            "duration_ms": execution.duration_ms,
+            "timeout_seconds": execution.timeout_seconds,
+            "timeout_enforced": execution.timeout_enforced,
+        },
+    }
+
+
+def build_chat_sql_rerun_audit_metadata(
+    *,
+    source_message: ChatMessage,
+    assistant_message: ChatMessage,
+    database_connection_id: UUID,
+    rerun_result: ChatSqlRerunResult,
+) -> dict[str, object]:
+    """Build secretless audit metadata for a user-edited SQL rerun."""
+
+    return {
+        "source_message_id": str(source_message.id),
+        "assistant_message_id": str(assistant_message.id),
+        "database_connection_id": str(database_connection_id),
+        "sql_source": "user_edited",
+        "query_pipeline_status": "answered",
+        "executed_sql_hash": rerun_result.sql_hash,
+        "validation_status": True,
+        "query_safety_status": rerun_result.query_safety.status,
+        "execution_status": "succeeded",
+        "duration_ms": rerun_result.execution.duration_ms,
+        "row_count": rerun_result.execution.row_count,
+    }
 
 
 @router.get(
@@ -582,6 +684,111 @@ def ask_chat_question_endpoint(
     session.refresh(assistant_message)
     return ChatQuestionResponse(
         user_message=to_chat_message_response(user_message),
+        assistant_message=to_chat_message_response(assistant_message),
+    )
+
+
+@router.post(
+    "/{workspace_id}/sessions/{chat_session_id}/messages/{message_id}/rerun-sql",
+    response_model=ChatSqlRerunResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def rerun_chat_message_sql_endpoint(
+    workspace_id: UUID,
+    chat_session_id: UUID,
+    message_id: UUID,
+    payload: ChatSqlRerunRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ChatSqlRerunResponse:
+    """Re-run user-edited SQL from an assistant message through the read-only gate."""
+
+    enforce_chat_rate_limit(current_user.id, settings)
+    workspace, chat_session = get_user_chat_session_or_404(
+        session,
+        current_user,
+        workspace_id,
+        chat_session_id,
+    )
+    # The rerun target rules are the feedback target rules: a user-owned
+    # assistant message inside this workspace chat session.
+    source_message = get_feedback_target_message_or_404(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        message_id,
+    )
+    if get_message_generated_sql(source_message) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The target message does not contain generated SQL.",
+        )
+
+    database_connection_id = get_message_database_connection_id(source_message)
+    database_connection = (
+        get_database_connection(session, workspace, database_connection_id)
+        if database_connection_id is not None
+        else None
+    )
+    if database_connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection was not found.",
+        )
+
+    try:
+        rerun_result = rerun_edited_sql(
+            session,
+            workspace=workspace,
+            database_connection=database_connection,
+            settings=settings,
+            sql=payload.sql,
+            row_limit=resolve_rerun_row_limit(source_message.metadata_json),
+        )
+    except ChatSqlRerunValidationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+    except ChatSqlRerunExecutionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+    row_count = rerun_result.execution.row_count
+    assistant_message = create_chat_message(
+        session,
+        current_user,
+        workspace,
+        chat_session,
+        f"Ran the edited SQL and returned {row_count} row{'' if row_count == 1 else 's'}.",
+        role=ChatMessageRole.ASSISTANT,
+        metadata=build_public_chat_query_metadata(
+            build_chat_sql_rerun_message_metadata(
+                source_message=source_message,
+                database_connection_id=database_connection.id,
+                rerun_result=rerun_result,
+            )
+        ),
+    )
+    create_audit_log(
+        session,
+        event_type="chat_query.sql_rerun",
+        user=current_user,
+        workspace=workspace,
+        metadata=build_chat_sql_rerun_audit_metadata(
+            source_message=source_message,
+            assistant_message=assistant_message,
+            database_connection_id=database_connection.id,
+            rerun_result=rerun_result,
+        ),
+    )
+    session.commit()
+    session.refresh(assistant_message)
+    return ChatSqlRerunResponse(
         assistant_message=to_chat_message_response(assistant_message),
     )
 
