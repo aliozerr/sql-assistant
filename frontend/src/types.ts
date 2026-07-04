@@ -211,6 +211,10 @@ export type ChatQuestionResponse = {
   assistant_message: ChatMessage;
 };
 
+export type ChatSqlRerunResponse = {
+  assistant_message: ChatMessage;
+};
+
 export type QueryMemoryCandidateStatus = "candidate" | "approved" | "rejected";
 
 export type QueryMemoryReviewFilter =

@@ -2923,6 +2923,37 @@ h3 {
   white-space: pre-wrap;
 }
 
+/* Inline editor swapped in for the generated-SQL <pre> while editing; the
+   textarea mirrors the pre's code styling so the swap feels in-place. */
+.chat-sql-editor {
+  display: grid;
+  gap: 8px;
+}
+
+.chat-sql-editor textarea {
+  min-height: 130px;
+  padding: 11px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-strong);
+  color: var(--code-text);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.chat-sql-editor textarea:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.chat-sql-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .chat-query-trace ul {
   display: grid;
   gap: 6px;

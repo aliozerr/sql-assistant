@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   canRenderVisualization,
   formatCellValue,
+  getEditableGeneratedSql,
   getPhaseFourTraceInsights,
   getVisualizationPlanPreview,
   numericValue,
@@ -39,6 +40,27 @@ describe("formatCellValue", () => {
 
   it("keeps ordinary strings unchanged", () => {
     expect(formatCellValue("Margaret Peacock")).toBe("Margaret Peacock");
+  });
+});
+
+describe("getEditableGeneratedSql", () => {
+  it("returns the generated SQL carried by assistant metadata", () => {
+    expect(
+      getEditableGeneratedSql({
+        sql_generation: {
+          sql: "SELECT country, SUM(revenue) FROM orders GROUP BY country",
+          sql_hash: "sql-hash-123",
+        },
+      }),
+    ).toBe("SELECT country, SUM(revenue) FROM orders GROUP BY country");
+  });
+
+  it("returns null when the message carries no SQL", () => {
+    expect(getEditableGeneratedSql({})).toBeNull();
+    expect(getEditableGeneratedSql({ sql_generation: {} })).toBeNull();
+    expect(getEditableGeneratedSql({ sql_generation: { sql: null } })).toBeNull();
+    expect(getEditableGeneratedSql({ sql_generation: { sql: "" } })).toBeNull();
+    expect(getEditableGeneratedSql({ sql_generation: "not-an-object" })).toBeNull();
   });
 });
 
