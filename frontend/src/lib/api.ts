@@ -12,6 +12,7 @@ import type {
   DashboardCreatePayload,
   DashboardUpdatePayload,
   DatabaseConnection,
+  DatabaseConnectionAccess,
   DatabaseProviderType,
   DatabaseRoutinesMetadata,
   DatabaseSchemaMetadata,
@@ -790,6 +791,66 @@ export function deleteDatabaseConnection(
     method: "DELETE",
     headers: authHeaders(accessToken),
   });
+}
+
+export function getDatabaseConnectionAccess(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<DatabaseConnectionAccess> {
+  return request<DatabaseConnectionAccess>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/access`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function updateDatabaseConnectionAccess(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+  accessRestricted: boolean,
+): Promise<DatabaseConnectionAccess> {
+  return request<DatabaseConnectionAccess>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/access`,
+    {
+      method: "PUT",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify({ access_restricted: accessRestricted }),
+    },
+  );
+}
+
+export function grantDatabaseConnectionAccess(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+  userId: string,
+): Promise<DatabaseConnectionAccess> {
+  return request<DatabaseConnectionAccess>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/access/grants`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify({ user_id: userId }),
+    },
+  );
+}
+
+export function revokeDatabaseConnectionAccess(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+  userId: string,
+): Promise<DatabaseConnectionAccess> {
+  return request<DatabaseConnectionAccess>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/access/grants/${userId}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(accessToken),
+    },
+  );
 }
 
 export function discoverDatabaseSchema(

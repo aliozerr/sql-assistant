@@ -12,10 +12,13 @@ from sql_assistant.platform.database_connection_service import (
     DuplicateDatabaseConnectionNameError,
     create_database_connection,
     decrypt_database_password,
+    get_accessible_database_connection,
     get_database_connection,
     get_database_connection_by_name,
+    list_accessible_database_connections,
     list_database_connections,
     normalize_database_connection_name,
+    user_can_access_connection,
 )
 from sql_assistant.platform.database_connection_test_service import (
     DatabaseConnectionTestResult,
@@ -180,6 +183,7 @@ __all__ = [
     "discover_database_routines",
     "discover_database_schema",
     "fail_committed_maintenance_run_after_rollback",
+    "get_accessible_database_connection",
     "get_database_connection",
     "get_database_connection_by_name",
     "get_llm_provider_connection",
@@ -192,6 +196,7 @@ __all__ = [
     "get_workspace_membership",
     "list_chat_sessions",
     "list_chat_messages",
+    "list_accessible_database_connections",
     "list_database_connections",
     "list_evaluation_runs_for_workspace",
     "list_llm_provider_connections",
@@ -210,6 +215,7 @@ __all__ = [
     "slugify_workspace_name",
     "try_discover_database_routines",
     "try_discover_database_schema",
+    "user_can_access_connection",
     "user_has_workspace_access",
     "user_has_workspace_role",
 ]

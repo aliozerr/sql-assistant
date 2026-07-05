@@ -14,8 +14,11 @@ from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.database_connection_service import get_database_connection
-from sql_assistant.platform.models import SavedReport, User, WorkspaceRole
+from sql_assistant.platform.database_connection_service import (
+    filter_accessible_connection_ids,
+    get_accessible_database_connection,
+)
+from sql_assistant.platform.models import SavedReport, User, Workspace, WorkspaceRole
 from sql_assistant.platform.saved_report_service import (
     DuplicateSavedReportNameError,
     SavedReportRunError,
@@ -37,6 +40,57 @@ from sql_assistant.platform.session_service import (
 )
 
 router = APIRouter(prefix="/workspaces", tags=["saved reports"])
+
+
+def filter_accessible_saved_reports(
+    session: Session,
+    *,
+    user: User,
+    workspace: Workspace,
+    reports: list[SavedReport],
+) -> list[SavedReport]:
+    """Keep only reports whose database connection the user may access.
+
+    A saved report carries the generated SQL for its connection, so reports on
+    restricted connections are hidden from non-granted members exactly like the
+    connections themselves.
+    """
+
+    accessible_ids = filter_accessible_connection_ids(
+        session,
+        user=user,
+        workspace=workspace,
+        connection_ids={report.database_connection_id for report in reports},
+    )
+    return [report for report in reports if report.database_connection_id in accessible_ids]
+
+
+def get_accessible_saved_report_or_404(
+    session: Session,
+    *,
+    user: User,
+    workspace: Workspace,
+    saved_report_id: UUID,
+) -> SavedReport:
+    """Return a saved report or raise 404, hiding restricted-connection reports.
+
+    Missing report and inaccessible report are indistinguishable (both 404), so
+    a restricted connection never leaks through its reports.
+    """
+
+    report = get_saved_report(session, workspace, saved_report_id)
+    if report is not None:
+        accessible_ids = filter_accessible_connection_ids(
+            session,
+            user=user,
+            workspace=workspace,
+            connection_ids={report.database_connection_id},
+        )
+        if report.database_connection_id not in accessible_ids:
+            report = None
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report was not found.")
+    return report
 
 
 def to_saved_report_response(report: SavedReport) -> SavedReportResponse:
@@ -72,7 +126,12 @@ def create_saved_report_endpoint(
     workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.MEMBER)
-        connection = get_database_connection(session, workspace, payload.database_connection_id)
+        connection = get_accessible_database_connection(
+            session,
+            user=current_user,
+            workspace=workspace,
+            database_connection_id=payload.database_connection_id,
+        )
         if connection is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -125,7 +184,13 @@ def list_saved_reports_endpoint(
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
-    return [to_saved_report_response(report) for report in list_saved_reports(session, workspace)]
+    reports = filter_accessible_saved_reports(
+        session,
+        user=current_user,
+        workspace=workspace,
+        reports=list_saved_reports(session, workspace),
+    )
+    return [to_saved_report_response(report) for report in reports]
 
 
 @router.post(
@@ -148,9 +213,12 @@ def run_saved_report_endpoint(
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
-    report = get_saved_report(session, workspace, saved_report_id)
-    if report is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report was not found.")
+    report = get_accessible_saved_report_or_404(
+        session,
+        user=current_user,
+        workspace=workspace,
+        saved_report_id=saved_report_id,
+    )
     try:
         result = run_saved_report(session, workspace=workspace, settings=settings, report=report)
     except SavedReportRunError as error:
@@ -184,9 +252,12 @@ def delete_saved_report_endpoint(
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
-    report = get_saved_report(session, workspace, saved_report_id)
-    if report is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report was not found.")
+    report = get_accessible_saved_report_or_404(
+        session,
+        user=current_user,
+        workspace=workspace,
+        saved_report_id=saved_report_id,
+    )
     delete_saved_report(session, report)
     create_audit_log(
         session,

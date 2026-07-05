@@ -1814,6 +1814,28 @@ h3 {
   color: var(--danger-text);
 }
 
+.connection-restricted-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  color: var(--accent);
+  vertical-align: middle;
+}
+
+.connection-access-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+}
+
+.connection-access-toggle input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+
 .metadata-section {
   display: flex;
   height: calc(100vh - 60px);

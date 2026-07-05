@@ -10,6 +10,7 @@ import {
   Layers,
   LayoutDashboard,
   LayoutGrid,
+  Lock,
   LogOut,
   MessageSquare,
   Moon,
@@ -68,10 +69,14 @@ import {
   deleteWorkspace,
   discoverDatabaseRoutines,
   discoverDatabaseSchema,
+  getDatabaseConnectionAccess,
   getWorkspaceInvitation,
   getProviderCapabilities,
   getWorkspaceMetricsSummary,
   getWorkspaceOperationalStatus,
+  grantDatabaseConnectionAccess,
+  revokeDatabaseConnectionAccess,
+  updateDatabaseConnectionAccess,
   resetWorkspaceMetrics,
   createSavedReport,
   deleteSavedReport,
@@ -104,6 +109,11 @@ import {
   upsertChatMessageFeedback,
 } from "./lib/api";
 import { clearRememberedAuth, loadRememberedAuth, saveRememberedAuth } from "./lib/authStorage";
+import {
+  availableMembersForGrant,
+  describeAccessState,
+  grantDisplayName,
+} from "./lib/connectionAccess";
 import { canManageWorkspace, getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
 import { useConfirm, usePrompt } from "./ConfirmDialog";
 import type {
@@ -114,6 +124,7 @@ import type {
   ChatSession,
   ConnectionTestResponse,
   DatabaseConnection,
+  DatabaseConnectionAccess,
   DatabaseProviderType,
   DatabaseRoutinesMetadata,
   DatabaseSchemaMetadata,
@@ -531,6 +542,13 @@ function Dashboard({
   const [editingDatabaseConnectionId, setEditingDatabaseConnectionId] = useState<string | null>(
     null,
   );
+  const [accessEditorConnectionId, setAccessEditorConnectionId] = useState<string | null>(null);
+  const [connectionAccess, setConnectionAccess] = useState<DatabaseConnectionAccess | null>(null);
+  const [connectionAccessMembers, setConnectionAccessMembers] = useState<WorkspaceMember[]>([]);
+  const [connectionAccessError, setConnectionAccessError] = useState<string | null>(null);
+  const [isLoadingConnectionAccess, setIsLoadingConnectionAccess] = useState(false);
+  const [isUpdatingConnectionAccess, setIsUpdatingConnectionAccess] = useState(false);
+  const [grantMemberUserId, setGrantMemberUserId] = useState("");
   const [metadataConnectionId, setMetadataConnectionId] = useState("");
   const [metadataView, setMetadataView] = useState<"tables" | "diagram">("tables");
   const [metadataError, setMetadataError] = useState<string | null>(null);
@@ -961,6 +979,11 @@ function Dashboard({
   const llmApiKeyRequired = selectedLlmCapability?.requires_api_key !== false;
   const isSqliteDatabase = databaseForm.providerType === "sqlite";
   const canManageSelectedWorkspace = canManageWorkspace(selectedWorkspace);
+  const accessEditorConnection =
+    databaseConnections.find((connection) => connection.id === accessEditorConnectionId) ?? null;
+  const availableGrantMembers = connectionAccess
+    ? availableMembersForGrant(connectionAccessMembers, connectionAccess.grants)
+    : [];
   const selectedWorkspaceId = selectedWorkspace?.id ?? null;
   const selectedChatSessionId = selectedChatSession?.id ?? null;
   // Derive the current chat's in-flight state from the per-session map so the
@@ -997,6 +1020,7 @@ function Dashboard({
     setIsLoadingConnections(false);
     setEditingLlmConnectionId(null);
     setEditingDatabaseConnectionId(null);
+    closeConnectionAccessEditor();
     setMetadataConnectionId("");
     setMetadataError(null);
     setIsDiscoveringMetadata(false);
@@ -2313,6 +2337,148 @@ function Dashboard({
     }
   }
 
+  function closeConnectionAccessEditor(): void {
+    setAccessEditorConnectionId(null);
+    setConnectionAccess(null);
+    setConnectionAccessMembers([]);
+    setConnectionAccessError(null);
+    setIsLoadingConnectionAccess(false);
+    setIsUpdatingConnectionAccess(false);
+    setGrantMemberUserId("");
+  }
+
+  async function openConnectionAccessEditor(connectionId: string): Promise<void> {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+      return;
+    }
+    if (accessEditorConnectionId === connectionId) {
+      closeConnectionAccessEditor();
+      return;
+    }
+
+    setAccessEditorConnectionId(connectionId);
+    setConnectionAccess(null);
+    setConnectionAccessMembers([]);
+    setConnectionAccessError(null);
+    setGrantMemberUserId("");
+    setIsLoadingConnectionAccess(true);
+    try {
+      const [access, members] = await withAuthenticatedSession((accessToken) =>
+        Promise.all([
+          getDatabaseConnectionAccess(accessToken, selectedWorkspace.id, connectionId),
+          listWorkspaceMembers(accessToken, selectedWorkspace.id),
+        ]),
+      );
+      setConnectionAccess(access);
+      setConnectionAccessMembers(members);
+    } catch (error) {
+      setConnectionAccessError(
+        error instanceof ApiError ? error.message : "Could not load connection access.",
+      );
+    } finally {
+      setIsLoadingConnectionAccess(false);
+    }
+  }
+
+  function applyConnectionAccess(access: DatabaseConnectionAccess): void {
+    setConnectionAccess(access);
+    setDatabaseConnections((currentConnections) =>
+      currentConnections.map((connection) =>
+        connection.id === access.database_connection_id
+          ? { ...connection, access_restricted: access.access_restricted }
+          : connection,
+      ),
+    );
+  }
+
+  async function handleToggleConnectionAccessRestricted(
+    accessRestricted: boolean,
+  ): Promise<void> {
+    if (selectedWorkspace === null || accessEditorConnectionId === null) {
+      return;
+    }
+
+    setIsUpdatingConnectionAccess(true);
+    setConnectionAccessError(null);
+    try {
+      const access = await withAuthenticatedSession((accessToken) =>
+        updateDatabaseConnectionAccess(
+          accessToken,
+          selectedWorkspace.id,
+          accessEditorConnectionId,
+          accessRestricted,
+        ),
+      );
+      applyConnectionAccess(access);
+      await refreshAuditLogs();
+    } catch (error) {
+      setConnectionAccessError(
+        error instanceof ApiError ? error.message : "Could not update connection access.",
+      );
+    } finally {
+      setIsUpdatingConnectionAccess(false);
+    }
+  }
+
+  async function handleGrantConnectionAccess(): Promise<void> {
+    if (
+      selectedWorkspace === null ||
+      accessEditorConnectionId === null ||
+      !grantMemberUserId
+    ) {
+      return;
+    }
+
+    setIsUpdatingConnectionAccess(true);
+    setConnectionAccessError(null);
+    try {
+      const access = await withAuthenticatedSession((accessToken) =>
+        grantDatabaseConnectionAccess(
+          accessToken,
+          selectedWorkspace.id,
+          accessEditorConnectionId,
+          grantMemberUserId,
+        ),
+      );
+      applyConnectionAccess(access);
+      setGrantMemberUserId("");
+      await refreshAuditLogs();
+    } catch (error) {
+      setConnectionAccessError(
+        error instanceof ApiError ? error.message : "Could not grant connection access.",
+      );
+    } finally {
+      setIsUpdatingConnectionAccess(false);
+    }
+  }
+
+  async function handleRevokeConnectionAccess(userId: string): Promise<void> {
+    if (selectedWorkspace === null || accessEditorConnectionId === null) {
+      return;
+    }
+
+    setIsUpdatingConnectionAccess(true);
+    setConnectionAccessError(null);
+    try {
+      const access = await withAuthenticatedSession((accessToken) =>
+        revokeDatabaseConnectionAccess(
+          accessToken,
+          selectedWorkspace.id,
+          accessEditorConnectionId,
+          userId,
+        ),
+      );
+      applyConnectionAccess(access);
+      await refreshAuditLogs();
+    } catch (error) {
+      setConnectionAccessError(
+        error instanceof ApiError ? error.message : "Could not revoke connection access.",
+      );
+    } finally {
+      setIsUpdatingConnectionAccess(false);
+    }
+  }
+
   async function handleTestConnection(
     connectionType: "llm" | "database",
     connectionId: string,
@@ -2399,6 +2565,9 @@ function Dashboard({
         );
         setDatabaseSchema(null);
         setDatabaseRoutines(null);
+        if (accessEditorConnectionId === connectionId) {
+          closeConnectionAccessEditor();
+        }
       }
       setConnectionTestResults((currentResults) => {
         const nextResults = { ...currentResults };
@@ -3377,14 +3546,151 @@ function Dashboard({
                       result: connectionTestResults[connection.id],
                       isTesting: testingConnectionIds.includes(connection.id),
                       isDeleting: deletingConnectionIds.includes(connection.id),
+                      isRestricted: connection.access_restricted === true,
                     }))}
                     onTest={(connectionId) => void handleTestConnection("database", connectionId)}
                     onEdit={startEditingDatabaseConnection}
                     onDelete={(connectionId, connectionName) =>
                       void handleDeleteConnection("database", connectionId, connectionName)
                     }
+                    onManageAccess={(connectionId) =>
+                      void openConnectionAccessEditor(connectionId)
+                    }
                   />
                 </form>
+
+                {accessEditorConnectionId !== null ? (
+                  <div className="connection-card" aria-label="Connection access">
+                    <div className="connection-card-header">
+                      <span>
+                        <Lock size={18} />
+                      </span>
+                      <div>
+                        <h3>Connection access</h3>
+                        <p>
+                          {accessEditorConnection?.name ?? "Connection"}
+                          {connectionAccess
+                            ? ` · ${describeAccessState(
+                                connectionAccess.access_restricted,
+                                connectionAccess.grants.length,
+                              )}`
+                            : ""}
+                        </p>
+                      </div>
+                    </div>
+
+                    {connectionAccessError ? (
+                      <p className="form-error">{connectionAccessError}</p>
+                    ) : null}
+                    {isLoadingConnectionAccess ? (
+                      <p className="empty-state">Loading access...</p>
+                    ) : null}
+
+                    {connectionAccess ? (
+                      <>
+                        <label className="connection-access-toggle">
+                          <input
+                            checked={connectionAccess.access_restricted}
+                            disabled={isUpdatingConnectionAccess}
+                            onChange={(event) =>
+                              void handleToggleConnectionAccessRestricted(event.target.checked)
+                            }
+                            type="checkbox"
+                          />
+                          Restrict access to selected members
+                        </label>
+                        <p className="form-hint">
+                          Owners and admins always keep access. When restricted, other
+                          members can only see and query this connection if they are
+                          granted below.
+                        </p>
+
+                        {connectionAccess.access_restricted ? (
+                          <>
+                            <div className="field-row">
+                              <label>
+                                Grant member
+                                <select
+                                  disabled={
+                                    isUpdatingConnectionAccess ||
+                                    availableGrantMembers.length === 0
+                                  }
+                                  onChange={(event) =>
+                                    setGrantMemberUserId(event.target.value)
+                                  }
+                                  value={grantMemberUserId}
+                                >
+                                  <option value="">
+                                    {availableGrantMembers.length === 0
+                                      ? "No members to grant"
+                                      : "Select member"}
+                                  </option>
+                                  {availableGrantMembers.map((member) => (
+                                    <option key={member.user_id} value={member.user_id}>
+                                      {member.full_name ?? member.email}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            </div>
+                            <button
+                              className="primary-button compact"
+                              disabled={isUpdatingConnectionAccess || !grantMemberUserId}
+                              onClick={() => void handleGrantConnectionAccess()}
+                              type="button"
+                            >
+                              <Plus size={17} />
+                              Grant access
+                            </button>
+
+                            {connectionAccess.grants.length === 0 ? (
+                              <p className="empty-state">
+                                No members granted yet. Only owners and admins can use
+                                this connection.
+                              </p>
+                            ) : (
+                              <div className="connection-list-compact">
+                                {connectionAccess.grants.map((grant) => (
+                                  <article key={grant.user_id}>
+                                    <div className="connection-list-row">
+                                      <div>
+                                        <strong>{grantDisplayName(grant)}</strong>
+                                        <span>{grant.email}</span>
+                                      </div>
+                                      <div className="connection-row-actions">
+                                        <button
+                                          aria-label={`Revoke access for ${grant.email}`}
+                                          className="connection-icon-button danger"
+                                          disabled={isUpdatingConnectionAccess}
+                                          onClick={() =>
+                                            void handleRevokeConnectionAccess(grant.user_id)
+                                          }
+                                          type="button"
+                                        >
+                                          <Trash2 size={15} />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </article>
+                                ))}
+                              </div>
+                            )}
+                          </>
+                        ) : null}
+                      </>
+                    ) : null}
+
+                    <div className="connection-form-actions">
+                      <button
+                        className="ghost-button compact"
+                        onClick={closeConnectionAccessEditor}
+                        type="button"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             )}
           </section>

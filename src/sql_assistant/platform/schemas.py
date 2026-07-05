@@ -550,6 +550,7 @@ class DatabaseConnectionResponse(BaseModel):
     ssl_mode: str | None
     connection_options: dict[str, object]
     is_active: bool
+    access_restricted: bool
     created_at: datetime
     updated_at: datetime
 
@@ -561,6 +562,35 @@ class DatabaseConnectionSelectorResponse(BaseModel):
     name: str
     provider_type: DatabaseProviderType
     is_active: bool
+
+
+class DatabaseConnectionAccessUpdateRequest(BaseModel):
+    """Payload for toggling a connection's access restriction marker."""
+
+    access_restricted: bool
+
+
+class DatabaseConnectionAccessGrantRequest(BaseModel):
+    """Payload for granting a workspace member access to a connection."""
+
+    user_id: UUID
+
+
+class DatabaseConnectionAccessGrantResponse(BaseModel):
+    """One member's access grant to a restricted connection."""
+
+    user_id: UUID
+    email: str
+    full_name: str | None
+    granted_at: datetime
+
+
+class DatabaseConnectionAccessResponse(BaseModel):
+    """A connection's access configuration returned to workspace admins."""
+
+    database_connection_id: UUID
+    access_restricted: bool
+    grants: list[DatabaseConnectionAccessGrantResponse]
 
 
 class DatabaseConnectionTestResponse(BaseModel):

@@ -41,7 +41,9 @@ from sql_assistant.platform.chat_sql_rerun_service import (
     rerun_edited_sql,
     resolve_rerun_row_limit,
 )
-from sql_assistant.platform.database_connection_service import get_database_connection
+from sql_assistant.platform.database_connection_service import (
+    get_accessible_database_connection,
+)
 from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
 from sql_assistant.platform.models import (
     ChatMessage,
@@ -599,10 +601,11 @@ def ask_chat_question_endpoint(
             detail="LLM provider connection was not found.",
         )
 
-    database_connection = get_database_connection(
+    database_connection = get_accessible_database_connection(
         session,
-        workspace,
-        payload.database_connection_id,
+        user=current_user,
+        workspace=workspace,
+        database_connection_id=payload.database_connection_id,
     )
     if database_connection is None:
         raise HTTPException(
@@ -728,7 +731,12 @@ def rerun_chat_message_sql_endpoint(
 
     database_connection_id = get_message_database_connection_id(source_message)
     database_connection = (
-        get_database_connection(session, workspace, database_connection_id)
+        get_accessible_database_connection(
+            session,
+            user=current_user,
+            workspace=workspace,
+            database_connection_id=database_connection_id,
+        )
         if database_connection_id is not None
         else None
     )
@@ -845,10 +853,11 @@ async def ask_chat_question_stream_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="LLM provider connection was not found.",
         )
-    database_connection = get_database_connection(
+    database_connection = get_accessible_database_connection(
         session,
-        workspace,
-        payload.database_connection_id,
+        user=current_user,
+        workspace=workspace,
+        database_connection_id=payload.database_connection_id,
     )
     if database_connection is None:
         raise HTTPException(

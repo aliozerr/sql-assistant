@@ -15,12 +15,18 @@ from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.database_connection_service import (
+    ConnectionAccessGrantNotFoundError,
+    ConnectionAccessMemberNotFoundError,
     DuplicateDatabaseConnectionNameError,
     UnsupportedDatabaseProviderError,
     create_database_connection,
     delete_database_connection,
     get_database_connection,
-    list_database_connections,
+    grant_connection_access,
+    list_accessible_database_connections,
+    list_connection_member_grants,
+    revoke_connection_access,
+    set_connection_access_restricted,
     update_database_connection,
 )
 from sql_assistant.platform.database_connection_test_service import check_database_connection
@@ -30,7 +36,13 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_routines,
     try_discover_database_schema,
 )
-from sql_assistant.platform.models import DatabaseConnection, User, WorkspaceRole
+from sql_assistant.platform.models import (
+    DatabaseConnection,
+    DatabaseConnectionMemberAccess,
+    User,
+    Workspace,
+    WorkspaceRole,
+)
 from sql_assistant.platform.routine_snapshot_service import (
     create_database_routine_snapshot,
     delete_database_routine_snapshots,
@@ -44,6 +56,10 @@ from sql_assistant.platform.schema_snapshot_service import (
     get_latest_database_schema_snapshot,
 )
 from sql_assistant.platform.schemas import (
+    DatabaseConnectionAccessGrantRequest,
+    DatabaseConnectionAccessGrantResponse,
+    DatabaseConnectionAccessResponse,
+    DatabaseConnectionAccessUpdateRequest,
     DatabaseConnectionCreateRequest,
     DatabaseConnectionResponse,
     DatabaseConnectionSelectorResponse,
@@ -76,8 +92,35 @@ def to_database_connection_response(connection: DatabaseConnection) -> DatabaseC
         ssl_mode=connection.ssl_mode,
         connection_options=connection.connection_options_json,
         is_active=connection.is_active,
+        access_restricted=connection.access_restricted,
         created_at=connection.created_at,
         updated_at=connection.updated_at,
+    )
+
+
+def to_database_connection_access_grant_response(
+    grant: DatabaseConnectionMemberAccess,
+) -> DatabaseConnectionAccessGrantResponse:
+    """Convert an access grant ORM row into a public response model."""
+
+    return DatabaseConnectionAccessGrantResponse(
+        user_id=grant.user_id,
+        email=grant.user.email,
+        full_name=grant.user.full_name,
+        granted_at=grant.created_at,
+    )
+
+
+def to_database_connection_access_response(
+    connection: DatabaseConnection,
+    grants: list[DatabaseConnectionMemberAccess],
+) -> DatabaseConnectionAccessResponse:
+    """Convert a connection and its grants into an access configuration model."""
+
+    return DatabaseConnectionAccessResponse(
+        database_connection_id=connection.id,
+        access_restricted=connection.access_restricted,
+        grants=[to_database_connection_access_grant_response(grant) for grant in grants],
     )
 
 
@@ -207,7 +250,12 @@ def list_database_connections_endpoint(
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
 
-    connections = list_database_connections(session, workspace)
+    connections = list_accessible_database_connections(
+        session,
+        user=current_user,
+        workspace=workspace,
+        membership=membership,
+    )
     if membership.role == WorkspaceRole.MEMBER:
         return [
             to_database_connection_selector_response(connection)
@@ -527,3 +575,192 @@ def discover_database_routines_endpoint(
         snapshot_source="live",
         routine_hash=snapshot.routine_hash,
     )
+
+
+def _require_admin_connection_or_404(
+    session: Session,
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    current_user: User,
+) -> tuple[DatabaseConnection, Workspace]:
+    """Resolve a connection for an owner/admin, raising the standard errors.
+
+    Managing access is an admin action, so this mirrors the update/delete
+    endpoints: 404 when the workspace or connection is absent, 403 when the
+    caller is a plain member.
+    """
+
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
+    try:
+        require_workspace_role(session, current_user, workspace, WorkspaceRole.ADMIN)
+    except WorkspaceAccessError as error:
+        raise_workspace_forbidden_error(error)
+    except WorkspaceRoleError as error:
+        raise_workspace_forbidden_error(error)
+
+    connection = get_database_connection(session, workspace, database_connection_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection was not found.",
+        )
+    return connection, workspace
+
+
+@router.get(
+    "/{workspace_id}/database-connections/{database_connection_id}/access",
+    response_model=DatabaseConnectionAccessResponse,
+)
+def get_database_connection_access_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> DatabaseConnectionAccessResponse:
+    """Return a connection's access restriction state and member grants."""
+
+    connection, workspace = _require_admin_connection_or_404(
+        session,
+        workspace_id,
+        database_connection_id,
+        current_user,
+    )
+    grants = list_connection_member_grants(session, connection)
+    return to_database_connection_access_response(connection, grants)
+
+
+@router.put(
+    "/{workspace_id}/database-connections/{database_connection_id}/access",
+    response_model=DatabaseConnectionAccessResponse,
+)
+def update_database_connection_access_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    payload: DatabaseConnectionAccessUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> DatabaseConnectionAccessResponse:
+    """Restrict or unrestrict a connection's access."""
+
+    connection, workspace = _require_admin_connection_or_404(
+        session,
+        workspace_id,
+        database_connection_id,
+        current_user,
+    )
+    was_restricted = connection.access_restricted
+    set_connection_access_restricted(
+        session,
+        connection,
+        access_restricted=payload.access_restricted,
+    )
+    if was_restricted != payload.access_restricted:
+        create_audit_log(
+            session,
+            event_type=(
+                "database_connection.access_restricted"
+                if payload.access_restricted
+                else "database_connection.access_unrestricted"
+            ),
+            user=current_user,
+            workspace=workspace,
+            metadata={"database_connection_id": str(connection.id)},
+        )
+    session.commit()
+    session.refresh(connection)
+    grants = list_connection_member_grants(session, connection)
+    return to_database_connection_access_response(connection, grants)
+
+
+@router.post(
+    "/{workspace_id}/database-connections/{database_connection_id}/access/grants",
+    response_model=DatabaseConnectionAccessResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def grant_database_connection_access_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    payload: DatabaseConnectionAccessGrantRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> DatabaseConnectionAccessResponse:
+    """Grant a workspace member access to a connection."""
+
+    connection, workspace = _require_admin_connection_or_404(
+        session,
+        workspace_id,
+        database_connection_id,
+        current_user,
+    )
+    try:
+        grant_connection_access(
+            session,
+            workspace=workspace,
+            connection=connection,
+            member_user_id=payload.user_id,
+        )
+    except ConnectionAccessMemberNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    create_audit_log(
+        session,
+        event_type="database_connection.access_granted",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "database_connection_id": str(connection.id),
+            "member_user_id": str(payload.user_id),
+        },
+    )
+    session.commit()
+    session.refresh(connection)
+    grants = list_connection_member_grants(session, connection)
+    return to_database_connection_access_response(connection, grants)
+
+
+@router.delete(
+    "/{workspace_id}/database-connections/{database_connection_id}/access/grants/{member_user_id}",
+    response_model=DatabaseConnectionAccessResponse,
+)
+def revoke_database_connection_access_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    member_user_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> DatabaseConnectionAccessResponse:
+    """Revoke a workspace member's access grant to a connection."""
+
+    connection, workspace = _require_admin_connection_or_404(
+        session,
+        workspace_id,
+        database_connection_id,
+        current_user,
+    )
+    try:
+        revoke_connection_access(
+            session,
+            connection=connection,
+            member_user_id=member_user_id,
+        )
+    except ConnectionAccessGrantNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    create_audit_log(
+        session,
+        event_type="database_connection.access_revoked",
+        user=current_user,
+        workspace=workspace,
+        metadata={
+            "database_connection_id": str(connection.id),
+            "member_user_id": str(member_user_id),
+        },
+    )
+    session.commit()
+    session.refresh(connection)
+    grants = list_connection_member_grants(session, connection)
+    return to_database_connection_access_response(connection, grants)
