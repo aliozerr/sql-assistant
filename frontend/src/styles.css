@@ -1823,6 +1823,22 @@ h3 {
   vertical-align: middle;
 }
 
+.connection-policy-rule-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
 .connection-access-toggle {
   display: flex;
   flex-direction: row;
@@ -2834,6 +2850,38 @@ h3 {
   color: var(--muted);
   font-size: 0.85rem;
   line-height: 1.4;
+}
+
+.chat-policy-denied {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--danger-border);
+  border-left: 3px solid var(--danger);
+  border-radius: 12px;
+  background: var(--danger-surface);
+}
+
+.chat-policy-denied-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger-text);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.chat-policy-denied-label svg {
+  flex: 0 0 auto;
+}
+
+.chat-policy-denied-message {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.45;
 }
 
 .chat-feedback-actions {

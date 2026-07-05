@@ -7,6 +7,7 @@ import {
   getEditableGeneratedSql,
   getFollowupSuggestions,
   getPhaseFourTraceInsights,
+  getPolicyDenial,
   getVisualizationPlanPreview,
   numericValue,
 } from "./ChatSessionShell";
@@ -173,6 +174,109 @@ describe("getClarification", () => {
     };
     expect(getFollowupSuggestions(metadata)).toEqual([]);
     expect(getEditableGeneratedSql(metadata)).toBeNull();
+  });
+});
+
+describe("getPolicyDenial", () => {
+  it("returns the policy violations for a denied message", () => {
+    expect(
+      getPolicyDenial({
+        query_pipeline_status: "policy_denied",
+        data_access_policy: {
+          status: "denied",
+          violations: ["Access to column 'orders.country' is denied by policy."],
+          rule_count: 1,
+        },
+      }),
+    ).toEqual({
+      violations: ["Access to column 'orders.country' is denied by policy."],
+    });
+  });
+
+  it("classifies a denied message even without policy metadata", () => {
+    expect(getPolicyDenial({ query_pipeline_status: "policy_denied" })).toEqual({
+      violations: [],
+    });
+  });
+
+  it("returns null for every other pipeline status", () => {
+    expect(getPolicyDenial({})).toBeNull();
+    expect(
+      getPolicyDenial({
+        query_pipeline_status: "answered",
+        data_access_policy: { status: "allowed", violations: [], rule_count: 1 },
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps the follow-up chips empty on a denied message", () => {
+    const metadata = {
+      query_pipeline_status: "policy_denied",
+      data_access_policy: { status: "denied", violations: [], rule_count: 1 },
+      // Denied turns stop before execution, so no follow-up stage ever ran.
+    };
+    expect(getFollowupSuggestions(metadata)).toEqual([]);
+  });
+});
+
+describe("policy trace insights", () => {
+  it("shows a denied policy decision with its violations", () => {
+    const insights = getPhaseFourTraceInsights({
+      data_access_policy: {
+        status: "denied",
+        violations: ["Access to table 'salaries' is denied by policy."],
+        rule_count: 2,
+      },
+    });
+
+    expect(insights).toContainEqual({
+      label: "Policy",
+      tone: "danger",
+      value: "Denied",
+      detail: "2 rules",
+      notes: ["Access to table 'salaries' is denied by policy."],
+    });
+  });
+
+  it("shows an owner bypass on an allowed decision", () => {
+    const insights = getPhaseFourTraceInsights({
+      data_access_policy: {
+        status: "allowed",
+        violations: [],
+        rule_count: 1,
+        bypass_reason: "workspace_manager",
+      },
+    });
+
+    expect(insights).toContainEqual({
+      label: "Policy",
+      tone: "success",
+      value: "Allowed",
+      detail: "1 rule · Bypass: Workspace Manager",
+      notes: [],
+    });
+  });
+
+  it("shows not applicable as neutral without details", () => {
+    const insights = getPhaseFourTraceInsights({
+      data_access_policy: { status: "not_applicable", violations: [], rule_count: 0 },
+    });
+
+    expect(insights).toContainEqual({
+      label: "Policy",
+      tone: "neutral",
+      value: "Not Applicable",
+      detail: "0 rules",
+      notes: [],
+    });
+  });
+
+  it("omits the policy card when the gate never ran", () => {
+    const insights = getPhaseFourTraceInsights({
+      query_safety: { status: "passed", warnings: [] },
+    });
+
+    expect(insights.map((insight) => insight.label)).not.toContain("Policy");
   });
 });
 

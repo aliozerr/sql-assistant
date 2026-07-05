@@ -11,6 +11,8 @@ import type {
   Dashboard,
   DashboardCreatePayload,
   DashboardUpdatePayload,
+  DataAccessPolicyRules,
+  DataAccessPolicyRuleType,
   DatabaseConnection,
   DatabaseConnectionAccess,
   DatabaseProviderType,
@@ -846,6 +848,54 @@ export function revokeDatabaseConnectionAccess(
 ): Promise<DatabaseConnectionAccess> {
   return request<DatabaseConnectionAccess>(
     `/workspaces/${workspaceId}/database-connections/${connectionId}/access/grants/${userId}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function listDataAccessPolicyRules(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+): Promise<DataAccessPolicyRules> {
+  return request<DataAccessPolicyRules>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/policy-rules`,
+    {
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function createDataAccessPolicyRule(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+  payload: {
+    rule_type: DataAccessPolicyRuleType;
+    table_name: string;
+    column_name?: string;
+  },
+): Promise<DataAccessPolicyRules> {
+  return request<DataAccessPolicyRules>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/policy-rules`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteDataAccessPolicyRule(
+  accessToken: string,
+  workspaceId: string,
+  connectionId: string,
+  ruleId: string,
+): Promise<DataAccessPolicyRules> {
+  return request<DataAccessPolicyRules>(
+    `/workspaces/${workspaceId}/database-connections/${connectionId}/policy-rules/${ruleId}`,
     {
       method: "DELETE",
       headers: authHeaders(accessToken),

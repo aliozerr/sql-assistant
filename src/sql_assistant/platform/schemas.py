@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sql_assistant.platform.models import (
     ChatMessageFeedbackRating,
     ChatMessageRole,
+    DataAccessPolicyRuleType,
     DatabaseProviderType,
     LLMProviderType,
     QueryMemoryCandidateStatus,
@@ -591,6 +592,35 @@ class DatabaseConnectionAccessResponse(BaseModel):
     database_connection_id: UUID
     access_restricted: bool
     grants: list[DatabaseConnectionAccessGrantResponse]
+
+
+class DataAccessPolicyRuleCreateRequest(BaseModel):
+    """Payload for adding one deny rule to a connection's data access policy."""
+
+    rule_type: DataAccessPolicyRuleType
+    table_name: str = Field(min_length=1, max_length=255)
+    column_name: str | None = Field(default=None, max_length=255)
+
+
+class DataAccessPolicyRuleResponse(BaseModel):
+    """One table/column deny rule attached to a database connection.
+
+    ``column_name`` is the empty string for ``deny_table`` rules, matching how
+    the rule is stored.
+    """
+
+    id: UUID
+    rule_type: DataAccessPolicyRuleType
+    table_name: str
+    column_name: str
+    created_at: datetime
+
+
+class DataAccessPolicyRulesResponse(BaseModel):
+    """A connection's data access policy rules returned to workspace admins."""
+
+    database_connection_id: UUID
+    rules: list[DataAccessPolicyRuleResponse]
 
 
 class DatabaseConnectionTestResponse(BaseModel):

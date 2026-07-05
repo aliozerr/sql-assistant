@@ -5,11 +5,15 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings
+from sql_assistant.platform.data_access_policy_service import (
+    DataAccessPolicyDecision,
+    evaluate_data_access_policy,
+)
 from sql_assistant.platform.database_metadata_service import (
     DatabaseSchemaMetadata,
     try_discover_database_schema,
 )
-from sql_assistant.platform.models import DatabaseConnection, Workspace
+from sql_assistant.platform.models import DatabaseConnection, User, Workspace
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
     ReadOnlyQueryExecutionResult,
@@ -52,6 +56,7 @@ class ChatSqlRerunResult:
     sql_hash: str
     dialect: str
     query_safety: QuerySafetyCheckResult
+    data_access_policy: DataAccessPolicyDecision
     execution: ReadOnlyQueryExecutionResult
     row_limit: int
     schema_hash: str | None
@@ -76,6 +81,7 @@ def resolve_rerun_row_limit(source_metadata: dict[str, object]) -> int:
 def rerun_edited_sql(
     session: Session,
     *,
+    user: User,
     workspace: Workspace,
     database_connection: DatabaseConnection,
     settings: Settings,
@@ -86,10 +92,11 @@ def rerun_edited_sql(
 
     Runs the exact same gate the SQL pipeline applies to generated SQL and in
     the same order — :func:`validate_readonly_sql`, then
-    :func:`evaluate_generated_sql_safety`, then bounded read-only execution via
+    :func:`evaluate_generated_sql_safety`, then the workspace data access
+    policy, then bounded read-only execution via
     :func:`execute_readonly_query` — with the pipeline's row cap and the shared
-    execution timeout. Fails closed on any validation or safety failure so a
-    manual edit can never smuggle writes past the read-only guard.
+    execution timeout. Fails closed on any validation, safety, or policy
+    failure so a manual edit can never smuggle past the pipeline's guards.
     """
 
     dialect = get_sqlglot_dialect(database_connection.provider_type)
@@ -114,6 +121,21 @@ def rerun_edited_sql(
             "The edited SQL failed the deterministic safety check."
         )
 
+    data_access_policy = evaluate_data_access_policy(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        sql=sql,
+        dialect=dialect,
+        schema=schema,
+    )
+    if data_access_policy.is_denied:
+        raise ChatSqlRerunValidationError(
+            " ".join(data_access_policy.violations)
+            or "The edited SQL is blocked by the workspace data access policy."
+        )
+
     try:
         execution = execute_readonly_query(
             database_connection,
@@ -133,6 +155,7 @@ def rerun_edited_sql(
         sql_hash=hash_sql(sql),
         dialect=dialect,
         query_safety=query_safety,
+        data_access_policy=data_access_policy,
         execution=execution,
         row_limit=row_limit,
         schema_hash=schema_hash,

@@ -1,4 +1,4 @@
-import { Lock, Pencil, Trash2 } from "lucide-react";
+import { Lock, Pencil, Shield, Trash2 } from "lucide-react";
 
 import type { ConnectionTestResponse } from "./types";
 
@@ -19,6 +19,7 @@ type ConnectionListProps = {
   onEdit: (connectionId: string) => void;
   onTest: (connectionId: string) => void;
   onManageAccess?: (connectionId: string) => void;
+  onManagePolicy?: (connectionId: string) => void;
 };
 
 export function ConnectionList({
@@ -28,6 +29,7 @@ export function ConnectionList({
   onEdit,
   onTest,
   onManageAccess,
+  onManagePolicy,
 }: ConnectionListProps) {
   if (items.length === 0) {
     return <p className="empty-state">{emptyText}</p>;
@@ -68,6 +70,17 @@ export function ConnectionList({
                     type="button"
                   >
                     <Lock size={15} />
+                  </button>
+                ) : null}
+                {onManagePolicy ? (
+                  <button
+                    aria-label={`Manage data access policy for ${item.label}`}
+                    className="connection-icon-button"
+                    disabled={item.isDeleting}
+                    onClick={() => onManagePolicy(item.id)}
+                    type="button"
+                  >
+                    <Shield size={15} />
                   </button>
                 ) : null}
                 <button

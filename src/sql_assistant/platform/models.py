@@ -133,6 +133,13 @@ class ScheduleRunStatus(StrEnum):
     ERROR = "error"
 
 
+class DataAccessPolicyRuleType(StrEnum):
+    """Kind of table/column restriction a data access policy rule expresses."""
+
+    DENY_TABLE = "deny_table"
+    DENY_COLUMN = "deny_column"
+
+
 def enum_values(enum_class: type[StrEnum]) -> list[str]:
     """Return enum values for SQLAlchemy enum storage."""
 
@@ -687,6 +694,58 @@ class DatabaseConnectionMemberAccess(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="member_access_grants"
     )
     user: Mapped[User] = relationship()
+
+
+class DataAccessPolicyRule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One table- or column-level restriction on a database connection.
+
+    Rules are deny-based and apply to workspace members only: owners and
+    admins always bypass them. ``deny_table`` rules block any query that reads
+    the named table; ``deny_column`` rules block any query that reads the named
+    column of that table (including via ``SELECT *`` expansion). Table and
+    column names are stored lowercase so matching is case-insensitive, and
+    ``column_name`` is the empty string (never NULL) for table rules so the
+    uniqueness constraint stays airtight across both rule types. Enforcement
+    is fail-closed: queries whose references cannot be fully resolved against
+    the schema snapshot are rejected whenever any rule exists for the
+    connection.
+    """
+
+    __tablename__ = "data_access_policy_rules"
+    __table_args__ = (
+        UniqueConstraint(
+            "database_connection_id",
+            "rule_type",
+            "table_name",
+            "column_name",
+            name="uq_data_access_policy_rules_connection_rule_table_column",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    database_connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    rule_type: Mapped[DataAccessPolicyRuleType] = mapped_column(
+        Enum(
+            DataAccessPolicyRuleType,
+            name="data_access_policy_rule_type",
+            values_callable=enum_values,
+        ),
+        nullable=False,
+    )
+    table_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    column_name: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="", server_default=""
+    )
+
+    database_connection: Mapped[DatabaseConnection] = relationship()
 
 
 class UsageEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):

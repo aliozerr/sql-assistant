@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   Send,
+  ShieldAlert,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -87,6 +88,22 @@ export function getClarification(
   return { question, reason: clarification ? stringMetadata(clarification, "reason") : null };
 }
 
+// A data-access-policy denial: the pipeline generated SQL but refused to run
+// it because a workspace deny rule (or an unresolvable reference while rules
+// exist) blocked the statement. Present only on assistant messages whose
+// pipeline status is "policy_denied"; the message content already carries the
+// human-readable explanation, and the metadata lists every violation. A
+// non-null result means "render this as a blocked state, not a normal answer".
+export function getPolicyDenial(
+  metadata: Record<string, unknown>,
+): PolicyDenial | null {
+  if (stringMetadata(metadata, "query_pipeline_status") !== "policy_denied") {
+    return null;
+  }
+  const policy = objectMetadata(metadata, "data_access_policy");
+  return { violations: policy ? stringArrayMetadata(policy, "violations") : [] };
+}
+
 // Backend-validated follow-up questions carried by an assistant message's
 // metadata; only successful ("ok") suggestion stages produce clickable chips.
 export function getFollowupSuggestions(metadata: Record<string, unknown>): string[] {
@@ -107,6 +124,10 @@ function hasGeneratedSql(message: ChatMessage): boolean {
 type ClarificationRequest = {
   question: string;
   reason: string | null;
+};
+
+type PolicyDenial = {
+  violations: string[];
 };
 
 type QueryResultPreview = {
@@ -1080,6 +1101,35 @@ export function getPhaseFourTraceInsights(metadata: Record<string, unknown>): Pi
     }
   }
 
+  const dataAccessPolicy = objectMetadata(metadata, "data_access_policy");
+  if (dataAccessPolicy) {
+    const status = stringMetadata(dataAccessPolicy, "status");
+    const ruleCount = numberMetadata(dataAccessPolicy, "rule_count");
+    const violations = stringArrayMetadata(dataAccessPolicy, "violations");
+    const bypassReason = stringMetadata(dataAccessPolicy, "bypass_reason");
+    if (status) {
+      const detailParts: string[] = [];
+      if (ruleCount !== null) {
+        detailParts.push(`${ruleCount} rule${ruleCount === 1 ? "" : "s"}`);
+      }
+      if (bypassReason) {
+        detailParts.push(`Bypass: ${formatStatusValue(bypassReason)}`);
+      }
+      insights.push({
+        label: "Policy",
+        tone:
+          status === "denied"
+            ? "danger"
+            : status === "allowed"
+              ? "success"
+              : "neutral",
+        value: formatStatusValue(status),
+        detail: detailParts.length > 0 ? detailParts.join(" · ") : undefined,
+        notes: violations,
+      });
+    }
+  }
+
   const qualityJudge = objectMetadata(metadata, "quality_judge");
   if (qualityJudge) {
     const status = stringMetadata(qualityJudge, "status");
@@ -1563,13 +1613,19 @@ function truncateDecimalDisplay(value: string): string {
   return truncatedFraction ? `${match[1]}.${truncatedFraction}` : match[1];
 }
 
-// A clarification message renders as a distinct callout instead of the normal
-// answer body; every other message renders through the shared content renderer.
+// A clarification message renders as a distinct callout, and a policy-denied
+// message renders as a blocked-state callout, instead of the normal answer
+// body; every other message renders through the shared content renderer.
 function ChatMessageBody({ message }: { message: ChatMessage }): ReactNode {
   const clarification =
     message.role === "assistant" ? getClarification(message.metadata) : null;
   if (clarification !== null) {
     return <ClarificationCallout clarification={clarification} />;
+  }
+  const policyDenial =
+    message.role === "assistant" ? getPolicyDenial(message.metadata) : null;
+  if (policyDenial !== null) {
+    return <PolicyDeniedCallout content={message.content} />;
   }
   return <>{renderChatMessageContent(message)}</>;
 }
@@ -1589,6 +1645,20 @@ function ClarificationCallout({
       {clarification.reason ? (
         <p className="chat-clarification-reason">{clarification.reason}</p>
       ) : null}
+    </div>
+  );
+}
+
+// The message content already carries the full denial explanation (including
+// the first violation); the trace's Policy card lists every violation.
+function PolicyDeniedCallout({ content }: { content: string }): ReactNode {
+  return (
+    <div className="chat-policy-denied" role="note" aria-label="Query blocked by policy">
+      <span className="chat-policy-denied-label">
+        <ShieldAlert size={14} />
+        Blocked by data access policy
+      </span>
+      <p className="chat-policy-denied-message">{content}</p>
     </div>
   );
 }

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from sql_assistant.api.routes.workspace_common import (
@@ -14,6 +14,13 @@ from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
+from sql_assistant.platform.data_access_policy_service import (
+    DataAccessPolicyRuleNotFoundError,
+    DataAccessPolicyRuleValidationError,
+    create_data_access_policy_rule,
+    delete_data_access_policy_rule,
+    list_data_access_policy_rules,
+)
 from sql_assistant.platform.database_connection_service import (
     ConnectionAccessGrantNotFoundError,
     ConnectionAccessMemberNotFoundError,
@@ -37,6 +44,7 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_schema,
 )
 from sql_assistant.platform.models import (
+    DataAccessPolicyRule,
     DatabaseConnection,
     DatabaseConnectionMemberAccess,
     User,
@@ -56,6 +64,9 @@ from sql_assistant.platform.schema_snapshot_service import (
     get_latest_database_schema_snapshot,
 )
 from sql_assistant.platform.schemas import (
+    DataAccessPolicyRuleCreateRequest,
+    DataAccessPolicyRuleResponse,
+    DataAccessPolicyRulesResponse,
     DatabaseConnectionAccessGrantRequest,
     DatabaseConnectionAccessGrantResponse,
     DatabaseConnectionAccessResponse,
@@ -764,3 +775,164 @@ def revoke_database_connection_access_endpoint(
     session.refresh(connection)
     grants = list_connection_member_grants(session, connection)
     return to_database_connection_access_response(connection, grants)
+
+
+def to_data_access_policy_rule_response(
+    rule: DataAccessPolicyRule,
+) -> DataAccessPolicyRuleResponse:
+    """Convert a policy rule ORM row into a public response model."""
+
+    return DataAccessPolicyRuleResponse(
+        id=rule.id,
+        rule_type=rule.rule_type,
+        table_name=rule.table_name,
+        column_name=rule.column_name,
+        created_at=rule.created_at,
+    )
+
+
+def to_data_access_policy_rules_response(
+    connection: DatabaseConnection,
+    rules: list[DataAccessPolicyRule],
+) -> DataAccessPolicyRulesResponse:
+    """Convert a connection and its policy rules into a policy response model."""
+
+    return DataAccessPolicyRulesResponse(
+        database_connection_id=connection.id,
+        rules=[to_data_access_policy_rule_response(rule) for rule in rules],
+    )
+
+
+def _policy_rule_audit_metadata(
+    connection: DatabaseConnection,
+    rule: DataAccessPolicyRule,
+) -> dict[str, object]:
+    """Build secretless audit metadata describing one policy rule."""
+
+    return {
+        "database_connection_id": str(connection.id),
+        "policy_rule_id": str(rule.id),
+        "rule_type": rule.rule_type.value,
+        "table_name": rule.table_name,
+        "column_name": rule.column_name,
+    }
+
+
+@router.get(
+    "/{workspace_id}/database-connections/{database_connection_id}/policy-rules",
+    response_model=DataAccessPolicyRulesResponse,
+)
+def list_data_access_policy_rules_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> DataAccessPolicyRulesResponse:
+    """Return a connection's data access policy rules."""
+
+    connection, _workspace = _require_admin_connection_or_404(
+        session,
+        workspace_id,
+        database_connection_id,
+        current_user,
+    )
+    rules = list_data_access_policy_rules(session, connection)
+    return to_data_access_policy_rules_response(connection, rules)
+
+
+@router.post(
+    "/{workspace_id}/database-connections/{database_connection_id}/policy-rules",
+    response_model=DataAccessPolicyRulesResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_data_access_policy_rule_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    payload: DataAccessPolicyRuleCreateRequest,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> DataAccessPolicyRulesResponse:
+    """Add one deny rule to a connection's data access policy.
+
+    Identifiers are normalized to lowercase before storage. Creation is
+    idempotent, mirroring the access grants endpoint: re-posting an already
+    existing rule returns 200 with the unchanged rule set (a fresh rule
+    returns 201), and only real creations write an audit log entry.
+    """
+
+    connection, workspace = _require_admin_connection_or_404(
+        session,
+        workspace_id,
+        database_connection_id,
+        current_user,
+    )
+    try:
+        rule, created = create_data_access_policy_rule(
+            session,
+            workspace=workspace,
+            database_connection=connection,
+            rule_type=payload.rule_type,
+            table_name=payload.table_name,
+            column_name=payload.column_name,
+        )
+    except DataAccessPolicyRuleValidationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+    if created:
+        create_audit_log(
+            session,
+            event_type="database_connection.policy_rule_created",
+            user=current_user,
+            workspace=workspace,
+            metadata=_policy_rule_audit_metadata(connection, rule),
+        )
+    else:
+        response.status_code = status.HTTP_200_OK
+    session.commit()
+    rules = list_data_access_policy_rules(session, connection)
+    return to_data_access_policy_rules_response(connection, rules)
+
+
+@router.delete(
+    "/{workspace_id}/database-connections/{database_connection_id}/policy-rules/{rule_id}",
+    response_model=DataAccessPolicyRulesResponse,
+)
+def delete_data_access_policy_rule_endpoint(
+    workspace_id: UUID,
+    database_connection_id: UUID,
+    rule_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> DataAccessPolicyRulesResponse:
+    """Remove one deny rule from a connection's data access policy."""
+
+    connection, workspace = _require_admin_connection_or_404(
+        session,
+        workspace_id,
+        database_connection_id,
+        current_user,
+    )
+    try:
+        rule = delete_data_access_policy_rule(
+            session,
+            database_connection=connection,
+            rule_id=rule_id,
+        )
+    except DataAccessPolicyRuleNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    create_audit_log(
+        session,
+        event_type="database_connection.policy_rule_deleted",
+        user=current_user,
+        workspace=workspace,
+        metadata=_policy_rule_audit_metadata(connection, rule),
+    )
+    session.commit()
+    rules = list_data_access_policy_rules(session, connection)
+    return to_data_access_policy_rules_response(connection, rules)
