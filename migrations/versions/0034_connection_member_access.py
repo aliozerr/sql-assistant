@@ -1,7 +1,7 @@
 """add per-connection member access control
 
-Revision ID: 0033_conn_member_access
-Revises: 0032_dashboards
+Revision ID: 0034_conn_member_access
+Revises: 0033_add_followup_usage_op
 Create Date: 2026-07-04
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0033_conn_member_access"
-down_revision: str | None = "0032_dashboards"
+revision: str = "0034_conn_member_access"
+down_revision: str | None = "0033_add_followup_usage_op"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
