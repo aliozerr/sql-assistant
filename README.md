@@ -77,6 +77,9 @@ human approval** before learned examples are reused.
   [Evaluation benchmark](#evaluation-benchmark).
 - 👥 **Workspaces, roles & invitations** — owner / admin / member roles, hashed-token invitations, and
   workspace-scoped audit logs.
+- 🛡️ **Per-connection data access policies** — owners/admins attach deny-table / deny-column rules to a
+  database connection; member queries that touch a denied table or column (or that can't be fully
+  resolved against the schema) are blocked fail-closed before execution, while owners/admins bypass.
 - 📈 **Observability** — per-operation latency (p50/p95), token usage, and operation status, scoped per
   workspace.
 

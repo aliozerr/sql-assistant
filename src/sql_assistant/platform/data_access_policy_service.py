@@ -27,6 +27,7 @@ creates the first rule.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from uuid import UUID
 
 import sqlglot
 from sqlalchemy import select
@@ -67,6 +68,18 @@ class DataAccessPolicyDecision:
         return self.status == POLICY_STATUS_DENIED
 
 
+class DataAccessPolicyRuleError(ValueError):
+    """Base error for a data access policy rule management failure."""
+
+
+class DataAccessPolicyRuleValidationError(DataAccessPolicyRuleError):
+    """Raised when a rule's identifiers are invalid for its rule type."""
+
+
+class DataAccessPolicyRuleNotFoundError(DataAccessPolicyRuleError):
+    """Raised when a policy rule does not exist on the connection."""
+
+
 def normalize_policy_identifier(name: str) -> str:
     """Normalize a table/column identifier for case-insensitive rule matching."""
 
@@ -87,6 +100,93 @@ def list_data_access_policy_rules(
         .order_by(DataAccessPolicyRule.created_at)
     )
     return list(session.scalars(statement).all())
+
+
+def create_data_access_policy_rule(
+    session: Session,
+    *,
+    workspace: Workspace,
+    database_connection: DatabaseConnection,
+    rule_type: DataAccessPolicyRuleType,
+    table_name: str,
+    column_name: str | None = None,
+) -> tuple[DataAccessPolicyRule, bool]:
+    """Create one deny rule on a connection, returning ``(rule, created)``.
+
+    Identifiers are normalized with :func:`normalize_policy_identifier` before
+    storage so rules always match case-insensitively. Creation is idempotent,
+    mirroring the connection access grants: re-creating an identical rule
+    returns the existing row with ``created=False`` instead of raising.
+
+    Raises :class:`DataAccessPolicyRuleValidationError` when the normalized
+    table name is empty, when a ``deny_column`` rule is missing a column name,
+    or when a ``deny_table`` rule carries one.
+    """
+
+    normalized_table = normalize_policy_identifier(table_name)
+    normalized_column = normalize_policy_identifier(column_name or "")
+    if not normalized_table:
+        raise DataAccessPolicyRuleValidationError(
+            "A table name is required for a policy rule."
+        )
+    if rule_type == DataAccessPolicyRuleType.DENY_COLUMN and not normalized_column:
+        raise DataAccessPolicyRuleValidationError(
+            "A column name is required for a deny_column rule."
+        )
+    if rule_type == DataAccessPolicyRuleType.DENY_TABLE and normalized_column:
+        raise DataAccessPolicyRuleValidationError(
+            "A deny_table rule must not name a column."
+        )
+
+    existing = session.scalars(
+        select(DataAccessPolicyRule).where(
+            DataAccessPolicyRule.database_connection_id == database_connection.id,
+            DataAccessPolicyRule.rule_type == rule_type,
+            DataAccessPolicyRule.table_name == normalized_table,
+            DataAccessPolicyRule.column_name == normalized_column,
+        )
+    ).one_or_none()
+    if existing is not None:
+        return existing, False
+
+    rule = DataAccessPolicyRule(
+        workspace_id=workspace.id,
+        database_connection_id=database_connection.id,
+        rule_type=rule_type,
+        table_name=normalized_table,
+        column_name=normalized_column,
+    )
+    session.add(rule)
+    session.flush()
+    return rule, True
+
+
+def delete_data_access_policy_rule(
+    session: Session,
+    *,
+    database_connection: DatabaseConnection,
+    rule_id: UUID,
+) -> DataAccessPolicyRule:
+    """Delete one policy rule by id and return the removed row.
+
+    Raises :class:`DataAccessPolicyRuleNotFoundError` when the rule does not
+    exist on this connection, so callers can map it to a 404 without leaking
+    rules that belong to other connections.
+    """
+
+    rule = session.scalars(
+        select(DataAccessPolicyRule).where(
+            DataAccessPolicyRule.id == rule_id,
+            DataAccessPolicyRule.database_connection_id == database_connection.id,
+        )
+    ).one_or_none()
+    if rule is None:
+        raise DataAccessPolicyRuleNotFoundError(
+            "No such policy rule exists for this connection."
+        )
+    session.delete(rule)
+    session.flush()
+    return rule
 
 
 def evaluate_data_access_policy(

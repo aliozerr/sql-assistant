@@ -329,6 +329,22 @@ export type DatabaseConnectionAccess = {
   grants: DatabaseConnectionAccessGrant[];
 };
 
+export type DataAccessPolicyRuleType = "deny_table" | "deny_column";
+
+export type DataAccessPolicyRule = {
+  id: string;
+  rule_type: DataAccessPolicyRuleType;
+  table_name: string;
+  /** Empty string for deny_table rules, matching backend storage. */
+  column_name: string;
+  created_at: string;
+};
+
+export type DataAccessPolicyRules = {
+  database_connection_id: string;
+  rules: DataAccessPolicyRule[];
+};
+
 export type ConnectionTestResponse = {
   is_successful: boolean;
   message: string;

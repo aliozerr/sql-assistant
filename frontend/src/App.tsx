@@ -18,6 +18,7 @@ import {
   Plus,
   ScrollText,
   Server,
+  Shield,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -59,11 +60,13 @@ import {
   askChatQuestionStream,
   clearChatMessages,
   createChatSession,
+  createDataAccessPolicyRule,
   createDatabaseConnection,
   createLlmProviderConnection,
   createWorkspace,
   createWorkspaceInvitation,
   deleteChatSession,
+  deleteDataAccessPolicyRule,
   deleteDatabaseConnection,
   deleteLlmProviderConnection,
   deleteWorkspace,
@@ -88,6 +91,7 @@ import {
   updateReportSchedule,
   listChatMessages,
   listChatSessions,
+  listDataAccessPolicyRules,
   listDatabaseConnections,
   listLlmProviderConnections,
   listQueryMemoryCandidates,
@@ -114,6 +118,14 @@ import {
   describeAccessState,
   grantDisplayName,
 } from "./lib/connectionAccess";
+import {
+  describePolicyRuleCount,
+  formatPolicyRuleTarget,
+  policyColumnSuggestions,
+  policyRuleTypeLabel,
+  policyTableSuggestions,
+  validatePolicyRuleDraft,
+} from "./lib/dataAccessPolicy";
 import { canManageWorkspace, getInitialWorkspace, getWorkspaceInitials } from "./lib/workspace";
 import { useConfirm, usePrompt } from "./ConfirmDialog";
 import type {
@@ -123,6 +135,8 @@ import type {
   ChatMessageFeedbackRating,
   ChatSession,
   ConnectionTestResponse,
+  DataAccessPolicyRules,
+  DataAccessPolicyRuleType,
   DatabaseConnection,
   DatabaseConnectionAccess,
   DatabaseProviderType,
@@ -549,6 +563,14 @@ function Dashboard({
   const [isLoadingConnectionAccess, setIsLoadingConnectionAccess] = useState(false);
   const [isUpdatingConnectionAccess, setIsUpdatingConnectionAccess] = useState(false);
   const [grantMemberUserId, setGrantMemberUserId] = useState("");
+  const [policyEditorConnectionId, setPolicyEditorConnectionId] = useState<string | null>(null);
+  const [policyRules, setPolicyRules] = useState<DataAccessPolicyRules | null>(null);
+  const [policyRulesError, setPolicyRulesError] = useState<string | null>(null);
+  const [isLoadingPolicyRules, setIsLoadingPolicyRules] = useState(false);
+  const [isUpdatingPolicyRules, setIsUpdatingPolicyRules] = useState(false);
+  const [policyRuleType, setPolicyRuleType] = useState<DataAccessPolicyRuleType>("deny_table");
+  const [policyRuleTableName, setPolicyRuleTableName] = useState("");
+  const [policyRuleColumnName, setPolicyRuleColumnName] = useState("");
   const [metadataConnectionId, setMetadataConnectionId] = useState("");
   const [metadataView, setMetadataView] = useState<"tables" | "diagram">("tables");
   const [metadataError, setMetadataError] = useState<string | null>(null);
@@ -984,6 +1006,19 @@ function Dashboard({
   const availableGrantMembers = connectionAccess
     ? availableMembersForGrant(connectionAccessMembers, connectionAccess.grants)
     : [];
+  const policyEditorConnection =
+    databaseConnections.find((connection) => connection.id === policyEditorConnectionId) ?? null;
+  // Name suggestions come from the metadata section's schema snapshot, but only
+  // when that snapshot belongs to the connection whose policy is being edited.
+  const policyEditorSchema =
+    policyEditorConnectionId !== null && metadataConnectionId === policyEditorConnectionId
+      ? databaseSchema
+      : null;
+  const policyRuleDraftError = validatePolicyRuleDraft({
+    ruleType: policyRuleType,
+    tableName: policyRuleTableName,
+    columnName: policyRuleColumnName,
+  });
   const selectedWorkspaceId = selectedWorkspace?.id ?? null;
   const selectedChatSessionId = selectedChatSession?.id ?? null;
   // Derive the current chat's in-flight state from the per-session map so the
@@ -1021,6 +1056,7 @@ function Dashboard({
     setEditingLlmConnectionId(null);
     setEditingDatabaseConnectionId(null);
     closeConnectionAccessEditor();
+    closeConnectionPolicyEditor();
     setMetadataConnectionId("");
     setMetadataError(null);
     setIsDiscoveringMetadata(false);
@@ -2479,6 +2515,104 @@ function Dashboard({
     }
   }
 
+  function closeConnectionPolicyEditor(): void {
+    setPolicyEditorConnectionId(null);
+    setPolicyRules(null);
+    setPolicyRulesError(null);
+    setIsLoadingPolicyRules(false);
+    setIsUpdatingPolicyRules(false);
+    setPolicyRuleType("deny_table");
+    setPolicyRuleTableName("");
+    setPolicyRuleColumnName("");
+  }
+
+  async function openConnectionPolicyEditor(connectionId: string): Promise<void> {
+    if (selectedWorkspace === null || !canManageSelectedWorkspace) {
+      return;
+    }
+    if (policyEditorConnectionId === connectionId) {
+      closeConnectionPolicyEditor();
+      return;
+    }
+
+    closeConnectionPolicyEditor();
+    setPolicyEditorConnectionId(connectionId);
+    setIsLoadingPolicyRules(true);
+    try {
+      const rules = await withAuthenticatedSession((accessToken) =>
+        listDataAccessPolicyRules(accessToken, selectedWorkspace.id, connectionId),
+      );
+      setPolicyRules(rules);
+    } catch (error) {
+      setPolicyRulesError(
+        error instanceof ApiError ? error.message : "Could not load the data access policy.",
+      );
+    } finally {
+      setIsLoadingPolicyRules(false);
+    }
+  }
+
+  async function handleCreatePolicyRule(): Promise<void> {
+    if (
+      selectedWorkspace === null ||
+      policyEditorConnectionId === null ||
+      policyRuleDraftError !== null
+    ) {
+      return;
+    }
+
+    setIsUpdatingPolicyRules(true);
+    setPolicyRulesError(null);
+    try {
+      const rules = await withAuthenticatedSession((accessToken) =>
+        createDataAccessPolicyRule(accessToken, selectedWorkspace.id, policyEditorConnectionId, {
+          rule_type: policyRuleType,
+          table_name: policyRuleTableName,
+          ...(policyRuleType === "deny_column"
+            ? { column_name: policyRuleColumnName }
+            : {}),
+        }),
+      );
+      setPolicyRules(rules);
+      setPolicyRuleTableName("");
+      setPolicyRuleColumnName("");
+      await refreshAuditLogs();
+    } catch (error) {
+      setPolicyRulesError(
+        error instanceof ApiError ? error.message : "Could not add the policy rule.",
+      );
+    } finally {
+      setIsUpdatingPolicyRules(false);
+    }
+  }
+
+  async function handleDeletePolicyRule(ruleId: string): Promise<void> {
+    if (selectedWorkspace === null || policyEditorConnectionId === null) {
+      return;
+    }
+
+    setIsUpdatingPolicyRules(true);
+    setPolicyRulesError(null);
+    try {
+      const rules = await withAuthenticatedSession((accessToken) =>
+        deleteDataAccessPolicyRule(
+          accessToken,
+          selectedWorkspace.id,
+          policyEditorConnectionId,
+          ruleId,
+        ),
+      );
+      setPolicyRules(rules);
+      await refreshAuditLogs();
+    } catch (error) {
+      setPolicyRulesError(
+        error instanceof ApiError ? error.message : "Could not delete the policy rule.",
+      );
+    } finally {
+      setIsUpdatingPolicyRules(false);
+    }
+  }
+
   async function handleTestConnection(
     connectionType: "llm" | "database",
     connectionId: string,
@@ -2567,6 +2701,9 @@ function Dashboard({
         setDatabaseRoutines(null);
         if (accessEditorConnectionId === connectionId) {
           closeConnectionAccessEditor();
+        }
+        if (policyEditorConnectionId === connectionId) {
+          closeConnectionPolicyEditor();
         }
       }
       setConnectionTestResults((currentResults) => {
@@ -3556,6 +3693,9 @@ function Dashboard({
                     onManageAccess={(connectionId) =>
                       void openConnectionAccessEditor(connectionId)
                     }
+                    onManagePolicy={(connectionId) =>
+                      void openConnectionPolicyEditor(connectionId)
+                    }
                   />
                 </form>
 
@@ -3684,6 +3824,164 @@ function Dashboard({
                       <button
                         className="ghost-button compact"
                         onClick={closeConnectionAccessEditor}
+                        type="button"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {policyEditorConnectionId !== null ? (
+                  <div className="connection-card" aria-label="Data access policy">
+                    <div className="connection-card-header">
+                      <span>
+                        <Shield size={18} />
+                      </span>
+                      <div>
+                        <h3>Data access policy</h3>
+                        <p>
+                          {policyEditorConnection?.name ?? "Connection"}
+                          {policyRules
+                            ? ` · ${describePolicyRuleCount(policyRules.rules.length)}`
+                            : ""}
+                        </p>
+                      </div>
+                    </div>
+
+                    {policyRulesError ? (
+                      <p className="form-error">{policyRulesError}</p>
+                    ) : null}
+                    {isLoadingPolicyRules ? (
+                      <p className="empty-state">Loading policy rules...</p>
+                    ) : null}
+
+                    {policyRules ? (
+                      <>
+                        <p className="form-hint">
+                          Deny rules block members from querying the named table or
+                          column. Owners and admins always bypass them, and queries
+                          that cannot be fully resolved are blocked whenever rules
+                          exist.
+                        </p>
+
+                        <div className="field-row">
+                          <label>
+                            Rule type
+                            <select
+                              disabled={isUpdatingPolicyRules}
+                              onChange={(event) =>
+                                setPolicyRuleType(
+                                  event.target.value === "deny_column"
+                                    ? "deny_column"
+                                    : "deny_table",
+                                )
+                              }
+                              value={policyRuleType}
+                            >
+                              <option value="deny_table">Deny table</option>
+                              <option value="deny_column">Deny column</option>
+                            </select>
+                          </label>
+                          <label>
+                            Table
+                            <input
+                              disabled={isUpdatingPolicyRules}
+                              list="policy-rule-table-suggestions"
+                              onChange={(event) =>
+                                setPolicyRuleTableName(event.target.value)
+                              }
+                              placeholder="orders"
+                              value={policyRuleTableName}
+                            />
+                          </label>
+                          {policyRuleType === "deny_column" ? (
+                            <label>
+                              Column
+                              <input
+                                disabled={isUpdatingPolicyRules}
+                                list="policy-rule-column-suggestions"
+                                onChange={(event) =>
+                                  setPolicyRuleColumnName(event.target.value)
+                                }
+                                placeholder="salary"
+                                value={policyRuleColumnName}
+                              />
+                            </label>
+                          ) : null}
+                        </div>
+                        <datalist id="policy-rule-table-suggestions">
+                          {policyTableSuggestions(policyEditorSchema).map((tableName) => (
+                            <option key={tableName} value={tableName} />
+                          ))}
+                        </datalist>
+                        <datalist id="policy-rule-column-suggestions">
+                          {policyColumnSuggestions(
+                            policyEditorSchema,
+                            policyRuleTableName,
+                          ).map((columnName) => (
+                            <option key={columnName} value={columnName} />
+                          ))}
+                        </datalist>
+                        <button
+                          className="primary-button compact"
+                          disabled={isUpdatingPolicyRules || policyRuleDraftError !== null}
+                          onClick={() => void handleCreatePolicyRule()}
+                          type="button"
+                        >
+                          <Plus size={17} />
+                          Add rule
+                        </button>
+
+                        {policyRules.rules.length === 0 ? (
+                          <p className="empty-state">
+                            No rules yet. Members can query everything this connection
+                            exposes.
+                          </p>
+                        ) : (
+                          <div className="connection-list-compact">
+                            {policyRules.rules.map((rule) => (
+                              <article key={rule.id}>
+                                <div className="connection-list-row">
+                                  <div>
+                                    <strong>
+                                      {formatPolicyRuleTarget(rule)}
+                                      <span
+                                        className="connection-policy-rule-badge"
+                                        title={rule.rule_type}
+                                      >
+                                        {policyRuleTypeLabel(rule.rule_type)}
+                                      </span>
+                                    </strong>
+                                    <span>
+                                      {rule.rule_type === "deny_table"
+                                        ? "Members cannot read this table"
+                                        : "Members cannot read this column"}
+                                    </span>
+                                  </div>
+                                  <div className="connection-row-actions">
+                                    <button
+                                      aria-label={`Delete rule for ${formatPolicyRuleTarget(rule)}`}
+                                      className="connection-icon-button danger"
+                                      disabled={isUpdatingPolicyRules}
+                                      onClick={() => void handleDeletePolicyRule(rule.id)}
+                                      type="button"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  </div>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : null}
+
+                    <div className="connection-form-actions">
+                      <button
+                        className="ghost-button compact"
+                        onClick={closeConnectionPolicyEditor}
                         type="button"
                       >
                         Close
