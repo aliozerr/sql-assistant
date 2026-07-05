@@ -295,6 +295,258 @@ def test_run_sql_pipeline_skeleton_answers_deterministically_without_second_llm_
     assert result.metadata["query_pipeline_status"] == "answered"
 
 
+def _build_clarification_pipeline_env(
+    session: Session,
+    tmp_path: Path,
+    settings: Settings,
+    *,
+    email: str,
+) -> tuple[object, object, LLMProviderConnection, object, object]:
+    """Create user/workspace/LLM/DB/chat-session context for clarification tests."""
+
+    target_database_path = tmp_path / "clarification.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE orders (
+                    id INTEGER PRIMARY KEY,
+                    order_date TEXT NOT NULL,
+                    ship_date TEXT NOT NULL,
+                    revenue NUMERIC NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO orders (order_date, ship_date, revenue) "
+                "VALUES ('2026-06-01', '2026-06-03', 120)"
+            )
+        )
+    user = create_user(session, email=email, password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Clarify Analytics")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Clarify")
+    return user, workspace, llm_connection, database_connection, chat_session
+
+
+def test_run_sql_pipeline_skeleton_short_circuits_on_clarification(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    user, workspace, llm_connection, database_connection, chat_session = (
+        _build_clarification_pipeline_env(session, tmp_path, settings, email="clar1@example.com")
+    )
+    clarifying_question = "Which date column should I use — order_date or ship_date?"
+    seen_requests: list[LLMChatRequest] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        return LLMChatResult(
+            content=json.dumps(
+                {
+                    "needs_clarification": True,
+                    "question": clarifying_question,
+                    "reason": "orders has both order_date and ship_date.",
+                }
+            )
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="son ayki satışlar",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        conversation_messages=[],
+        send_llm_chat=fake_send_chat,
+    )
+
+    # The generation prompt offered the clarification option, and exactly one LLM
+    # call was made: no answer synthesis, and no SQL was ever executed.
+    assert len(seen_requests) == 1
+    assert "needs_clarification" in seen_requests[0].messages[1].content
+    assert result.assistant_content == clarifying_question
+    assert result.metadata["query_pipeline_status"] == "needs_clarification"
+    assert result.metadata["clarification"] == {
+        "question": clarifying_question,
+        "reason": "orders has both order_date and ship_date.",
+    }
+    assert result.metadata["sql_execution_status"] == "not_started"
+    assert "sql_execution" not in result.metadata
+    assert "sql_generation" not in result.metadata
+    assert "visualization" not in result.metadata
+
+    # The generation call succeeded, so it is recorded as a successful usage event.
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    sql_generation_events = [
+        event
+        for event in usage_events
+        if event.operation_type == UsageOperationType.SQL_GENERATION
+    ]
+    assert len(sql_generation_events) == 1
+    assert sql_generation_events[0].status == UsageEventStatus.SUCCEEDED
+
+    # A clarification turn must never seed a query-memory candidate.
+    user_message = create_chat_message(
+        session, user, workspace, chat_session, "son ayki satışlar"
+    )
+    assistant_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        result.assistant_content,
+        role=ChatMessageRole.ASSISTANT,
+        metadata=result.metadata,
+    )
+    candidate = maybe_create_query_memory_candidate(
+        session,
+        user=user,
+        workspace=workspace,
+        database_connection=database_connection,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        pipeline_metadata=result.metadata,
+    )
+    assert candidate is None
+
+
+def test_run_sql_pipeline_skeleton_one_round_guard_forbids_second_clarification(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    user, workspace, llm_connection, database_connection, chat_session = (
+        _build_clarification_pipeline_env(session, tmp_path, settings, email="clar2@example.com")
+    )
+    # The immediately preceding assistant turn already asked for clarification.
+    prior_user_message = create_chat_message(
+        session, user, workspace, chat_session, "son ayki satışlar"
+    )
+    prior_clarification = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Which date column should I use — order_date or ship_date?",
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            "query_pipeline_status": "needs_clarification",
+            "clarification": {
+                "question": "Which date column should I use — order_date or ship_date?",
+                "reason": "orders has both order_date and ship_date.",
+            },
+        },
+    )
+    seen_requests: list[LLMChatRequest] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        # Even though the model tries to clarify again, the guard must not honor it.
+        return LLMChatResult(
+            content=json.dumps(
+                {"needs_clarification": True, "question": "Which one exactly?"}
+            )
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="order_date",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        conversation_messages=[prior_user_message, prior_clarification],
+        send_llm_chat=fake_send_chat,
+    )
+
+    generation_prompt = seen_requests[0].messages[1].content
+    # The prompt tells the generator clarification is off and demands best-effort SQL.
+    assert "Clarification is not available" in generation_prompt
+    assert "needs_clarification" not in generation_prompt
+    # A repeated clarification is not honored: no second clarification is surfaced.
+    assert result.metadata["query_pipeline_status"] != "needs_clarification"
+    assert "clarification" not in result.metadata
+
+
+def test_run_sql_pipeline_skeleton_omits_clarification_option_when_disabled(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        visualization_planner_enabled=False,
+        clarification_enabled=False,
+    )
+    user, workspace, llm_connection, database_connection, chat_session = (
+        _build_clarification_pipeline_env(session, tmp_path, settings, email="clar3@example.com")
+    )
+    seen_requests: list[LLMChatRequest] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        return LLMChatResult(
+            content=json.dumps(
+                {"needs_clarification": True, "question": "Which date column?"}
+            )
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="son ayki satışlar",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        conversation_messages=[],
+        send_llm_chat=fake_send_chat,
+    )
+
+    generation_prompt = seen_requests[0].messages[1].content
+    # Flag off: the prompt never offers the clarification option, and a clarification
+    # response is not honored (it falls through to the normal no-SQL handling).
+    assert "needs_clarification" not in generation_prompt
+    assert "Clarification option" not in generation_prompt
+    assert result.metadata["query_pipeline_status"] != "needs_clarification"
+    assert "clarification" not in result.metadata
+
+
 def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
     tmp_path: Path,
     session: Session,
@@ -2180,6 +2432,49 @@ def test_parse_sql_generation_response_accepts_direct_sql_text() -> None:
     )
     assert draft.confidence is None
     assert draft.explanation == "Provider returned SQL text instead of JSON."
+
+
+def test_parse_sql_generation_response_recognizes_clarification_shape() -> None:
+    draft = parse_sql_generation_response(
+        '{"needs_clarification": true, "question": "Which date column?", '
+        '"reason": "orders has order_date and ship_date"}'
+    )
+
+    assert draft.sql is None
+    assert draft.clarification is not None
+    assert draft.clarification.question == "Which date column?"
+    assert draft.clarification.reason == "orders has order_date and ship_date"
+    # The question is mirrored into the explanation so existing summary paths work.
+    assert draft.explanation == "Which date column?"
+
+
+def test_parse_sql_generation_response_clarification_reason_is_optional() -> None:
+    draft = parse_sql_generation_response(
+        '{"needs_clarification": true, "question": "Which metric did you mean?"}'
+    )
+
+    assert draft.clarification is not None
+    assert draft.clarification.reason is None
+
+
+def test_parse_sql_generation_response_rejects_clarification_without_question() -> None:
+    # A malformed clarification (no usable question) must route through the normal
+    # parse-failure error path, never crash and never surface an empty question.
+    with pytest.raises(ValueError, match="missing a question"):
+        parse_sql_generation_response('{"needs_clarification": true, "reason": "ambiguous"}')
+
+    with pytest.raises(ValueError, match="missing a question"):
+        parse_sql_generation_response('{"needs_clarification": true, "question": "   "}')
+
+
+def test_parse_sql_generation_response_ignores_clarification_flag_when_false() -> None:
+    draft = parse_sql_generation_response(
+        '{"needs_clarification": false, "sql": "SELECT 1", "confidence": 0.9, '
+        '"explanation": "Counts."}'
+    )
+
+    assert draft.sql == "SELECT 1"
+    assert draft.clarification is None
 
 
 def test_render_answer_synthesis_prompt_includes_result_and_execution_context() -> None:

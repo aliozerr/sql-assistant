@@ -49,16 +49,19 @@ def _sql_summary(metadata: dict[str, object]) -> dict[str, object]:
     sql_generation = metadata.get("sql_generation")
     sql_generation_metadata = sql_generation if isinstance(sql_generation, dict) else {}
     sql_execution = metadata.get("sql_execution")
-    sql_execution_metadata = sql_execution if isinstance(sql_execution, dict) else {}
-    summary = {
+    summary: dict[str, object] = {
         "sql_hash": sql_generation_metadata.get("sql_hash"),
         "explanation": _bounded_optional_text(
             sql_generation_metadata.get("explanation"),
             max_chars=CONVERSATION_CONTEXT_SQL_EXPLANATION_LIMIT,
         ),
-        "columns": sql_execution_metadata.get("columns", []),
-        "row_count": sql_execution_metadata.get("row_count", 0),
     }
+    # Only report result shape when a query actually ran. Otherwise a no-SQL turn
+    # (an error message or a clarifying question) would carry a misleading
+    # ``row_count: 0`` into the next turn's context.
+    if isinstance(sql_execution, dict):
+        summary["columns"] = sql_execution.get("columns", [])
+        summary["row_count"] = sql_execution.get("row_count", 0)
     return {key: value for key, value in summary.items() if value not in (None, [])}
 
 

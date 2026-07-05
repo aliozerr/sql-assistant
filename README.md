@@ -349,6 +349,12 @@ profiler selects charts without an LLM call; the LLM planner and judge are optio
 answer to offer 2–3 clickable follow-up question chips in the chat; failures never block the
 answer. Set it to `false` to skip the extra provider call (e.g. for benchmark runs).
 
+`CLARIFICATION_ENABLED` (default on) lets the SQL generator return a single clarifying question
+instead of SQL when a request is genuinely ambiguous; the pipeline stops before execution and the
+user's next message resolves it. The bar is high (it prefers answering with a stated assumption when a
+reasonable default exists) and a clarification is asked at most once per thread — never on the turn
+right after one, so it cannot loop. Set it to `false` to always generate best-effort SQL.
+
 ## API reference
 
 <details>

@@ -556,6 +556,68 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
     assert [message["role"] for message in list_response.json()] == ["user", "assistant"]
 
 
+def test_ask_chat_question_returns_clarification_message(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clarifying_question = "Which date column should I use — order_date or ship_date?"
+
+    def fake_run_sql_pipeline_skeleton(**_kwargs: object) -> QueryPipelineSkeletonResult:
+        return QueryPipelineSkeletonResult(
+            assistant_content=clarifying_question,
+            metadata={
+                "query_pipeline_status": "needs_clarification",
+                "schema_hash": "schema-hash-123",
+                "schema_source": "snapshot",
+                "sql_execution_status": "not_started",
+                "clarification": {
+                    "question": clarifying_question,
+                    "reason": "orders has both order_date and ship_date.",
+                },
+            },
+        )
+
+    monkeypatch.setattr(
+        "sql_assistant.api.routes.chat_messages.run_sql_pipeline_skeleton",
+        fake_run_sql_pipeline_skeleton,
+    )
+    token = register_and_get_token(client, "clarify@example.com")
+    workspace = create_workspace(client, token, "Clarify Analytics")
+    chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+    llm_connection = create_llm_provider_connection(client, token, workspace["id"], "OpenAI")
+    database_connection = create_database_connection(client, token, workspace["id"], "SQLite")
+
+    response = client.post(
+        f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask",
+        json={
+            "question": "son ayki satışlar",
+            "llm_provider_connection_id": llm_connection["id"],
+            "database_connection_id": database_connection["id"],
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assistant_metadata = dict(body["assistant_message"]["metadata"])
+    assistant_metadata.pop("pipeline_latency_ms")
+    assert body["assistant_message"]["content"] == clarifying_question
+    assert assistant_metadata["query_pipeline_status"] == "needs_clarification"
+    assert assistant_metadata["clarification"] == {
+        "question": clarifying_question,
+        "reason": "orders has both order_date and ship_date.",
+    }
+    # A clarification turn never seeds a query-memory candidate...
+    assert session.query(QueryMemoryCandidate).count() == 0
+    # ...and the audit log records the truthful, non-answered pipeline status.
+    audit_log = session.query(AuditLog).filter_by(event_type="chat_query.completed").one()
+    assert audit_log.metadata_json["query_pipeline_status"] == "needs_clarification"
+    assert audit_log.metadata_json["generated_sql_hash"] is None
+    assert audit_log.metadata_json["execution_status"] == "not_started"
+    assert audit_log.metadata_json["query_memory_candidate_id"] is None
+
+
 def test_ask_chat_question_does_not_commit_orphan_user_message_on_pipeline_error(
     client: TestClient,
     session: Session,
@@ -968,6 +1030,102 @@ def test_ask_chat_question_stream_emits_phases_and_persists_messages(
             assert [message["role"] for message in messages] == ["user", "assistant"]
             assert messages[1]["content"] == "Streamed revenue answer."
             assert messages[1]["metadata"]["query_pipeline_status"] == "answered"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_ask_chat_question_stream_surfaces_clarification(
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_path = tmp_path / "stream-clarification.db"
+    engine = create_engine(
+        f"sqlite:///{database_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+
+    clarifying_question = "Which metric did you mean — revenue or units sold?"
+    emitted_phases = ["schema", "memory", "sql_generation", "clarification"]
+
+    def fake_run_sql_pipeline_skeleton(**kwargs: object) -> QueryPipelineSkeletonResult:
+        on_phase = kwargs["on_phase"]
+        assert callable(on_phase)
+        for phase in emitted_phases:
+            on_phase(phase)
+        return QueryPipelineSkeletonResult(
+            assistant_content=clarifying_question,
+            metadata={
+                "query_pipeline_status": "needs_clarification",
+                "sql_execution_status": "not_started",
+                "clarification": {"question": clarifying_question, "reason": None},
+            },
+        )
+
+    monkeypatch.setattr(
+        "sql_assistant.api.routes.chat_messages.run_sql_pipeline_skeleton",
+        fake_run_sql_pipeline_skeleton,
+    )
+
+    app = create_app()
+
+    def override_db_session() -> Generator[Session]:
+        with session_factory() as db_session:
+            yield db_session
+
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    try:
+        with TestClient(app) as client:
+            token = register_and_get_token(client, "stream-clarify@example.com")
+            workspace = create_workspace(client, token, "Stream Analytics")
+            chat_session = create_chat_session(client, token, workspace["id"], "Revenue")
+            llm_connection = create_llm_provider_connection(
+                client, token, workspace["id"], "OpenAI"
+            )
+            database_connection = create_database_connection(
+                client, token, workspace["id"], "SQLite"
+            )
+
+            phases: list[str] = []
+            done_event: dict[str, object] | None = None
+            with client.stream(
+                "POST",
+                f"/workspaces/{workspace['id']}/sessions/{chat_session['id']}/ask/stream",
+                json={
+                    "question": "son ayki satışlar",
+                    "llm_provider_connection_id": llm_connection["id"],
+                    "database_connection_id": database_connection["id"],
+                },
+                headers=auth_headers(token),
+            ) as response:
+                assert response.status_code == 200
+                for line in response.iter_lines():
+                    if not line:
+                        continue
+                    event = json.loads(line)
+                    if event["type"] == "phase":
+                        phases.append(event["phase"])
+                    elif event["type"] == "done":
+                        done_event = event
+
+            # The distinct clarification phase is streamed, and the persisted
+            # assistant message carries the clarification metadata.
+            assert "clarification" in phases
+            assert done_event is not None
+            assistant_message = done_event["assistant_message"]  # type: ignore[index]
+            assert assistant_message["content"] == clarifying_question
+            assert (
+                assistant_message["metadata"]["query_pipeline_status"] == "needs_clarification"
+            )
+            assert assistant_message["metadata"]["clarification"] == {
+                "question": clarifying_question,
+                "reason": None,
+            }
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

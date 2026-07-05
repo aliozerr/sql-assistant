@@ -47,6 +47,7 @@ def test_render_prompt_fills_template_context() -> None:
             "routine_context": "none",
             "memory_context": "none",
             "conversation_context": "none",
+            "clarification_directive": "",
         },
     )
 
@@ -54,6 +55,7 @@ def test_render_prompt_fills_template_context() -> None:
     assert "postgresql" in prompt
     assert "orders(id, total)" in prompt
     assert "{question}" not in prompt
+    assert "{clarification_directive}" not in prompt
 
 
 def test_render_llm_judge_prompt_fills_bounded_context() -> None:

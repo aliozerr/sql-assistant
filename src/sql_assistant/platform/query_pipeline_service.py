@@ -54,6 +54,7 @@ from sql_assistant.platform.llm_judge_service import (
 )
 from sql_assistant.platform.models import (
     ChatMessage,
+    ChatMessageRole,
     ChatSession,
     DatabaseConnection,
     LLMProviderConnection,
@@ -132,14 +133,54 @@ SQL_REPAIR_SYSTEM_PROMPT = (
     "confidence, and explanation fields."
 )
 
+# Prompt directive offered to the generator when clarification is available. It
+# describes the alternative response shape and keeps the bar high so the fast
+# path for ordinary questions is not degraded. Braces are single here because the
+# whole value is substituted into the (already ``str.format``-ed) template.
+CLARIFICATION_AVAILABLE_DIRECTIVE = (
+    "\nClarification option:\n"
+    "- Prefer answering when a reasonable default exists: pick the most literal "
+    "interpretation and state the assumption in `explanation` instead of asking.\n"
+    "- Only when the request cannot be answered without guessing between "
+    "materially different interpretations (for example an unresolved date column, "
+    "metric, or entity with no reasonable default), you may return a single "
+    "clarifying question INSTEAD of SQL.\n"
+    "- To clarify, return exactly this shape and no SQL: "
+    '{"needs_clarification":true,"question":"one short specific question",'
+    '"reason":"why the request is ambiguous"}\n'
+    "- Never ask more than one question and never clarify when you can answer.\n"
+)
+# Directive used on the turn immediately after a clarification: the one-round
+# guard forbids a second clarifying question so the thread cannot loop.
+CLARIFICATION_BLOCKED_DIRECTIVE = (
+    "\nClarification is not available for this question: you already asked one "
+    "clarifying question in this thread. Use the recent conversation (including the "
+    "user's answer) to produce your best-effort SQL now with the most reasonable "
+    "default interpretation, and state any assumption in `explanation`.\n"
+)
+
+
+@dataclass(frozen=True)
+class SQLClarificationRequest:
+    """A single clarifying question the model may return instead of SQL."""
+
+    question: str
+    reason: str | None
+
 
 @dataclass(frozen=True)
 class SQLGenerationDraft:
-    """Structured SQL generation fields returned by an LLM."""
+    """Structured SQL generation fields returned by an LLM.
+
+    A draft is either an SQL draft (``sql`` populated or explicitly null) or a
+    clarification request (``clarification`` populated); the two shapes are
+    mutually exclusive in the pipeline's primary generation path.
+    """
 
     sql: str | None
     confidence: float | None
     explanation: str
+    clarification: SQLClarificationRequest | None = None
 
 
 @dataclass(frozen=True)
@@ -347,6 +388,15 @@ def run_sql_pipeline_skeleton(
     )
     memory_context = serialize_memory_context(memory_retrieval)
     conversation_context_text = serialize_conversation_context(conversation_context)
+    # One-round guard: a clarification is offered at most once per thread. When the
+    # previous assistant turn already asked one, the generator must produce
+    # best-effort SQL this turn instead of clarifying again — no clarification loops.
+    clarification_blocked_by_guard = _previous_assistant_message_is_clarification(
+        conversation_messages or []
+    )
+    clarification_available = (
+        settings.clarification_enabled and not clarification_blocked_by_guard
+    )
     prompt = render_sql_generation_prompt(
         question=question,
         database_connection=database_connection,
@@ -358,6 +408,10 @@ def run_sql_pipeline_skeleton(
         if selector_result.status == "used"
         else None,
         required_schema_table_sources=required_table_sources,
+        clarification_directive=_clarification_prompt_directive(
+            enabled=settings.clarification_enabled,
+            blocked_by_guard=clarification_blocked_by_guard,
+        ),
     )
 
     sql_generation_response_format = _json_response_format_for_connection(
@@ -450,6 +504,37 @@ def run_sql_pipeline_skeleton(
                 **base_metadata,
                 "query_pipeline_status": "parse_failed",
                 "parse_error": str(error),
+            },
+        )
+
+    if draft.clarification is not None and clarification_available:
+        # Genuinely ambiguous question: surface the single clarifying question and
+        # stop before validation/safety/execution/visualization/follow-ups. The
+        # user's next message resolves it on the following turn. The SQL-generation
+        # call itself succeeded, so record it as a successful usage event; the
+        # truthful pipeline status is carried in metadata and the audit log.
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.SQL_GENERATION,
+            status=UsageEventStatus.SUCCEEDED,
+            started_at=sql_generation_started_at,
+            usage=llm_result.usage,
+            request_metadata=sql_generation_request_metadata,
+        )
+        _emit_phase(on_phase, "clarification")
+        return QueryPipelineSkeletonResult(
+            assistant_content=draft.clarification.question,
+            metadata={
+                **base_metadata,
+                "query_pipeline_status": "needs_clarification",
+                "clarification": {
+                    "question": draft.clarification.question,
+                    "reason": draft.clarification.reason,
+                },
             },
         )
 
@@ -1303,6 +1388,7 @@ def render_sql_generation_prompt(
     expanded_schema_context: bool = False,
     selected_schema_table_names: Sequence[str] | None = None,
     required_schema_table_sources: Mapping[str, Sequence[str]] | None = None,
+    clarification_directive: str = "",
 ) -> str:
     """Render the SQL generation prompt with compact metadata context."""
 
@@ -1321,6 +1407,7 @@ def render_sql_generation_prompt(
             "routine_context": serialize_routine_context(routines, question=question),
             "memory_context": memory_context,
             "conversation_context": conversation_context,
+            "clarification_directive": clarification_directive,
         },
     )
 
@@ -1486,6 +1573,9 @@ def parse_sql_generation_response(content: str) -> SQLGenerationDraft:
     if not isinstance(payload, dict):
         raise ValueError("Response JSON must be an object.")
 
+    if payload.get("needs_clarification") is True:
+        return _parse_clarification_payload(payload)
+
     sql_value = payload.get("sql")
     if sql_value is not None and not isinstance(sql_value, str):
         raise ValueError("Field 'sql' must be a string or null.")
@@ -1501,6 +1591,60 @@ def parse_sql_generation_response(content: str) -> SQLGenerationDraft:
         confidence=confidence,
         explanation=explanation.strip(),
     )
+
+
+def _parse_clarification_payload(payload: dict[str, object]) -> SQLGenerationDraft:
+    """Parse a ``needs_clarification`` response into a clarification draft.
+
+    A clarification must carry a non-empty question; a malformed clarification
+    (missing/blank question) raises ``ValueError`` so the pipeline routes it
+    through the normal parse-failure error path instead of asking nothing.
+    """
+
+    question_value = payload.get("question")
+    if not isinstance(question_value, str) or not question_value.strip():
+        raise ValueError("Clarification response is missing a question.")
+    reason_value = payload.get("reason")
+    reason = (
+        reason_value.strip()
+        if isinstance(reason_value, str) and reason_value.strip()
+        else None
+    )
+    return SQLGenerationDraft(
+        sql=None,
+        confidence=None,
+        explanation=question_value.strip(),
+        clarification=SQLClarificationRequest(
+            question=question_value.strip(),
+            reason=reason,
+        ),
+    )
+
+
+def _previous_assistant_message_is_clarification(
+    conversation_messages: Sequence[ChatMessage],
+) -> bool:
+    """Return whether the most recent assistant turn asked for clarification.
+
+    Drives the one-round guard: a clarification is offered at most once per
+    thread, so the turn immediately after a clarifying question never gets to ask
+    another one.
+    """
+
+    for message in reversed(conversation_messages):
+        if message.role is ChatMessageRole.ASSISTANT:
+            return message.metadata_json.get("query_pipeline_status") == "needs_clarification"
+    return False
+
+
+def _clarification_prompt_directive(*, enabled: bool, blocked_by_guard: bool) -> str:
+    """Return the clarification instruction block for the generation prompt."""
+
+    if not enabled:
+        return ""
+    if blocked_by_guard:
+        return CLARIFICATION_BLOCKED_DIRECTIVE
+    return CLARIFICATION_AVAILABLE_DIRECTIVE
 
 
 def hash_sql(sql: str) -> str:
