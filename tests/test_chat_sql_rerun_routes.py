@@ -384,6 +384,7 @@ def test_rerun_sql_persists_user_edited_assistant_message_and_audit_log(
         "executed_sql_hash": expected_sql_hash,
         "validation_status": True,
         "query_safety_status": audit_log.metadata_json["query_safety_status"],
+        "data_access_policy_status": "not_applicable",
         "execution_status": "succeeded",
         "duration_ms": 7,
         "row_count": 2,

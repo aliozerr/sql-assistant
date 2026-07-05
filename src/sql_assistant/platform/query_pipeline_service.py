@@ -33,6 +33,12 @@ from sql_assistant.platform.conversation_context_service import (
     build_recent_conversation_context,
     serialize_conversation_context,
 )
+from sql_assistant.platform.data_access_policy_service import (
+    POLICY_STATUS_NOT_APPLICABLE,
+    DataAccessPolicyDecision,
+    evaluate_data_access_policy,
+    serialize_data_access_policy_metadata,
+)
 from sql_assistant.platform.database_metadata_service import (
     DatabaseRoutinesMetadata,
     DatabaseSchemaMetadata,
@@ -246,6 +252,114 @@ def _emit_phase(on_phase: Callable[[str], None] | None, phase: str) -> None:
 
     if on_phase is not None:
         on_phase(phase)
+
+
+def _evaluate_data_access_policy_stage(
+    *,
+    platform_session: Session | None,
+    user: User | None,
+    database_connection: DatabaseConnection,
+    sql: str,
+    dialect: str,
+    schema: DatabaseSchemaMetadata | None,
+) -> DataAccessPolicyDecision:
+    """Evaluate connection policy rules when platform persistence is available.
+
+    Offline evaluation runs (no platform session) have no policy store to
+    consult, so the stage reports ``not_applicable`` exactly as a connection
+    without rules would.
+    """
+
+    if platform_session is None:
+        return DataAccessPolicyDecision(status=POLICY_STATUS_NOT_APPLICABLE)
+    return evaluate_data_access_policy(
+        platform_session,
+        user=user,
+        workspace=database_connection.workspace,
+        database_connection=database_connection,
+        sql=sql,
+        dialect=dialect,
+        schema=schema,
+    )
+
+
+def _policy_denied_result(
+    *,
+    policy_decision: DataAccessPolicyDecision,
+    base_metadata: dict[str, object],
+    sql: str,
+    sql_hash: str,
+    draft: SQLGenerationDraft,
+    question: str,
+    query_safety: QuerySafetyCheckResult,
+    memory_retrieval: QueryMemoryRetrievalResult,
+    schema_retry_metadata: dict[str, object],
+    platform_session: Session | None,
+    user: User | None,
+    chat_session: ChatSession | None,
+    llm_connection: LLMProviderConnection,
+    database_connection: DatabaseConnection,
+    sql_generation_started_at: float,
+    llm_result: LLMChatResult,
+    sql_generation_request_metadata: dict[str, object],
+) -> QueryPipelineSkeletonResult:
+    """Build the fail-closed pipeline result for a policy-denied statement.
+
+    The statement never reaches (or, on the repair path, never surfaces from)
+    the database: metadata records ``sql_execution_status: "not_started"`` and
+    the assistant explains the denial using the first violation.
+    """
+
+    _record_llm_usage_event(
+        platform_session=platform_session,
+        user=user,
+        chat_session=chat_session,
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        operation_type=UsageOperationType.SQL_GENERATION,
+        status=UsageEventStatus.FAILED,
+        started_at=sql_generation_started_at,
+        usage=llm_result.usage,
+        error_code="policy_denied",
+        request_metadata=sql_generation_request_metadata,
+    )
+    quality_judge = evaluate_deterministic_quality(
+        question=question,
+        sql=sql,
+        validation_passed=True,
+        query_safety=query_safety,
+        execution_status="not_started",
+        memory_retrieval=memory_retrieval,
+    )
+    violation_summary = (
+        policy_decision.violations[0]
+        if policy_decision.violations
+        else "The statement is not permitted for your role."
+    )
+    return QueryPipelineSkeletonResult(
+        assistant_content=(
+            "This query was blocked by the workspace data access policy. "
+            f"{violation_summary}"
+        ),
+        metadata={
+            **base_metadata,
+            "query_pipeline_status": "policy_denied",
+            "sql_generation": {
+                "sql": sql,
+                "sql_hash": sql_hash,
+                "confidence": draft.confidence,
+                "explanation": draft.explanation,
+            },
+            "sql_validation": {
+                "is_valid": True,
+                "errors": [],
+            },
+            "query_safety": serialize_query_safety_metadata(query_safety),
+            "quality_judge": serialize_quality_judge_metadata(quality_judge),
+            "schema_retry": schema_retry_metadata,
+            "sql_execution_status": "not_started",
+        },
+    )
 
 
 def run_sql_pipeline_skeleton(
@@ -914,6 +1028,39 @@ def run_sql_pipeline_skeleton(
             )
     row_limit_decision = resolve_query_row_limit(question)
     validated_sql = cast(str, draft.sql)
+    # Last gate before the database: deny-based table/column policies. The
+    # decision lands in base_metadata so every downstream return carries it.
+    policy_decision = _evaluate_data_access_policy_stage(
+        platform_session=platform_session,
+        user=user,
+        database_connection=database_connection,
+        sql=validated_sql,
+        dialect=dialect,
+        schema=schema,
+    )
+    base_metadata["data_access_policy"] = serialize_data_access_policy_metadata(
+        policy_decision
+    )
+    if policy_decision.is_denied:
+        return _policy_denied_result(
+            policy_decision=policy_decision,
+            base_metadata=base_metadata,
+            sql=validated_sql,
+            sql_hash=sql_hash,
+            draft=draft,
+            question=question,
+            query_safety=query_safety,
+            memory_retrieval=memory_retrieval,
+            schema_retry_metadata=schema_retry_metadata,
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            sql_generation_started_at=sql_generation_started_at,
+            llm_result=llm_result,
+            sql_generation_request_metadata=sql_generation_request_metadata,
+        )
     _emit_phase(on_phase, "executing")
     try:
         execution = execute_readonly_query(
@@ -950,6 +1097,40 @@ def run_sql_pipeline_skeleton(
             llm_result = repair_result.llm_result
             sql_hash = hash_sql(cast(str, draft.sql))
             sql_generation_request_metadata = repair_result.request_metadata
+            # The repair helper generated and already executed a NEW statement,
+            # so it must clear the policy gate too. On denial the repair result
+            # is discarded wholesale: its rows never reach metadata or the user.
+            policy_decision = _evaluate_data_access_policy_stage(
+                platform_session=platform_session,
+                user=user,
+                database_connection=database_connection,
+                sql=cast(str, draft.sql),
+                dialect=dialect,
+                schema=schema,
+            )
+            base_metadata["data_access_policy"] = (
+                serialize_data_access_policy_metadata(policy_decision)
+            )
+            if policy_decision.is_denied:
+                return _policy_denied_result(
+                    policy_decision=policy_decision,
+                    base_metadata=base_metadata,
+                    sql=cast(str, draft.sql),
+                    sql_hash=sql_hash,
+                    draft=draft,
+                    question=question,
+                    query_safety=query_safety,
+                    memory_retrieval=memory_retrieval,
+                    schema_retry_metadata=schema_retry_metadata,
+                    platform_session=platform_session,
+                    user=user,
+                    chat_session=chat_session,
+                    llm_connection=llm_connection,
+                    database_connection=database_connection,
+                    sql_generation_started_at=sql_generation_started_at,
+                    llm_result=llm_result,
+                    sql_generation_request_metadata=sql_generation_request_metadata,
+                )
             schema_retry_metadata = {
                 **schema_retry_metadata,
                 "execution_repair": {

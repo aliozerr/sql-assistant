@@ -41,6 +41,9 @@ from sql_assistant.platform.chat_sql_rerun_service import (
     rerun_edited_sql,
     resolve_rerun_row_limit,
 )
+from sql_assistant.platform.data_access_policy_service import (
+    serialize_data_access_policy_metadata,
+)
 from sql_assistant.platform.database_connection_service import (
     get_accessible_database_connection,
 )
@@ -323,6 +326,9 @@ def build_chat_sql_rerun_message_metadata(
             "errors": [],
         },
         "query_safety": serialize_query_safety_metadata(rerun_result.query_safety),
+        "data_access_policy": serialize_data_access_policy_metadata(
+            rerun_result.data_access_policy
+        ),
         "sql_execution_status": "succeeded",
         "sql_execution": {
             "columns": execution.columns,
@@ -354,6 +360,7 @@ def build_chat_sql_rerun_audit_metadata(
         "executed_sql_hash": rerun_result.sql_hash,
         "validation_status": True,
         "query_safety_status": rerun_result.query_safety.status,
+        "data_access_policy_status": rerun_result.data_access_policy.status,
         "execution_status": "succeeded",
         "duration_ms": rerun_result.execution.duration_ms,
         "row_count": rerun_result.execution.row_count,
@@ -749,6 +756,7 @@ def rerun_chat_message_sql_endpoint(
     try:
         rerun_result = rerun_edited_sql(
             session,
+            user=current_user,
             workspace=workspace,
             database_connection=database_connection,
             settings=settings,

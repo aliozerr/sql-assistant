@@ -34,12 +34,16 @@ from sql_assistant.platform.followup_suggestion_service import (
 from sql_assistant.platform.llm_provider_service import create_llm_provider_connection
 from sql_assistant.platform.models import (
     ChatMessageRole,
+    DataAccessPolicyRule,
+    DataAccessPolicyRuleType,
     DatabaseProviderType,
     LLMProviderConnection,
     LLMProviderType,
     QueryMemoryCandidateStatus,
     UsageEventStatus,
     UsageOperationType,
+    WorkspaceMember,
+    WorkspaceRole,
 )
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
@@ -3130,3 +3134,135 @@ class RecordingConnection:
     def execute(self, statement: object, parameters: dict[str, object] | None = None) -> None:
         self.statements.append(str(statement))
         self.parameters.append(parameters)
+
+
+def _build_policy_pipeline_env(
+    session: Session,
+    tmp_path: Path,
+    settings: Settings,
+) -> dict[str, object]:
+    """Owner + member + SQLite target with a country-column deny rule."""
+
+    target_database_path = tmp_path / "policy.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR'), ('US')"))
+
+    owner = create_user(session, email="policy-owner@example.com", password="Correct-password1!")
+    member = create_user(
+        session, email="policy-member@example.com", password="Correct-password1!"
+    )
+    workspace = create_workspace(session, owner=owner, name="Policy Analytics")
+    session.add(
+        WorkspaceMember(
+            workspace_id=workspace.id, user_id=member.id, role=WorkspaceRole.MEMBER
+        )
+    )
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    session.add(
+        DataAccessPolicyRule(
+            workspace_id=workspace.id,
+            database_connection_id=database_connection.id,
+            rule_type=DataAccessPolicyRuleType.DENY_COLUMN,
+            table_name="orders",
+            column_name="country",
+        )
+    )
+    session.commit()
+    return {
+        "owner": owner,
+        "member": member,
+        "workspace": workspace,
+        "llm_connection": llm_connection,
+        "database_connection": database_connection,
+    }
+
+
+def _policy_fake_send_chat(
+    _connection: LLMProviderConnection,
+    _settings: Settings,
+    _request: LLMChatRequest,
+) -> LLMChatResult:
+    return LLMChatResult(
+        content=(
+            '{"sql":"SELECT country FROM orders ORDER BY country",'
+            '"confidence":0.9,"explanation":"Lists countries by name."}'
+        )
+    )
+
+
+def test_pipeline_policy_denies_member_before_execution(
+    session: Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    env = _build_policy_pipeline_env(session, tmp_path, settings)
+
+    def forbid_execution(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("execution must never run for a policy-denied statement")
+
+    monkeypatch.setattr(query_pipeline_service, "execute_readonly_query", forbid_execution)
+
+    result = run_sql_pipeline_skeleton(
+        question="List countries",
+        llm_connection=env["llm_connection"],
+        database_connection=env["database_connection"],
+        settings=settings,
+        platform_session=session,
+        user=env["member"],
+        send_llm_chat=_policy_fake_send_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "policy_denied"
+    assert result.metadata["sql_execution_status"] == "not_started"
+    policy_metadata = result.metadata["data_access_policy"]
+    assert isinstance(policy_metadata, dict)
+    assert policy_metadata["status"] == "denied"
+    assert policy_metadata["rule_count"] == 1
+    assert any("orders.country" in violation for violation in policy_metadata["violations"])
+    assert "data access policy" in result.assistant_content
+
+
+def test_pipeline_policy_allows_workspace_owner(
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    env = _build_policy_pipeline_env(session, tmp_path, settings)
+
+    result = run_sql_pipeline_skeleton(
+        question="List countries",
+        llm_connection=env["llm_connection"],
+        database_connection=env["database_connection"],
+        settings=settings,
+        platform_session=session,
+        user=env["owner"],
+        send_llm_chat=_policy_fake_send_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["sql_execution_status"] == "succeeded"
+    policy_metadata = result.metadata["data_access_policy"]
+    assert isinstance(policy_metadata, dict)
+    assert policy_metadata["status"] == "allowed"
+    assert policy_metadata["bypass_reason"] == "workspace_manager"
