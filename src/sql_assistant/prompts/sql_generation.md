@@ -57,7 +57,7 @@ Relevant memory examples:
 
 Recent conversation context:
 {conversation_context}
-
+{clarification_directive}
 Return only JSON:
 {{"sql":"... or null","confidence":0.0-1.0,"explanation":"short reason"}}
 

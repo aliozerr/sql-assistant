@@ -92,6 +92,12 @@ class Settings(BaseSettings):
     sql_generation_max_tokens: int = Field(default=3000, gt=0, le=8000)
     sql_generation_timeout_seconds: float = Field(default=40.0, gt=0, le=180)
     sql_generation_include_routine_context: bool = False
+    # When enabled, the SQL generator may return a single clarifying question
+    # instead of SQL for a genuinely ambiguous request. A clarification is asked
+    # at most once per thread (never on the turn after a clarification), and the
+    # bar is high: the model prefers answering with a stated assumption whenever a
+    # reasonable default exists. Off ⇒ the prompt never offers the option.
+    clarification_enabled: bool = True
     query_execution_timeout_seconds: int = Field(default=15, ge=1, le=120)
     answer_synthesis_timeout_seconds: float = Field(default=35.0, gt=0, le=180)
     answer_synthesis_llm_enabled: bool = False

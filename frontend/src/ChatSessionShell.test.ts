@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   canRenderVisualization,
   formatCellValue,
+  getClarification,
   getEditableGeneratedSql,
   getFollowupSuggestions,
   getPhaseFourTraceInsights,
@@ -111,6 +112,67 @@ describe("getFollowupSuggestions", () => {
         },
       }),
     ).toEqual(["one", "two", "three"]);
+  });
+});
+
+describe("getClarification", () => {
+  it("returns the clarifying question and reason for a clarification message", () => {
+    expect(
+      getClarification({
+        query_pipeline_status: "needs_clarification",
+        clarification: {
+          question: "Which date column should I use for last month's sales?",
+          reason: "The orders table has both order_date and ship_date.",
+        },
+      }),
+    ).toEqual({
+      question: "Which date column should I use for last month's sales?",
+      reason: "The orders table has both order_date and ship_date.",
+    });
+  });
+
+  it("returns a null reason when none was provided", () => {
+    expect(
+      getClarification({
+        query_pipeline_status: "needs_clarification",
+        clarification: { question: "Which metric did you mean?" },
+      }),
+    ).toEqual({ question: "Which metric did you mean?", reason: null });
+  });
+
+  it("returns null for non-clarification and malformed messages", () => {
+    expect(getClarification({})).toBeNull();
+    expect(
+      getClarification({
+        query_pipeline_status: "answered",
+        clarification: { question: "ignored on answered turns" },
+      }),
+    ).toBeNull();
+    expect(getClarification({ query_pipeline_status: "needs_clarification" })).toBeNull();
+    expect(
+      getClarification({
+        query_pipeline_status: "needs_clarification",
+        clarification: { question: "" },
+      }),
+    ).toBeNull();
+    expect(
+      getClarification({
+        query_pipeline_status: "needs_clarification",
+        clarification: "not-an-object",
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps the SQL-trace and follow-up helpers empty on a clarification message", () => {
+    const metadata = {
+      query_pipeline_status: "needs_clarification",
+      clarification: { question: "Which region?", reason: null },
+      // Clarification turns still carry advisory schema/memory metadata; the
+      // answer-only helpers must not treat it as an answered query.
+      memory_retrieval: { status: "no_match", backend: "none" },
+    };
+    expect(getFollowupSuggestions(metadata)).toEqual([]);
+    expect(getEditableGeneratedSql(metadata)).toBeNull();
   });
 });
 

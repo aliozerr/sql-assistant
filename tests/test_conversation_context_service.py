@@ -43,6 +43,43 @@ def test_build_recent_conversation_context_keeps_bounded_messages(
     assert [item["content"] for item in context] == ["message 3", "message 4"]
 
 
+def test_build_recent_conversation_context_includes_clarification_pair(
+    session: Session,
+) -> None:
+    # The follow-up turn only benefits from the user's answer if the clarifying
+    # question and the answer both survive into the recent-conversation context.
+    user = create_user(session, email="clar@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Clarify Analytics")
+    chat_session = create_chat_session(session, user, workspace, "Revenue")
+    create_chat_message(session, user, workspace, chat_session, "son ayki satışlar")
+    clarification = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Which date column should I use — order_date or ship_date?",
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            "query_pipeline_status": "needs_clarification",
+            "clarification": {
+                "question": "Which date column should I use — order_date or ship_date?",
+                "reason": "orders has both order_date and ship_date.",
+            },
+        },
+    )
+    answer = create_chat_message(session, user, workspace, chat_session, "order_date")
+
+    context = build_recent_conversation_context([clarification, answer])
+    serialized = serialize_conversation_context(context)
+
+    assert context[0]["role"] == "assistant"
+    assert context[0]["content"] == "Which date column should I use — order_date or ship_date?"
+    # The clarification carries no SQL, so no SQL summary is attached.
+    assert "sql_summary" not in context[0]
+    assert context[1] == {"role": "user", "content": "order_date"}
+    assert "order_date" in serialized
+
+
 def test_build_recent_conversation_context_summarizes_sql_without_rows(
     session: Session,
 ) -> None:

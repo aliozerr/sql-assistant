@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Copy,
   CornerDownRight,
+  HelpCircle,
   MessageSquareText,
   MinusCircle,
   Pencil,
@@ -44,6 +45,7 @@ const ASSISTANT_PHASE_LABELS: Record<string, string> = {
   schema: "Reading schema",
   memory: "Recalling similar queries",
   sql_generation: "Writing SQL",
+  clarification: "Asking a clarifying question",
   executing: "Running the query",
   answer: "Writing the answer",
   visualization: "Designing the chart",
@@ -66,6 +68,25 @@ export function getEditableGeneratedSql(metadata: Record<string, unknown>): stri
   return sqlGeneration ? stringMetadata(sqlGeneration, "sql") : null;
 }
 
+// A clarifying question the pipeline returned instead of SQL: it stopped before
+// execution and is asking the user to disambiguate. Present only on assistant
+// messages whose pipeline status is "needs_clarification"; the user answers by
+// typing a normal next message. Also serves as the message classifier — a
+// non-null result means "render this as a clarification, not a normal answer".
+export function getClarification(
+  metadata: Record<string, unknown>,
+): ClarificationRequest | null {
+  if (stringMetadata(metadata, "query_pipeline_status") !== "needs_clarification") {
+    return null;
+  }
+  const clarification = objectMetadata(metadata, "clarification");
+  const question = clarification ? stringMetadata(clarification, "question") : null;
+  if (question === null) {
+    return null;
+  }
+  return { question, reason: clarification ? stringMetadata(clarification, "reason") : null };
+}
+
 // Backend-validated follow-up questions carried by an assistant message's
 // metadata; only successful ("ok") suggestion stages produce clickable chips.
 export function getFollowupSuggestions(metadata: Record<string, unknown>): string[] {
@@ -82,6 +103,11 @@ export function getFollowupSuggestions(metadata: Record<string, unknown>): strin
 function hasGeneratedSql(message: ChatMessage): boolean {
   return getEditableGeneratedSql(message.metadata) !== null;
 }
+
+type ClarificationRequest = {
+  question: string;
+  reason: string | null;
+};
 
 type QueryResultPreview = {
   columns: string[];
@@ -375,7 +401,7 @@ export function ChatSessionShell({
                         <span>{message.role}</span>
                         <PipelineStatusBadges message={message} />
                         <div className="chat-message-content">
-                          {renderChatMessageContent(message)}
+                          <ChatMessageBody message={message} />
                         </div>
                         {message.role === "assistant" ? (
                           <FollowupSuggestionChips
@@ -725,6 +751,13 @@ function QueryTrace({
   const [sqlEditError, setSqlEditError] = useState<string | null>(null);
 
   if (message.role !== "assistant") {
+    return null;
+  }
+
+  // A clarification turn carries the pipeline's schema/memory/history metadata but
+  // never ran SQL. The SQL trace would otherwise surface those advisory insights,
+  // so absent the whole trace and let the clarification callout stand alone.
+  if (getClarification(message.metadata) !== null) {
     return null;
   }
 
@@ -1528,6 +1561,36 @@ function truncateDecimalDisplay(value: string): string {
     .slice(0, MAX_DECIMAL_DISPLAY_DIGITS)
     .replace(/0+$/, "");
   return truncatedFraction ? `${match[1]}.${truncatedFraction}` : match[1];
+}
+
+// A clarification message renders as a distinct callout instead of the normal
+// answer body; every other message renders through the shared content renderer.
+function ChatMessageBody({ message }: { message: ChatMessage }): ReactNode {
+  const clarification =
+    message.role === "assistant" ? getClarification(message.metadata) : null;
+  if (clarification !== null) {
+    return <ClarificationCallout clarification={clarification} />;
+  }
+  return <>{renderChatMessageContent(message)}</>;
+}
+
+function ClarificationCallout({
+  clarification,
+}: {
+  clarification: ClarificationRequest;
+}): ReactNode {
+  return (
+    <div className="chat-clarification" role="note" aria-label="Clarification needed">
+      <span className="chat-clarification-label">
+        <HelpCircle size={14} />
+        Clarification needed
+      </span>
+      <p className="chat-clarification-question">{clarification.question}</p>
+      {clarification.reason ? (
+        <p className="chat-clarification-reason">{clarification.reason}</p>
+      ) : null}
+    </div>
+  );
 }
 
 function renderChatMessageContent(message: ChatMessage): ReactNode[] {
