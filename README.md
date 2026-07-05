@@ -345,6 +345,10 @@ reason if pgvector is unavailable.
 (default off) and related token/timeout caps are documented in `.env.example`. The deterministic
 profiler selects charts without an LLM call; the LLM planner and judge are optional add-ons.
 
+`FOLLOWUP_SUGGESTIONS_LLM_ENABLED` (default on) adds one small JSON call after each successful
+answer to offer 2–3 clickable follow-up question chips in the chat; failures never block the
+answer. Set it to `false` to skip the extra provider call (e.g. for benchmark runs).
+
 ## API reference
 
 <details>

@@ -29,6 +29,12 @@ def test_settings_default_visualization_planner_limits_are_bounded() -> None:
     assert Settings.model_fields["answer_synthesis_timeout_seconds"].default == 35.0
 
 
+def test_settings_default_followup_suggestion_limits_are_bounded() -> None:
+    assert Settings.model_fields["followup_suggestions_llm_enabled"].default is True
+    assert Settings.model_fields["followup_suggestions_max_tokens"].default == 300
+    assert Settings.model_fields["followup_suggestions_timeout_seconds"].default == 20.0
+
+
 def test_settings_reject_placeholder_secrets_outside_development() -> None:
     with pytest.raises(ValidationError, match="must be configured"):
         Settings(app_env="production")
