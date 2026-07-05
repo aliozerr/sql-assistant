@@ -2,6 +2,7 @@ import {
   BookmarkPlus,
   CheckCircle2,
   Copy,
+  CornerDownRight,
   MessageSquareText,
   MinusCircle,
   Pencil,
@@ -46,7 +47,11 @@ const ASSISTANT_PHASE_LABELS: Record<string, string> = {
   executing: "Running the query",
   answer: "Writing the answer",
   visualization: "Designing the chart",
+  followup_suggestions: "Suggesting follow-ups",
 };
+
+// Upper bound mirrored from the backend follow-up suggestion contract.
+const MAX_FOLLOWUP_SUGGESTIONS = 3;
 
 const LazyVisualizationChart = lazy(() =>
   import("./ChatVisualizationChart").then((module) => ({
@@ -59,6 +64,19 @@ const LazyVisualizationChart = lazy(() =>
 export function getEditableGeneratedSql(metadata: Record<string, unknown>): string | null {
   const sqlGeneration = objectMetadata(metadata, "sql_generation");
   return sqlGeneration ? stringMetadata(sqlGeneration, "sql") : null;
+}
+
+// Backend-validated follow-up questions carried by an assistant message's
+// metadata; only successful ("ok") suggestion stages produce clickable chips.
+export function getFollowupSuggestions(metadata: Record<string, unknown>): string[] {
+  const followup = objectMetadata(metadata, "followup_suggestions");
+  if (!followup || stringMetadata(followup, "status") !== "ok") {
+    return [];
+  }
+  return stringArrayMetadata(followup, "suggestions")
+    .map((suggestion) => suggestion.trim())
+    .filter((suggestion) => suggestion.length > 0)
+    .slice(0, MAX_FOLLOWUP_SUGGESTIONS);
 }
 
 function hasGeneratedSql(message: ChatMessage): boolean {
@@ -175,6 +193,8 @@ export function ChatSessionShell({
 }: ChatSessionShellProps) {
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const previousMessageCountRef = useRef(0);
+  const chatMessageFormRef = useRef<HTMLFormElement | null>(null);
+  const [pendingFollowupSuggestion, setPendingFollowupSuggestion] = useState<string | null>(null);
 
   useEffect(() => {
     const shouldScroll =
@@ -190,6 +210,28 @@ export function ChatSessionShell({
     }
     messageList.scrollTop = messageList.scrollHeight;
   }, [chatMessages.length, isCreatingChatMessage]);
+
+  // A clicked follow-up chip goes through the exact same submit path as the
+  // input box: put the suggestion into the shared draft, then request-submit
+  // the message form once the draft prop reflects it.
+  useEffect(() => {
+    if (
+      pendingFollowupSuggestion === null ||
+      chatMessageDraft !== pendingFollowupSuggestion
+    ) {
+      return;
+    }
+    setPendingFollowupSuggestion(null);
+    chatMessageFormRef.current?.requestSubmit();
+  }, [chatMessageDraft, pendingFollowupSuggestion]);
+
+  function handleFollowupSuggestionSelect(suggestion: string): void {
+    if (isCreatingChatMessage) {
+      return;
+    }
+    onChatMessageDraftChange(suggestion);
+    setPendingFollowupSuggestion(suggestion);
+  }
 
   return (
     <section className="chat-section" id="chat" aria-label="Chat sessions">
@@ -335,6 +377,13 @@ export function ChatSessionShell({
                         <div className="chat-message-content">
                           {renderChatMessageContent(message)}
                         </div>
+                        {message.role === "assistant" ? (
+                          <FollowupSuggestionChips
+                            disabled={isCreatingChatMessage}
+                            metadata={message.metadata}
+                            onSelect={handleFollowupSuggestionSelect}
+                          />
+                        ) : null}
                         <QueryTrace message={message} onRerunSql={onRerunSql} />
                         <div className="chat-message-toolbar">
                           <ChatMessageFeedbackControls
@@ -360,7 +409,11 @@ export function ChatSessionShell({
                       <AssistantThinkingIndicator phase={chatThinkingPhase} />
                     ) : null}
                   </div>
-                  <form className="chat-message-form" onSubmit={onCreateChatMessage}>
+                  <form
+                    className="chat-message-form"
+                    onSubmit={onCreateChatMessage}
+                    ref={chatMessageFormRef}
+                  >
                     <textarea
                       aria-label="Chat message"
                       onChange={(event) => onChatMessageDraftChange(event.target.value)}
@@ -485,6 +538,38 @@ function AssistantThinkingIndicator({ phase }: { phase: string | null }): ReactN
         {label}
         <span className="chat-thinking-ellipsis">…</span>
       </span>
+    </div>
+  );
+}
+
+function FollowupSuggestionChips({
+  disabled,
+  metadata,
+  onSelect,
+}: {
+  disabled: boolean;
+  metadata: Record<string, unknown>;
+  onSelect: (suggestion: string) => void;
+}): ReactNode {
+  const suggestions = getFollowupSuggestions(metadata);
+  if (suggestions.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="chat-followup-suggestions" aria-label="Follow-up question suggestions">
+      {suggestions.map((suggestion) => (
+        <button
+          className="chat-followup-chip"
+          disabled={disabled}
+          key={suggestion}
+          onClick={() => onSelect(suggestion)}
+          type="button"
+        >
+          <CornerDownRight size={14} />
+          {suggestion}
+        </button>
+      ))}
     </div>
   );
 }

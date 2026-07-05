@@ -4,6 +4,7 @@ import {
   canRenderVisualization,
   formatCellValue,
   getEditableGeneratedSql,
+  getFollowupSuggestions,
   getPhaseFourTraceInsights,
   getVisualizationPlanPreview,
   numericValue,
@@ -61,6 +62,55 @@ describe("getEditableGeneratedSql", () => {
     expect(getEditableGeneratedSql({ sql_generation: { sql: null } })).toBeNull();
     expect(getEditableGeneratedSql({ sql_generation: { sql: "" } })).toBeNull();
     expect(getEditableGeneratedSql({ sql_generation: "not-an-object" })).toBeNull();
+  });
+});
+
+describe("getFollowupSuggestions", () => {
+  it("returns suggestions when the stage succeeded", () => {
+    expect(
+      getFollowupSuggestions({
+        followup_suggestions: {
+          status: "ok",
+          suggestions: ["Break this down by month", "Show the top 10 only"],
+        },
+      }),
+    ).toEqual(["Break this down by month", "Show the top 10 only"]);
+  });
+
+  it("returns nothing when the stage was skipped or failed", () => {
+    expect(getFollowupSuggestions({})).toEqual([]);
+    expect(
+      getFollowupSuggestions({ followup_suggestions: { status: "skipped", suggestions: [] } }),
+    ).toEqual([]);
+    expect(
+      getFollowupSuggestions({
+        followup_suggestions: { status: "error", suggestions: ["stale"] },
+      }),
+    ).toEqual([]);
+    expect(getFollowupSuggestions({ followup_suggestions: "not-an-object" })).toEqual([]);
+    expect(getFollowupSuggestions({ followup_suggestions: { status: "ok" } })).toEqual([]);
+  });
+
+  it("drops non-string and blank entries defensively", () => {
+    expect(
+      getFollowupSuggestions({
+        followup_suggestions: {
+          status: "ok",
+          suggestions: ["  Break this down by month  ", 42, "", "   ", null],
+        },
+      }),
+    ).toEqual(["Break this down by month"]);
+  });
+
+  it("caps the rendered chips at three suggestions", () => {
+    expect(
+      getFollowupSuggestions({
+        followup_suggestions: {
+          status: "ok",
+          suggestions: ["one", "two", "three", "four"],
+        },
+      }),
+    ).toEqual(["one", "two", "three"]);
   });
 });
 

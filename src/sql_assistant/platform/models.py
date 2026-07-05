@@ -78,6 +78,7 @@ class UsageOperationType(StrEnum):
     LLM_JUDGE = "llm_judge"
     VISUALIZATION_PLANNER = "visualization_planner"
     EMBEDDING = "embedding"
+    FOLLOWUP_SUGGESTIONS = "followup_suggestions"
 
 
 class UsageEventStatus(StrEnum):

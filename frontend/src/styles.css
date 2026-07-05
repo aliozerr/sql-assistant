@@ -2753,6 +2753,50 @@ h3 {
   white-space: pre-wrap;
 }
 
+.chat-followup-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.chat-followup-chip {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-strong);
+  color: var(--neutral-text);
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: left;
+}
+
+.chat-followup-chip svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.chat-followup-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-softer);
+  color: var(--accent);
+}
+
+.chat-followup-chip:hover:not(:disabled) svg {
+  color: var(--accent);
+}
+
+.chat-followup-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .chat-feedback-actions {
   display: flex;
   flex-wrap: wrap;
