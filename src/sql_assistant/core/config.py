@@ -122,6 +122,11 @@ class Settings(BaseSettings):
     visualization_planner_max_result_rows: int = Field(default=5, ge=0)
     visualization_planner_max_tokens: int = Field(default=1200, gt=0)
     visualization_planner_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    # Follow-up question suggestions are a small, low-cost advisory stage (unlike
+    # the other optional LLM stages above) so they default to enabled.
+    followup_suggestions_llm_enabled: bool = True
+    followup_suggestions_max_tokens: int = Field(default=300, gt=0)
+    followup_suggestions_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
 
     @model_validator(mode="after")
     def require_non_default_secrets_outside_development(self) -> Self:

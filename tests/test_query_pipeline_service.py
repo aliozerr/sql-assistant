@@ -28,6 +28,9 @@ from sql_assistant.platform.database_metadata_service import (
     DatabaseTableMetadata,
 )
 from sql_assistant.platform.embedding_service import create_fake_embedding
+from sql_assistant.platform.followup_suggestion_service import (
+    FOLLOWUP_SUGGESTION_SYSTEM_PROMPT,
+)
 from sql_assistant.platform.llm_provider_service import create_llm_provider_connection
 from sql_assistant.platform.models import (
     ChatMessageRole,
@@ -72,13 +75,14 @@ def session() -> Generator[Session]:
 
 @pytest.fixture(autouse=True)
 def disable_visualization_planner_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep query pipeline tests isolated from local visualization planner env."""
+    """Keep query pipeline tests isolated from local optional-stage env flags."""
 
     monkeypatch.setenv("VISUALIZATION_PLANNER_ENABLED", "false")
     monkeypatch.setenv("VISUALIZATION_PLANNER_LLM_ENABLED", "false")
     monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_RESULT_ROWS", "5")
     monkeypatch.setenv("VISUALIZATION_PLANNER_MAX_TOKENS", "300")
     monkeypatch.setenv("VISUALIZATION_PLANNER_TIMEOUT_SECONDS", "5")
+    monkeypatch.setenv("FOLLOWUP_SUGGESTIONS_LLM_ENABLED", "false")
 
 
 def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
@@ -596,6 +600,172 @@ def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
     assert judge_event.total_tokens == 60
     assert judge_event.error_code is None
     assert UsageOperationType.VISUALIZATION_PLANNER not in event_by_operation
+
+
+def test_run_sql_pipeline_skeleton_records_followup_suggestions_metadata_and_usage(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        followup_suggestions_llm_enabled=True,
+    )
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR'), ('US')"))
+
+    user = create_user(session, email="follow@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Follow Analytics")
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Follow")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    seen_requests: list[LLMChatRequest] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        if request.messages[0].content == FOLLOWUP_SUGGESTION_SYSTEM_PROMPT:
+            return LLMChatResult(
+                content=(
+                    '{"suggestions":["Break this down by month","Show the top 10 only"]}'
+                ),
+                usage=LLMUsageMetadata(input_tokens=51, output_tokens=17, total_tokens=68),
+            )
+        return LLMChatResult(
+            content=(
+                '{"sql":"SELECT country FROM orders ORDER BY country",'
+                '"confidence":0.9,"explanation":"Lists countries by name."}'
+            ),
+            usage=LLMUsageMetadata(input_tokens=120, output_tokens=30, total_tokens=150),
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="List countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.metadata["followup_suggestions"] == {
+        "status": "ok",
+        "suggestions": ["Break this down by month", "Show the top 10 only"],
+    }
+    followup_request = seen_requests[-1]
+    assert followup_request.response_format == "json"
+    assert followup_request.max_tokens == 300
+    assert "List countries" in followup_request.messages[1].content
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    followup_event = event_by_operation[UsageOperationType.FOLLOWUP_SUGGESTIONS]
+    assert followup_event.status == UsageEventStatus.SUCCEEDED
+    assert followup_event.input_tokens == 51
+    assert followup_event.output_tokens == 17
+    assert followup_event.total_tokens == 68
+    assert followup_event.error_code is None
+    assert followup_event.metadata_json["response_format"] == "json"
+    assert followup_event.metadata_json["max_tokens"] == 300
+
+
+def test_run_sql_pipeline_skeleton_answers_even_when_followup_suggestions_fail(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    settings = Settings(
+        fernet_key="test-fernet-key",
+        followup_suggestions_llm_enabled=True,
+    )
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR')"))
+
+    user = create_user(session, email="fail@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Fail Analytics")
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Fail")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        if request.messages[0].content == FOLLOWUP_SUGGESTION_SYSTEM_PROMPT:
+            raise LLMClientError("followup provider failed")
+        return LLMChatResult(
+            content=(
+                '{"sql":"SELECT country FROM orders ORDER BY country",'
+                '"confidence":0.9,"explanation":"Lists countries by name."}'
+            ),
+        )
+
+    result = run_sql_pipeline_skeleton(
+        question="List countries",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    assert result.metadata["query_pipeline_status"] == "answered"
+    assert result.assistant_content == "Lists countries by name."
+    assert result.metadata["followup_suggestions"] == {
+        "status": "error",
+        "suggestions": [],
+    }
+    usage_events = list_usage_events_for_workspace(session, workspace)
+    event_by_operation = {event.operation_type: event for event in usage_events}
+    followup_event = event_by_operation[UsageOperationType.FOLLOWUP_SUGGESTIONS]
+    assert followup_event.status == UsageEventStatus.FAILED
+    assert followup_event.error_code == "LLMClientError"
 
 
 @pytest.mark.parametrize(

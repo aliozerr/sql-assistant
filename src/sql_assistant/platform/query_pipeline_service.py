@@ -39,6 +39,13 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_routines,
     try_discover_database_schema,
 )
+from sql_assistant.platform.followup_suggestion_service import (
+    FollowupSuggestionContext,
+    FollowupSuggestionResult,
+    run_followup_suggestions,
+    serialize_followup_suggestion_metadata,
+    skipped_followup_suggestions,
+)
 from sql_assistant.platform.llm_judge_service import (
     LLMJudgeContext,
     LLMJudgeResult,
@@ -994,6 +1001,19 @@ def run_sql_pipeline_skeleton(
             settings=settings,
             send_llm_chat=send_llm_chat,
         )
+        _emit_phase(on_phase, "followup_suggestions")
+        followup_suggestions = _run_followup_suggestions_stage(
+            question=question,
+            sql_summary=draft.explanation,
+            execution=execution,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            settings=settings,
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            send_llm_chat=send_llm_chat,
+        )
         return QueryPipelineSkeletonResult(
             assistant_content=answer_content,
             metadata={
@@ -1014,6 +1034,9 @@ def run_sql_pipeline_skeleton(
                 "llm_judge": {"status": "skipped"},
                 "schema_retry": schema_retry_metadata,
                 "visualization": visualization_plan.to_dict(),
+                "followup_suggestions": serialize_followup_suggestion_metadata(
+                    followup_suggestions
+                ),
                 "result_coverage": result_coverage,
                 "sql_execution_status": "succeeded",
                 "sql_execution": execution_metadata,
@@ -1064,6 +1087,9 @@ def run_sql_pipeline_skeleton(
         visualization_plan = skipped_visualization_plan(
             "Answer synthesis failed; visualization planner was skipped."
         )
+        followup_suggestions = skipped_followup_suggestions(
+            "Answer synthesis failed; follow-up suggestions were skipped."
+        )
         quality_judge = evaluate_deterministic_quality(
             question=question,
             sql=generated_sql,
@@ -1093,6 +1119,9 @@ def run_sql_pipeline_skeleton(
                 "quality_judge": serialize_quality_judge_metadata(quality_judge),
                 "schema_retry": schema_retry_metadata,
                 "visualization": visualization_plan.to_dict(),
+                "followup_suggestions": serialize_followup_suggestion_metadata(
+                    followup_suggestions
+                ),
                 "result_coverage": result_coverage,
                 "sql_execution_status": "succeeded",
                 "sql_execution": execution_metadata,
@@ -1218,6 +1247,20 @@ def run_sql_pipeline_skeleton(
             ),
         )
 
+    _emit_phase(on_phase, "followup_suggestions")
+    followup_suggestions = _run_followup_suggestions_stage(
+        question=question,
+        sql_summary=draft.explanation,
+        execution=execution,
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=platform_session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=send_llm_chat,
+    )
+
     return QueryPipelineSkeletonResult(
         assistant_content=answer_content,
         metadata={
@@ -1238,6 +1281,9 @@ def run_sql_pipeline_skeleton(
             "llm_judge": serialize_llm_judge_metadata(llm_judge),
             "schema_retry": schema_retry_metadata,
             "visualization": visualization_plan.to_dict(),
+            "followup_suggestions": serialize_followup_suggestion_metadata(
+                followup_suggestions
+            ),
             "result_coverage": result_coverage,
             "sql_execution_status": "succeeded",
             "sql_execution": execution_metadata,
@@ -1609,6 +1655,56 @@ def _llm_request_usage_metadata(
     return metadata
 
 
+def _run_followup_suggestions_stage(
+    *,
+    question: str,
+    sql_summary: str,
+    execution: ReadOnlyQueryExecutionResult,
+    llm_connection: LLMProviderConnection,
+    database_connection: DatabaseConnection,
+    settings: Settings,
+    platform_session: Session | None,
+    user: User | None,
+    chat_session: ChatSession | None,
+    send_llm_chat: LLMChatSender,
+) -> FollowupSuggestionResult:
+    """Run the follow-up suggester and record its usage event when it is attempted."""
+
+    started_at = perf_counter()
+    result = run_followup_suggestions(
+        context=FollowupSuggestionContext(
+            question=question,
+            sql_summary=sql_summary,
+            columns=execution.columns,
+            row_count=execution.row_count,
+            row_limit=execution.row_limit,
+        ),
+        llm_connection=llm_connection,
+        settings=settings,
+        send_llm_chat=send_llm_chat,
+    )
+    if result.attempted:
+        _record_llm_usage_event(
+            platform_session=platform_session,
+            user=user,
+            chat_session=chat_session,
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            operation_type=UsageOperationType.FOLLOWUP_SUGGESTIONS,
+            status=_followup_suggestions_usage_status(result),
+            started_at=started_at,
+            usage=result.usage,
+            error_code=_followup_suggestions_usage_error_code(result),
+            request_metadata=_llm_request_usage_metadata(
+                llm_connection,
+                response_format="json",
+                max_tokens=settings.followup_suggestions_max_tokens,
+                timeout_seconds=settings.followup_suggestions_timeout_seconds,
+            ),
+        )
+    return result
+
+
 def _remaining_pipeline_timeout_seconds(
     pipeline_started_at: float,
     settings: Settings,
@@ -1656,6 +1752,20 @@ def _visualization_planner_usage_error_code(plan: VisualizationPlan) -> str | No
         return "visualization_planner_validation_error"
     if "provider request failed" in plan.fallback_reason:
         return "visualization_planner_provider_error"
+    return None
+
+
+def _followup_suggestions_usage_status(result: FollowupSuggestionResult) -> UsageEventStatus:
+    if _followup_suggestions_usage_error_code(result) is not None:
+        return UsageEventStatus.FAILED
+    return UsageEventStatus.SUCCEEDED
+
+
+def _followup_suggestions_usage_error_code(result: FollowupSuggestionResult) -> str | None:
+    if result.provider_error_code is not None:
+        return result.provider_error_code
+    if result.status == "error":
+        return "followup_suggestions_error"
     return None
 
 

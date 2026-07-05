@@ -14,6 +14,7 @@ class PromptName(StrEnum):
     SCHEMA_CONTEXT_SELECTOR = "schema_context_selector"
     LLM_JUDGE = "llm_judge"
     VISUALIZATION_PLANNER = "visualization_planner"
+    FOLLOWUP_SUGGESTIONS = "followup_suggestions"
 
 
 PROMPTS_DIR = Path(__file__).resolve().parent
