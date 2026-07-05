@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from "lucide-react";
+import { Lock, Pencil, Trash2 } from "lucide-react";
 
 import type { ConnectionTestResponse } from "./types";
 
@@ -9,6 +9,7 @@ type ConnectionListItem = {
   result?: ConnectionTestResponse;
   isDeleting: boolean;
   isTesting: boolean;
+  isRestricted?: boolean;
 };
 
 type ConnectionListProps = {
@@ -17,6 +18,7 @@ type ConnectionListProps = {
   onDelete: (connectionId: string, connectionName: string) => void;
   onEdit: (connectionId: string) => void;
   onTest: (connectionId: string) => void;
+  onManageAccess?: (connectionId: string) => void;
 };
 
 export function ConnectionList({
@@ -25,6 +27,7 @@ export function ConnectionList({
   onDelete,
   onEdit,
   onTest,
+  onManageAccess,
 }: ConnectionListProps) {
   if (items.length === 0) {
     return <p className="empty-state">{emptyText}</p>;
@@ -36,7 +39,14 @@ export function ConnectionList({
         <article key={item.id}>
           <div className="connection-list-row">
             <div>
-              <strong>{item.label}</strong>
+              <strong>
+                {item.label}
+                {item.isRestricted ? (
+                  <span className="connection-restricted-badge" title="Access restricted">
+                    <Lock size={12} aria-hidden />
+                  </span>
+                ) : null}
+              </strong>
               <span>{item.meta}</span>
             </div>
             <div className="connection-row-actions">
@@ -49,6 +59,17 @@ export function ConnectionList({
                 {item.isTesting ? "Testing" : "Test"}
               </button>
               <div className="connection-row-secondary-actions">
+                {onManageAccess ? (
+                  <button
+                    aria-label={`Manage access for ${item.label}`}
+                    className="connection-icon-button"
+                    disabled={item.isDeleting}
+                    onClick={() => onManageAccess(item.id)}
+                    type="button"
+                  >
+                    <Lock size={15} />
+                  </button>
+                ) : null}
                 <button
                   aria-label={`Edit ${item.label}`}
                   className="connection-icon-button"

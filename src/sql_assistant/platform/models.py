@@ -567,7 +567,24 @@ class LLMProviderConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 
 class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """Encrypted database connection settings scoped to a workspace."""
+    """Encrypted database connection settings scoped to a workspace.
+
+    Per-connection member access uses an explicit restriction marker plus a
+    grant table so the "unrestricted = everyone" default is unambiguous:
+
+    * ``access_restricted`` is ``False`` by default. While it is ``False`` the
+      connection behaves exactly as before — every workspace member can see it
+      and query through it, regardless of any ``member_access_grants`` rows.
+    * When ``access_restricted`` is ``True`` the connection is visible and
+      usable only by workspace owners/admins (always) and by the members named
+      in ``member_access_grants``. Non-granted members are treated as if the
+      connection does not exist (404 / absent from lists), so restriction never
+      leaks the connection's existence.
+
+    Grant rows are retained when a connection is un-restricted (they are simply
+    inert until it is restricted again), so toggling restriction on and off does
+    not silently discard the curated access list.
+    """
 
     __tablename__ = "database_connections"
     __table_args__ = (
@@ -600,8 +617,18 @@ class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
+    access_restricted: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
 
     workspace: Mapped[Workspace] = relationship(back_populates="database_connections")
+    member_access_grants: Mapped[list[DatabaseConnectionMemberAccess]] = relationship(
+        back_populates="database_connection",
+        cascade="all, delete-orphan",
+    )
     schema_snapshots: Mapped[list[DatabaseSchemaSnapshot]] = relationship(
         back_populates="database_connection",
         cascade="all, delete-orphan",
@@ -619,6 +646,47 @@ class DatabaseConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     usage_events: Mapped[list[UsageEvent]] = relationship(back_populates="database_connection")
+
+
+class DatabaseConnectionMemberAccess(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A single member's grant to a restricted database connection.
+
+    A row here only matters while the referenced ``DatabaseConnection`` has
+    ``access_restricted`` set to ``True``: it names one workspace member who may
+    see and query through the otherwise-restricted connection. Owners and admins
+    always have access and never need a row here. The unique constraint keeps a
+    member's grant idempotent.
+    """
+
+    __tablename__ = "database_connection_member_access"
+    __table_args__ = (
+        UniqueConstraint(
+            "database_connection_id",
+            "user_id",
+            name="uq_database_connection_member_access_connection_id_user_id",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    database_connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("database_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+
+    database_connection: Mapped[DatabaseConnection] = relationship(
+        back_populates="member_access_grants"
+    )
+    user: Mapped[User] = relationship()
 
 
 class UsageEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):

@@ -311,8 +311,22 @@ export type DatabaseConnection = {
   ssl_mode?: string | null;
   connection_options?: Record<string, unknown>;
   is_active: boolean;
+  access_restricted?: boolean;
   created_at?: string;
   updated_at?: string;
+};
+
+export type DatabaseConnectionAccessGrant = {
+  user_id: string;
+  email: string;
+  full_name: string | null;
+  granted_at: string;
+};
+
+export type DatabaseConnectionAccess = {
+  database_connection_id: string;
+  access_restricted: boolean;
+  grants: DatabaseConnectionAccessGrant[];
 };
 
 export type ConnectionTestResponse = {

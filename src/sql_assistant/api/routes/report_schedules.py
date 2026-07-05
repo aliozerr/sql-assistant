@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from sql_assistant.api.routes.saved_reports import filter_accessible_saved_reports
 from sql_assistant.api.routes.workspace_common import (
     get_workspace_for_member_or_404,
     raise_workspace_forbidden_error,
@@ -13,7 +14,13 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.models import ReportSchedule, User, WorkspaceRole
+from sql_assistant.platform.models import (
+    ReportSchedule,
+    SavedReport,
+    User,
+    Workspace,
+    WorkspaceRole,
+)
 from sql_assistant.platform.report_schedule_service import (
     ScheduleValidationError,
     create_report_schedule,
@@ -22,7 +29,7 @@ from sql_assistant.platform.report_schedule_service import (
     list_report_schedules,
     set_report_schedule_active,
 )
-from sql_assistant.platform.saved_report_service import get_saved_report
+from sql_assistant.platform.saved_report_service import get_saved_report, list_saved_reports
 from sql_assistant.platform.schemas import (
     ReportScheduleCreateRequest,
     ReportScheduleResponse,
@@ -35,6 +42,52 @@ from sql_assistant.platform.session_service import (
 )
 
 router = APIRouter(prefix="/workspaces", tags=["report schedules"])
+
+
+def get_accessible_saved_report(
+    session: Session,
+    *,
+    user: User,
+    workspace: Workspace,
+    saved_report_id: UUID,
+) -> SavedReport | None:
+    """Return a saved report only when its connection is accessible to the user.
+
+    Missing report and restricted-connection report both return ``None`` so
+    schedule endpoints fail closed with an indistinguishable 404.
+    """
+
+    report = get_saved_report(session, workspace, saved_report_id)
+    if report is None:
+        return None
+    accessible = filter_accessible_saved_reports(
+        session,
+        user=user,
+        workspace=workspace,
+        reports=[report],
+    )
+    return report if accessible else None
+
+
+def get_accessible_report_schedule(
+    session: Session,
+    *,
+    user: User,
+    workspace: Workspace,
+    schedule_id: UUID,
+) -> ReportSchedule | None:
+    """Return a schedule only when its report's connection is accessible."""
+
+    schedule = get_report_schedule(session, workspace, schedule_id)
+    if schedule is None:
+        return None
+    report = get_accessible_saved_report(
+        session,
+        user=user,
+        workspace=workspace,
+        saved_report_id=schedule.saved_report_id,
+    )
+    return schedule if report is not None else None
 
 
 def to_report_schedule_response(schedule: ReportSchedule) -> ReportScheduleResponse:
@@ -76,7 +129,12 @@ def create_report_schedule_endpoint(
     workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
         require_workspace_role(session, current_user, workspace, WorkspaceRole.MEMBER)
-        saved_report = get_saved_report(session, workspace, payload.saved_report_id)
+        saved_report = get_accessible_saved_report(
+            session,
+            user=current_user,
+            workspace=workspace,
+            saved_report_id=payload.saved_report_id,
+        )
         if saved_report is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -135,9 +193,20 @@ def list_report_schedules_endpoint(
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
+    schedules = list_report_schedules(session, workspace)
+    accessible_report_ids = {
+        report.id
+        for report in filter_accessible_saved_reports(
+            session,
+            user=current_user,
+            workspace=workspace,
+            reports=list_saved_reports(session, workspace),
+        )
+    }
     return [
         to_report_schedule_response(schedule)
-        for schedule in list_report_schedules(session, workspace)
+        for schedule in schedules
+        if schedule.saved_report_id in accessible_report_ids
     ]
 
 
@@ -161,7 +230,12 @@ def update_report_schedule_endpoint(
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
-    schedule = get_report_schedule(session, workspace, schedule_id)
+    schedule = get_accessible_report_schedule(
+        session,
+        user=current_user,
+        workspace=workspace,
+        schedule_id=schedule_id,
+    )
     if schedule is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule was not found.")
     set_report_schedule_active(session, schedule, is_active=payload.is_active)
@@ -196,7 +270,12 @@ def delete_report_schedule_endpoint(
         raise_workspace_forbidden_error(error)
     except WorkspaceRoleError as error:
         raise_workspace_forbidden_error(error)
-    schedule = get_report_schedule(session, workspace, schedule_id)
+    schedule = get_accessible_report_schedule(
+        session,
+        user=current_user,
+        workspace=workspace,
+        schedule_id=schedule_id,
+    )
     if schedule is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule was not found.")
     delete_report_schedule(session, schedule)
