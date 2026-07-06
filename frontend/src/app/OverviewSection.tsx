@@ -1,0 +1,157 @@
+import { Plus, Trash2 } from "lucide-react";
+
+import { getWorkspaceInitials } from "../lib/workspace";
+import type { ChatSession, DatabaseConnection, LlmProviderConnection, Workspace } from "../types";
+import type { WorkspacesModel } from "./useWorkspaces";
+
+export function OverviewSection({
+  workspacesModel,
+  llmConnections,
+  databaseConnections,
+  chatSessions,
+}: {
+  workspacesModel: WorkspacesModel;
+  llmConnections: LlmProviderConnection[];
+  databaseConnections: DatabaseConnection[];
+  chatSessions: ChatSession[];
+}) {
+  const {
+    workspaces,
+    selectedWorkspace,
+    setSelectedWorkspace,
+    workspaceName,
+    setWorkspaceName,
+    isLoadingWorkspaces,
+    isCreatingWorkspace,
+    deletingWorkspaceIds,
+    workspaceError,
+    handleCreateWorkspace,
+    handleDeleteWorkspace,
+  } = workspacesModel;
+
+  return (
+    <section className="workspace-layout" id="overview" aria-label="Workspace setup">
+      <section className="workspace-panel" aria-label="Workspace selection">
+        <div className="panel-header">
+          <div>
+            <p className="eyebrow">Workspace</p>
+            <h3>Select or create a workspace</h3>
+          </div>
+          <span>{workspaces.length}</span>
+        </div>
+
+        {workspaceError ? <p className="form-error">{workspaceError}</p> : null}
+
+        <form className="workspace-form" onSubmit={handleCreateWorkspace}>
+          <input
+            aria-label="Workspace name"
+            onChange={(event) => setWorkspaceName(event.target.value)}
+            placeholder="Acme analytics"
+            value={workspaceName}
+          />
+          <button
+            className="primary-button compact"
+            disabled={isCreatingWorkspace || !workspaceName.trim()}
+            type="submit"
+          >
+            <Plus size={17} />
+            {isCreatingWorkspace ? "Creating" : "Create"}
+          </button>
+        </form>
+
+        <div className="workspace-list">
+          {isLoadingWorkspaces ? <p className="empty-state">Loading workspaces...</p> : null}
+          {!isLoadingWorkspaces && workspaces.length === 0 ? (
+            <p className="empty-state">Create your first workspace to continue setup.</p>
+          ) : null}
+          {workspaces.map((workspace: Workspace) => (
+            <article
+              className={selectedWorkspace?.id === workspace.id ? "active" : ""}
+              key={workspace.id}
+            >
+              <button onClick={() => setSelectedWorkspace(workspace)} type="button">
+                <span>{getWorkspaceInitials(workspace.name)}</span>
+                <div>
+                  <strong>{workspace.name}</strong>
+                  <small>{workspace.role}</small>
+                </div>
+              </button>
+              <button
+                aria-label={`Delete ${workspace.name}`}
+                className="workspace-delete-button"
+                disabled={
+                  workspace.role !== "owner" || deletingWorkspaceIds.includes(workspace.id)
+                }
+                onClick={() => void handleDeleteWorkspace(workspace)}
+                type="button"
+              >
+                <Trash2 size={16} />
+              </button>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="workspace-summary" aria-label="Selected workspace summary">
+        <p className="eyebrow">Selected workspace</p>
+        {selectedWorkspace ? (
+          <>
+            <div className="workspace-hero">
+              <span>{getWorkspaceInitials(selectedWorkspace.name)}</span>
+              <div>
+                <h2>{selectedWorkspace.name}</h2>
+                <p>{selectedWorkspace.slug}</p>
+              </div>
+            </div>
+            <div className="workspace-summary-details">
+              <div>
+                <strong>{llmConnections.length}</strong>
+                <span>LLM providers</span>
+              </div>
+              <div>
+                <strong>{databaseConnections.length}</strong>
+                <span>Databases</span>
+              </div>
+              <div>
+                <strong>{chatSessions.length}</strong>
+                <span>Chat sessions</span>
+              </div>
+            </div>
+            <div className="workspace-activity-list" aria-label="Workspace readiness">
+              <p className="eyebrow">Setup signals</p>
+              <div>
+                <span className={llmConnections.length > 0 ? "ready" : ""} />
+                <strong>LLM provider</strong>
+                <small>
+                  {llmConnections.length > 0
+                    ? `${llmConnections.length} connected`
+                    : "Connect a provider"}
+                </small>
+              </div>
+              <div>
+                <span className={databaseConnections.length > 0 ? "ready" : ""} />
+                <strong>Database</strong>
+                <small>
+                  {databaseConnections.length > 0
+                    ? `${databaseConnections.length} connected`
+                    : "Connect a database"}
+                </small>
+              </div>
+              <div>
+                <span className={chatSessions.length > 0 ? "ready" : ""} />
+                <strong>Chat sessions</strong>
+                <small>
+                  {chatSessions.length > 0
+                    ? `${chatSessions.length} active`
+                    : "Create a session"}
+                </small>
+              </div>
+            </div>
+          </>
+        ) : (
+          <p className="empty-state">No workspace selected yet.</p>
+        )}
+      </section>
+    </section>
+  );
+}
