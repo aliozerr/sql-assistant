@@ -12,8 +12,10 @@ from sql_assistant.api.routes.workspace_common import (
     raise_workspace_forbidden_error,
 )
 from sql_assistant.auth.dependencies import get_current_user
+from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.audit_service import create_audit_log
+from sql_assistant.platform.database_connection_service import get_database_connection
 from sql_assistant.platform.models import (
     ReportSchedule,
     SavedReport,
@@ -29,7 +31,11 @@ from sql_assistant.platform.report_schedule_service import (
     list_report_schedules,
     set_report_schedule_active,
 )
-from sql_assistant.platform.saved_report_service import get_saved_report, list_saved_reports
+from sql_assistant.platform.saved_report_service import (
+    evaluate_saved_report_policy,
+    get_saved_report,
+    list_saved_reports,
+)
 from sql_assistant.platform.schemas import (
     ReportScheduleCreateRequest,
     ReportScheduleResponse,
@@ -123,6 +129,7 @@ def create_report_schedule_endpoint(
     payload: ReportScheduleCreateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> ReportScheduleResponse:
     """Schedule a recurring emailed digest of a saved report."""
 
@@ -139,6 +146,30 @@ def create_report_schedule_endpoint(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Saved report was not found.",
+            )
+        # Early UX feedback: refuse to schedule a report the creating user
+        # cannot already run under the policy. Run time remains the boundary.
+        connection = get_database_connection(
+            session, workspace, saved_report.database_connection_id
+        )
+        if connection is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Database connection was not found.",
+            )
+        policy_decision = evaluate_saved_report_policy(
+            session,
+            workspace=workspace,
+            database_connection=connection,
+            settings=settings,
+            sql=saved_report.generated_sql,
+            acting_user=current_user,
+        )
+        if policy_decision.is_denied:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=" ".join(policy_decision.violations)
+                or "The report SQL is blocked by the workspace data access policy.",
             )
         schedule = create_report_schedule(
             session,

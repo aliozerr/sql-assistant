@@ -13,13 +13,18 @@ from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.platform.database_connection_service import create_database_connection
 from sql_assistant.platform.models import (
+    DataAccessPolicyRule,
+    DataAccessPolicyRuleType,
     DatabaseConnection,
     DatabaseProviderType,
     User,
     Workspace,
+    WorkspaceMember,
+    WorkspaceRole,
 )
 from sql_assistant.platform.saved_report_service import (
     DuplicateSavedReportNameError,
+    SavedReportPolicyError,
     create_saved_report,
     delete_saved_report,
     get_saved_report,
@@ -128,3 +133,77 @@ def test_run_saved_report_executes_stored_sql(
     assert result.columns == ["total"]
     assert result.row_count == 1
     assert result.rows[0]["total"] == 60
+
+
+def test_run_saved_report_enforces_data_access_policy(
+    session: Session, settings: Settings, tmp_path: Path
+) -> None:
+    db_file = tmp_path / "reports.sqlite"
+    with sqlite3.connect(db_file) as raw:
+        raw.execute("CREATE TABLE sales (amount INTEGER)")
+        raw.executemany("INSERT INTO sales (amount) VALUES (?)", [(10,), (20,), (30,)])
+
+    connection = _connection(session, settings, database_name=str(db_file))
+    workspace = _workspace(session)
+    owner = session.query(User).one()
+    member = create_user(session, email="member@example.com", password="Correct-password1!")
+    session.add(
+        WorkspaceMember(
+            workspace_id=workspace.id, user_id=member.id, role=WorkspaceRole.MEMBER
+        )
+    )
+
+    report = create_saved_report(
+        session,
+        workspace=workspace,
+        user=owner,
+        name="Amounts",
+        question="Satır tutarları nedir?",
+        database_connection=connection,
+        generated_sql="SELECT amount FROM sales",
+        sql_hash=None,
+        visualization=None,
+    )
+
+    # The connection gains a deny rule for the column the report reads.
+    session.add(
+        DataAccessPolicyRule(
+            workspace_id=workspace.id,
+            database_connection_id=connection.id,
+            rule_type=DataAccessPolicyRuleType.DENY_COLUMN,
+            table_name="sales",
+            column_name="amount",
+        )
+    )
+    session.flush()
+
+    # A member is blocked with the policy violation surfaced.
+    with pytest.raises(SavedReportPolicyError, match="amount"):
+        run_saved_report(
+            session,
+            workspace=workspace,
+            settings=settings,
+            report=report,
+            acting_user=member,
+        )
+
+    # No resolvable acting user fails closed while rules exist.
+    with pytest.raises(SavedReportPolicyError):
+        run_saved_report(
+            session,
+            workspace=workspace,
+            settings=settings,
+            report=report,
+            acting_user=None,
+        )
+
+    # An owner bypasses the policy and still gets fresh results.
+    result = run_saved_report(
+        session,
+        workspace=workspace,
+        settings=settings,
+        report=report,
+        acting_user=owner,
+    )
+    assert result.columns == ["amount"]
+    assert result.row_count == 3

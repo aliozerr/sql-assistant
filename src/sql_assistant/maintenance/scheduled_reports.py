@@ -16,6 +16,7 @@ from sql_assistant.platform.models import (
     ReportSchedule,
     SavedReport,
     ScheduleRunStatus,
+    User,
     Workspace,
 )
 from sql_assistant.platform.report_schedule_service import (
@@ -38,6 +39,27 @@ class ScheduleDeliveryResult:
     error: str | None
 
 
+def _resolve_schedule_acting_user(
+    session: Session,
+    schedule: ReportSchedule,
+    report: SavedReport,
+) -> User | None:
+    """Resolve the user whose data access policy governs a scheduled run.
+
+    Prefers the schedule's creator, then the report's creator; returns ``None``
+    when neither still resolves (e.g. the account was deleted), so a rule-bearing
+    connection fails closed and the digest is refused instead of leaking.
+    """
+
+    for user_id in (schedule.created_by_user_id, report.created_by_user_id):
+        if user_id is None:
+            continue
+        user = session.get(User, user_id)
+        if user is not None:
+            return user
+    return None
+
+
 def _deliver_schedule(
     session: Session,
     settings: Settings,
@@ -46,13 +68,25 @@ def _deliver_schedule(
     now: datetime,
     send_digest: DigestSender,
 ) -> int:
-    """Re-run the schedule's report and email the digest; return recipients notified."""
+    """Re-run the schedule's report and email the digest; return recipients notified.
+
+    The report SQL is re-evaluated against the connection's data access policy
+    for the resolved acting user; a denial raises before any email is sent, so
+    the schedule is recorded as an error rather than exfiltrating denied data.
+    """
 
     workspace = session.get(Workspace, schedule.workspace_id)
     report = session.get(SavedReport, schedule.saved_report_id)
     if workspace is None or report is None:
         raise RuntimeError("The scheduled report no longer exists.")
-    result = run_saved_report(session, workspace=workspace, settings=settings, report=report)
+    acting_user = _resolve_schedule_acting_user(session, schedule, report)
+    result = run_saved_report(
+        session,
+        workspace=workspace,
+        settings=settings,
+        report=report,
+        acting_user=acting_user,
+    )
     return send_digest(
         settings,
         recipients=list(schedule.recipients_json),
@@ -87,8 +121,9 @@ def run_due_report_schedules(
                 send_digest=send_digest,
             )
         except Exception as error:
-            # One failing schedule (deleted report, query error, SMTP outage)
-            # must not block the rest of the batch.
+            # One failing schedule (deleted report, query error, policy denial,
+            # SMTP outage) must not block the rest of the batch. A data access
+            # policy denial raises before send_digest runs, so no email leaves.
             record_schedule_run(
                 session,
                 schedule,

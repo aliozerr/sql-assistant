@@ -9,10 +9,6 @@ from sql_assistant.platform.data_access_policy_service import (
     DataAccessPolicyDecision,
     evaluate_data_access_policy,
 )
-from sql_assistant.platform.database_metadata_service import (
-    DatabaseSchemaMetadata,
-    try_discover_database_schema,
-)
 from sql_assistant.platform.models import DatabaseConnection, User, Workspace
 from sql_assistant.platform.query_execution_service import (
     ReadOnlyQueryExecutionError,
@@ -30,8 +26,7 @@ from sql_assistant.platform.query_safety_service import (
 )
 from sql_assistant.platform.query_sql_analysis import get_sqlglot_dialect
 from sql_assistant.platform.schema_snapshot_service import (
-    deserialize_database_schema_metadata,
-    get_latest_database_schema_snapshot,
+    load_database_schema_snapshot_or_live,
 )
 from sql_assistant.sql.validator import validate_readonly_sql
 
@@ -107,7 +102,7 @@ def rerun_edited_sql(
             "; ".join(validation.errors) or "The edited SQL failed read-only validation."
         )
 
-    schema, schema_hash = _load_database_schema(
+    schema, schema_hash = load_database_schema_snapshot_or_live(
         session, workspace, database_connection, settings
     )
     query_safety = evaluate_generated_sql_safety(
@@ -160,28 +155,3 @@ def rerun_edited_sql(
         row_limit=row_limit,
         schema_hash=schema_hash,
     )
-
-
-def _load_database_schema(
-    session: Session,
-    workspace: Workspace,
-    database_connection: DatabaseConnection,
-    settings: Settings,
-) -> tuple[DatabaseSchemaMetadata, str | None]:
-    """Return schema metadata for the safety check (snapshot, then discovery).
-
-    Mirrors the pipeline's snapshot-then-live resolution. When schema is
-    unavailable, fall back to an empty schema so the deterministic safety
-    analysis still runs; unknown-reference warnings stay advisory and read-only
-    execution remains the ultimate authority on whether a query is valid.
-    """
-
-    snapshot = get_latest_database_schema_snapshot(session, workspace, database_connection)
-    if snapshot is not None:
-        return deserialize_database_schema_metadata(snapshot.schema_json), snapshot.schema_hash
-
-    schema, _schema_error = try_discover_database_schema(database_connection, settings)
-    if schema is not None:
-        return schema, None
-
-    return DatabaseSchemaMetadata(tables=[]), None

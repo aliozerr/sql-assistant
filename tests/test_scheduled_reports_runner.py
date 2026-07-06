@@ -15,6 +15,8 @@ from sql_assistant.db.base import Base
 from sql_assistant.maintenance.scheduled_reports import run_due_report_schedules
 from sql_assistant.platform.database_connection_service import create_database_connection
 from sql_assistant.platform.models import (
+    DataAccessPolicyRule,
+    DataAccessPolicyRuleType,
     DatabaseConnection,
     DatabaseProviderType,
     ReportSchedule,
@@ -23,6 +25,8 @@ from sql_assistant.platform.models import (
     ScheduleRunStatus,
     User,
     Workspace,
+    WorkspaceMember,
+    WorkspaceRole,
 )
 from sql_assistant.platform.report_schedule_service import create_report_schedule
 from sql_assistant.platform.saved_report_service import create_saved_report
@@ -100,10 +104,11 @@ def _schedule_for(
     name: str,
     sql: str,
     recipients: list[str],
+    creator: User | None = None,
 ) -> ReportSchedule:
     workspace = session.get(Workspace, connection.workspace_id)
     assert workspace is not None
-    user = session.query(User).first()
+    user = creator or session.query(User).first()
     assert user is not None
     report = create_saved_report(
         session,
@@ -128,6 +133,38 @@ def _schedule_for(
         recipients=recipients,
         now=NOW,
     )
+
+
+def _add_member(session: Session, connection: DatabaseConnection, email: str) -> User:
+    """Create a plain member of the connection's workspace."""
+
+    member = create_user(session, email=email, password="Correct-password1!")
+    session.add(
+        WorkspaceMember(
+            workspace_id=connection.workspace_id,
+            user_id=member.id,
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    session.flush()
+    return member
+
+
+def _deny_column(
+    session: Session, connection: DatabaseConnection, table: str, column: str
+) -> None:
+    """Attach a deny_column policy rule to the connection."""
+
+    session.add(
+        DataAccessPolicyRule(
+            workspace_id=connection.workspace_id,
+            database_connection_id=connection.id,
+            rule_type=DataAccessPolicyRuleType.DENY_COLUMN,
+            table_name=table,
+            column_name=column,
+        )
+    )
+    session.flush()
 
 
 def test_run_due_schedules_delivers_and_isolates_failures(
@@ -206,6 +243,89 @@ def test_run_due_schedules_skips_paused_and_future(
     session.delete(report)
     session.flush()
     results = run_due_report_schedules(session, settings, now=RUN_AT, send_digest=mailbox)
+    assert len(results) == 1
+    assert results[0].status is ScheduleRunStatus.ERROR
+    assert mailbox.sends == []
+
+
+def test_run_due_schedules_denies_member_digest_after_rule_added(
+    session: Session, settings: Settings, tmp_path: Path
+) -> None:
+    connection = _connection(session, settings, tmp_path / "reports.sqlite")
+    member = _add_member(session, connection, "member@example.com")
+    schedule = _schedule_for(
+        session,
+        connection,
+        name="Amounts",
+        sql="SELECT amount FROM sales",
+        recipients=["a@example.com"],
+        creator=member,
+    )
+    # The connection gains a deny rule for the column the digest reads.
+    _deny_column(session, connection, "sales", "amount")
+    session.commit()
+
+    mailbox = _FakeMailbox()
+    results = run_due_report_schedules(session, settings, now=RUN_AT, send_digest=mailbox)
+
+    assert len(results) == 1
+    assert results[0].status is ScheduleRunStatus.ERROR
+    assert "amount" in (results[0].error or "").lower()
+    # No email leaves for a policy-denied digest.
+    assert mailbox.sends == []
+    refreshed = session.get(ReportSchedule, schedule.id)
+    assert refreshed is not None
+    assert refreshed.last_status is ScheduleRunStatus.ERROR
+    assert refreshed.last_error is not None
+
+
+def test_run_due_schedules_delivers_owner_digest_despite_rule(
+    session: Session, settings: Settings, tmp_path: Path
+) -> None:
+    connection = _connection(session, settings, tmp_path / "reports.sqlite")
+    # Creator defaults to the workspace owner, who bypasses the policy.
+    _schedule_for(
+        session,
+        connection,
+        name="Amounts",
+        sql="SELECT amount FROM sales",
+        recipients=["a@example.com", "b@example.com"],
+    )
+    _deny_column(session, connection, "sales", "amount")
+    session.commit()
+
+    mailbox = _FakeMailbox()
+    results = run_due_report_schedules(session, settings, now=RUN_AT, send_digest=mailbox)
+
+    assert len(results) == 1
+    assert results[0].status is ScheduleRunStatus.SUCCESS
+    assert results[0].recipients_notified == 2
+    assert len(mailbox.sends) == 1
+    assert mailbox.sends[0]["columns"] == ["amount"]
+
+
+def test_run_due_schedules_fails_closed_without_resolvable_creator(
+    session: Session, settings: Settings, tmp_path: Path
+) -> None:
+    connection = _connection(session, settings, tmp_path / "reports.sqlite")
+    schedule = _schedule_for(
+        session,
+        connection,
+        name="Amounts",
+        sql="SELECT amount FROM sales",
+        recipients=["a@example.com"],
+    )
+    # Neither the schedule nor the report has a resolvable creator anymore.
+    report = session.get(SavedReport, schedule.saved_report_id)
+    assert report is not None
+    report.created_by_user_id = None
+    schedule.created_by_user_id = None
+    _deny_column(session, connection, "sales", "amount")
+    session.commit()
+
+    mailbox = _FakeMailbox()
+    results = run_due_report_schedules(session, settings, now=RUN_AT, send_digest=mailbox)
+
     assert len(results) == 1
     assert results[0].status is ScheduleRunStatus.ERROR
     assert mailbox.sends == []

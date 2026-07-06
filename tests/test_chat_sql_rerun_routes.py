@@ -188,7 +188,7 @@ def stub_rerun_schema_and_execution(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setattr(
-        "sql_assistant.platform.chat_sql_rerun_service.try_discover_database_schema",
+        "sql_assistant.platform.schema_snapshot_service.try_discover_database_schema",
         lambda *_args, **_kwargs: (DatabaseSchemaMetadata(tables=[]), None),
     )
     monkeypatch.setattr(

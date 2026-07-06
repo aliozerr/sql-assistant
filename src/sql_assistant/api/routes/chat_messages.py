@@ -191,12 +191,15 @@ def build_chat_query_audit_metadata(
     llm_judge_metadata = llm_judge if isinstance(llm_judge, dict) else {}
     visualization = pipeline_metadata.get("visualization")
     visualization_metadata = visualization if isinstance(visualization, dict) else {}
+    data_access_policy = pipeline_metadata.get("data_access_policy")
+    data_access_policy_metadata = data_access_policy if isinstance(data_access_policy, dict) else {}
     return {
         "user_message_id": str(user_message.id),
         "assistant_message_id": str(assistant_message.id),
         "llm_provider_connection_id": str(llm_provider_connection_id),
         "database_connection_id": str(database_connection_id),
         "query_pipeline_status": pipeline_metadata.get("query_pipeline_status"),
+        "data_access_policy_status": data_access_policy_metadata.get("status"),
         "generated_sql_hash": sql_generation_metadata.get("sql_hash"),
         "validation_status": sql_validation_metadata.get("is_valid"),
         "execution_status": pipeline_metadata.get("sql_execution_status"),
