@@ -13,15 +13,14 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.data_access_policy_service import (
+from sql_assistant.platform.governance.data_access_policy_service import (
     DataAccessPolicyRuleNotFoundError,
     DataAccessPolicyRuleValidationError,
     create_data_access_policy_rule,
     delete_data_access_policy_rule,
     list_data_access_policy_rules,
 )
-from sql_assistant.platform.database_connection_service import (
+from sql_assistant.platform.metadata.database_connection_service import (
     ConnectionAccessGrantNotFoundError,
     ConnectionAccessMemberNotFoundError,
     DuplicateDatabaseConnectionNameError,
@@ -36,12 +35,26 @@ from sql_assistant.platform.database_connection_service import (
     set_connection_access_restricted,
     update_database_connection,
 )
-from sql_assistant.platform.database_connection_test_service import check_database_connection
-from sql_assistant.platform.database_metadata_service import (
+from sql_assistant.platform.metadata.database_connection_test_service import (
+    check_database_connection,
+)
+from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseRoutinesMetadata,
     DatabaseSchemaMetadata,
     try_discover_database_routines,
     try_discover_database_schema,
+)
+from sql_assistant.platform.metadata.routine_snapshot_service import (
+    create_database_routine_snapshot,
+    delete_database_routine_snapshots,
+    deserialize_database_routines_metadata,
+    get_latest_database_routine_snapshot,
+)
+from sql_assistant.platform.metadata.schema_snapshot_service import (
+    create_database_schema_snapshot,
+    delete_database_schema_snapshots,
+    deserialize_database_schema_metadata,
+    get_latest_database_schema_snapshot,
 )
 from sql_assistant.platform.models import (
     DataAccessPolicyRule,
@@ -51,18 +64,7 @@ from sql_assistant.platform.models import (
     Workspace,
     WorkspaceRole,
 )
-from sql_assistant.platform.routine_snapshot_service import (
-    create_database_routine_snapshot,
-    delete_database_routine_snapshots,
-    deserialize_database_routines_metadata,
-    get_latest_database_routine_snapshot,
-)
-from sql_assistant.platform.schema_snapshot_service import (
-    create_database_schema_snapshot,
-    delete_database_schema_snapshots,
-    deserialize_database_schema_metadata,
-    get_latest_database_schema_snapshot,
-)
+from sql_assistant.platform.observability.audit_service import create_audit_log
 from sql_assistant.platform.schemas import (
     DataAccessPolicyRuleCreateRequest,
     DataAccessPolicyRuleResponse,
@@ -79,7 +81,7 @@ from sql_assistant.platform.schemas import (
     DatabaseRoutinesMetadataResponse,
     DatabaseSchemaMetadataResponse,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,

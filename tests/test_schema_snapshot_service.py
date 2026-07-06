@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from sql_assistant.platform.database_metadata_service import (
+from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseColumnMetadata,
     DatabaseSchemaMetadata,
     DatabaseTableMetadata,
 )
-from sql_assistant.platform.schema_snapshot_service import (
+from sql_assistant.platform.metadata.schema_snapshot_service import (
     deserialize_database_schema_metadata,
     hash_schema_json,
     serialize_database_schema_metadata,

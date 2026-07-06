@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sql_assistant.platform.query_memory_recommendation_service import (
+from sql_assistant.platform.memory.query_memory_recommendation_service import (
     compute_query_memory_review_recommendation,
     serialize_query_memory_review_recommendation,
 )

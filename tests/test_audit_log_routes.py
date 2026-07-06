@@ -14,9 +14,9 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.models import AuditLog
-from sql_assistant.platform.service import get_workspace_by_id
+from sql_assistant.platform.observability.audit_service import create_audit_log
+from sql_assistant.platform.workspace.service import get_workspace_by_id
 
 
 @pytest.fixture

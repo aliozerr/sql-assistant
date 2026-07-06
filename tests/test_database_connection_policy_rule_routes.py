@@ -24,7 +24,7 @@ from sql_assistant.platform.models import (
     WorkspaceMember,
     WorkspaceRole,
 )
-from sql_assistant.platform.query_pipeline_service import run_sql_pipeline_skeleton
+from sql_assistant.platform.query.query_pipeline_service import run_sql_pipeline_skeleton
 
 
 @pytest.fixture

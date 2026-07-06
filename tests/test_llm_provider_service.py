@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
-from sql_assistant.platform.llm_provider_service import (
+from sql_assistant.platform.metadata.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
     UnsupportedLLMProviderBaseURLError,
     create_llm_provider_connection,
@@ -19,7 +19,7 @@ from sql_assistant.platform.llm_provider_service import (
     normalize_connection_name,
 )
 from sql_assistant.platform.models import LLMProviderType
-from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.workspace.service import create_workspace
 
 
 @pytest.fixture

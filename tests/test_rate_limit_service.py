@@ -5,7 +5,7 @@ import uuid
 import pytest
 
 from sql_assistant.core.config import Settings
-from sql_assistant.platform.rate_limit_service import (
+from sql_assistant.platform.observability.rate_limit_service import (
     InProcessRateLimiter,
     enforce_chat_rate_limit,
 )

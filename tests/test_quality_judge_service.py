@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from sql_assistant.platform.quality_judge_service import (
+from sql_assistant.platform.query.quality_judge_service import (
     evaluate_deterministic_quality,
     serialize_quality_judge_metadata,
 )
-from sql_assistant.platform.query_safety_service import QuerySafetyCheckResult
+from sql_assistant.platform.query.query_safety_service import QuerySafetyCheckResult
 
 
 def test_evaluate_deterministic_quality_passes_successful_answer() -> None:

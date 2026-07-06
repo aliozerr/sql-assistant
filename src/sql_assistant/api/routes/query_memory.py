@@ -13,8 +13,19 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.database_connection_service import get_database_connection
+from sql_assistant.platform.memory.query_memory_embedding_service import (
+    DEFAULT_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
+    MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
+    backfill_query_memory_embeddings,
+    ensure_query_memory_embedding,
+)
+from sql_assistant.platform.memory.query_memory_service import (
+    build_query_memory_review_metadata,
+    get_query_memory_candidate,
+    list_query_memory_candidates,
+    update_query_memory_candidate_review,
+)
+from sql_assistant.platform.metadata.database_connection_service import get_database_connection
 from sql_assistant.platform.models import (
     ChatMessageFeedback,
     QueryMemoryCandidate,
@@ -22,25 +33,14 @@ from sql_assistant.platform.models import (
     User,
     WorkspaceRole,
 )
-from sql_assistant.platform.query_memory_embedding_service import (
-    DEFAULT_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
-    MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
-    backfill_query_memory_embeddings,
-    ensure_query_memory_embedding,
-)
-from sql_assistant.platform.query_memory_service import (
-    build_query_memory_review_metadata,
-    get_query_memory_candidate,
-    list_query_memory_candidates,
-    update_query_memory_candidate_review,
-)
+from sql_assistant.platform.observability.audit_service import create_audit_log
 from sql_assistant.platform.schemas import (
     QueryMemoryCandidateResponse,
     QueryMemoryCandidateReviewRequest,
     QueryMemoryEmbeddingBackfillResponse,
     QueryMemoryReviewFilter,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,

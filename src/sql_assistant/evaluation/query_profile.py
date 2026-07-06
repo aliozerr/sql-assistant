@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from sql_assistant.core.config import Settings
 from sql_assistant.platform.models import DatabaseConnection
-from sql_assistant.platform.query_execution_service import execute_trusted_readonly_sql
+from sql_assistant.platform.query.query_execution_service import execute_trusted_readonly_sql
 from sql_assistant.sql.validator import validate_readonly_sql
 
 POSTGRES_BLOCK_BYTES = 8192

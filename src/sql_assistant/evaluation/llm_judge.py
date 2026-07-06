@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from sql_assistant.platform.llm_judge_service import (
+from sql_assistant.platform.query.llm_judge_service import (
     LLMJudgeResult,
     parse_llm_judge_response,
 )

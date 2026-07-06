@@ -7,14 +7,14 @@ from typing import NoReturn
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMUsageMetadata
-from sql_assistant.platform.llm_judge_service import (
+from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
+from sql_assistant.platform.query.llm_judge_service import (
     LLMJudgeContext,
     parse_llm_judge_response,
     render_llm_judge_prompt,
     run_llm_judge,
     serialize_llm_judge_metadata,
 )
-from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 
 
 def valid_judge_payload() -> dict[str, object]:

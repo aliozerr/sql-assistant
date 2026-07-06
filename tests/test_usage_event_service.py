@@ -9,20 +9,20 @@ from sqlalchemy.orm import Session, sessionmaker
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
-from sql_assistant.platform.database_connection_service import create_database_connection
-from sql_assistant.platform.llm_provider_service import create_llm_provider_connection
+from sql_assistant.platform.metadata.database_connection_service import create_database_connection
+from sql_assistant.platform.metadata.llm_provider_service import create_llm_provider_connection
 from sql_assistant.platform.models import (
     DatabaseProviderType,
     LLMProviderType,
     UsageEventStatus,
     UsageOperationType,
 )
-from sql_assistant.platform.service import create_workspace
-from sql_assistant.platform.session_service import create_chat_session
-from sql_assistant.platform.usage_event_service import (
+from sql_assistant.platform.observability.usage_event_service import (
     create_usage_event,
     list_usage_events_for_workspace,
 )
+from sql_assistant.platform.workspace.service import create_workspace
+from sql_assistant.platform.workspace.session_service import create_chat_session
 
 
 @pytest.fixture

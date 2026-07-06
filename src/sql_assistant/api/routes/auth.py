@@ -45,8 +45,8 @@ from sql_assistant.auth.service import (
 )
 from sql_assistant.core.config import LOCAL_APP_ENVS, Settings, get_settings
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.models import User
+from sql_assistant.platform.observability.audit_service import create_audit_log
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

@@ -32,13 +32,13 @@ from sql_assistant.platform.models import (
     LLMProviderConnection,
     UsageEvent,
 )
-from sql_assistant.platform.query_execution_service import (
+from sql_assistant.platform.query.query_execution_service import (
     ReadOnlyQueryExecutionError,
     execute_readonly_query,
 )
-from sql_assistant.platform.query_llm_support import LLMChatSender
-from sql_assistant.platform.query_pipeline_service import run_sql_pipeline_skeleton
-from sql_assistant.platform.query_sql_analysis import get_sqlglot_dialect
+from sql_assistant.platform.query.query_llm_support import LLMChatSender
+from sql_assistant.platform.query.query_pipeline_service import run_sql_pipeline_skeleton
+from sql_assistant.platform.query.query_sql_analysis import get_sqlglot_dialect
 
 EVAL_ROW_LIMIT = 5000
 EVAL_TIMEOUT_SECONDS = 30

@@ -11,7 +11,7 @@ from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMUsageMetadata
 from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
-from sql_assistant.platform.visualization_service import (
+from sql_assistant.platform.query.visualization_service import (
     VisualizationPlannerContext,
     VisualizationResultProfile,
     parse_visualization_planner_response,

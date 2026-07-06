@@ -12,9 +12,9 @@ from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.llm.client import LLMClientError, send_chat_request
 from sql_assistant.llm.providers import LLMChatRequest, LLMMessage
-from sql_assistant.platform.llm_provider_service import create_llm_provider_connection
+from sql_assistant.platform.metadata.llm_provider_service import create_llm_provider_connection
 from sql_assistant.platform.models import LLMProviderType
-from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.workspace.service import create_workspace
 
 
 @pytest.fixture

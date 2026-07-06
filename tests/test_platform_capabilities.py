@@ -1,4 +1,4 @@
-from sql_assistant.platform.capabilities import (
+from sql_assistant.platform.metadata.capabilities import (
     get_database_provider_capabilities,
     get_llm_provider_capabilities,
 )

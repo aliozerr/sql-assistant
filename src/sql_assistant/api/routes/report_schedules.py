@@ -14,8 +14,7 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.database_connection_service import get_database_connection
+from sql_assistant.platform.metadata.database_connection_service import get_database_connection
 from sql_assistant.platform.models import (
     ReportSchedule,
     SavedReport,
@@ -23,7 +22,8 @@ from sql_assistant.platform.models import (
     Workspace,
     WorkspaceRole,
 )
-from sql_assistant.platform.report_schedule_service import (
+from sql_assistant.platform.observability.audit_service import create_audit_log
+from sql_assistant.platform.reporting.report_schedule_service import (
     ScheduleValidationError,
     create_report_schedule,
     delete_report_schedule,
@@ -31,7 +31,7 @@ from sql_assistant.platform.report_schedule_service import (
     list_report_schedules,
     set_report_schedule_active,
 )
-from sql_assistant.platform.saved_report_service import (
+from sql_assistant.platform.reporting.saved_report_service import (
     evaluate_saved_report_policy,
     get_saved_report,
     list_saved_reports,
@@ -41,7 +41,7 @@ from sql_assistant.platform.schemas import (
     ReportScheduleResponse,
     ReportScheduleUpdateRequest,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,

@@ -10,7 +10,15 @@ from sqlalchemy.orm import Session, sessionmaker
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
-from sql_assistant.platform.dashboard_service import (
+from sql_assistant.platform.metadata.database_connection_service import create_database_connection
+from sql_assistant.platform.models import (
+    DatabaseConnection,
+    DatabaseProviderType,
+    SavedReport,
+    User,
+    Workspace,
+)
+from sql_assistant.platform.reporting.dashboard_service import (
     DashboardValidationError,
     DuplicateDashboardNameError,
     create_dashboard,
@@ -19,16 +27,8 @@ from sql_assistant.platform.dashboard_service import (
     list_dashboards,
     update_dashboard,
 )
-from sql_assistant.platform.database_connection_service import create_database_connection
-from sql_assistant.platform.models import (
-    DatabaseConnection,
-    DatabaseProviderType,
-    SavedReport,
-    User,
-    Workspace,
-)
-from sql_assistant.platform.saved_report_service import create_saved_report
-from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.reporting.saved_report_service import create_saved_report
+from sql_assistant.platform.workspace.service import create_workspace
 
 
 @pytest.fixture

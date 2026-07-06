@@ -14,11 +14,11 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
 from sql_assistant.maintenance.usage_metrics import reset_workspace_usage_metrics
-from sql_assistant.platform.metrics_service import (
+from sql_assistant.platform.models import User, Workspace, WorkspaceRole
+from sql_assistant.platform.observability.metrics_service import (
     WorkspaceMetricsSummary,
     get_workspace_metrics_summary,
 )
-from sql_assistant.platform.models import User, Workspace, WorkspaceRole
 from sql_assistant.platform.schemas import (
     MetricsCountResponse,
     MetricsDailyUsageResponse,
@@ -28,7 +28,7 @@ from sql_assistant.platform.schemas import (
     WorkspaceMetricsResetResponse,
     WorkspaceMetricsSummaryResponse,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,

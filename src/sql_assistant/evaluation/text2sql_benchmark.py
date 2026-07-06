@@ -31,16 +31,16 @@ from sql_assistant.evaluation.text2sql_runner import (
     EvaluationResults,
     run_text2sql_evaluation,
 )
-from sql_assistant.platform.database_connection_service import get_database_connection
-from sql_assistant.platform.evaluation_run_service import create_evaluation_run
-from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
-from sql_assistant.platform.maintenance_run_service import (
+from sql_assistant.platform.metadata.database_connection_service import get_database_connection
+from sql_assistant.platform.metadata.llm_provider_service import get_llm_provider_connection
+from sql_assistant.platform.models import MaintenanceRunStatus
+from sql_assistant.platform.observability.evaluation_run_service import create_evaluation_run
+from sql_assistant.platform.observability.maintenance_run_service import (
     complete_maintenance_run,
     create_committed_maintenance_run,
     fail_committed_maintenance_run_after_rollback,
 )
-from sql_assistant.platform.models import MaintenanceRunStatus
-from sql_assistant.platform.service import get_workspace_by_id
+from sql_assistant.platform.workspace.service import get_workspace_by_id
 
 BENCHMARK_TYPE = "text2sql_accuracy"
 TASK_NAME = "text2sql_benchmark"

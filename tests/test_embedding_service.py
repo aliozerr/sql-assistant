@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from sql_assistant.core.config import Settings
-from sql_assistant.platform.embedding_service import (
+from sql_assistant.platform.memory.embedding_service import (
     EmbeddingProviderError,
     create_embedding,
 )

@@ -20,8 +20,8 @@ from sql_assistant.platform.models import (
     MaintenanceRunStatus,
     WorkspaceRole,
 )
-from sql_assistant.platform.service import create_workspace
-from sql_assistant.platform.workspace_invitation_service import (
+from sql_assistant.platform.workspace.service import create_workspace
+from sql_assistant.platform.workspace.workspace_invitation_service import (
     _invitation_lifecycle_lock_key,
     accept_workspace_invitation,
     cleanup_expired_workspace_invitations,
@@ -147,7 +147,7 @@ def test_cleanup_expired_workspace_invitations_uses_lifecycle_lock(
         lock_calls.append((workspace_id, email))
 
     monkeypatch.setattr(
-        "sql_assistant.platform.workspace_invitation_service."
+        "sql_assistant.platform.workspace.workspace_invitation_service."
         "_acquire_invitation_lifecycle_lock",
         record_lock,
     )

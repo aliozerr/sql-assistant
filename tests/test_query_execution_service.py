@@ -4,7 +4,7 @@ import pytest
 import sqlglot
 
 from sql_assistant.platform.models import DatabaseProviderType
-from sql_assistant.platform.query_execution_service import (
+from sql_assistant.platform.query.query_execution_service import (
     ReadOnlyQueryExecutionError,
     _configure_readonly_session,
     _limit_select_sql,

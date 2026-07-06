@@ -14,22 +14,25 @@ from sql_assistant.api.routes.workspace_common import (
 )
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.models import User, WorkspaceMember, WorkspaceRole
+from sql_assistant.platform.observability.audit_service import create_audit_log
 from sql_assistant.platform.schemas import (
     WorkspaceCreateRequest,
     WorkspaceMemberResponse,
     WorkspaceMemberRoleUpdateRequest,
     WorkspaceResponse,
 )
-from sql_assistant.platform.service import (
+from sql_assistant.platform.workspace.service import (
     DuplicateWorkspaceSlugError,
     create_workspace,
     delete_workspace,
     list_user_workspaces,
 )
-from sql_assistant.platform.session_service import WorkspaceAccessError, WorkspaceRoleError
-from sql_assistant.platform.workspace_member_service import (
+from sql_assistant.platform.workspace.session_service import (
+    WorkspaceAccessError,
+    WorkspaceRoleError,
+)
+from sql_assistant.platform.workspace.workspace_member_service import (
     WorkspaceMemberNotFoundError,
     WorkspaceOwnerMutationError,
     list_workspace_members,

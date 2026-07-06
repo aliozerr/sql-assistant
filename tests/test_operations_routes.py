@@ -14,12 +14,12 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.maintenance_run_service import (
+from sql_assistant.platform.models import MaintenanceRunStatus
+from sql_assistant.platform.observability.maintenance_run_service import (
     complete_maintenance_run,
     create_maintenance_run,
 )
-from sql_assistant.platform.models import MaintenanceRunStatus
-from sql_assistant.platform.service import get_workspace_by_id
+from sql_assistant.platform.workspace.service import get_workspace_by_id
 
 
 @pytest.fixture

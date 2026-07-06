@@ -22,14 +22,14 @@ from sql_assistant.evaluation.query_memory import (
     serialize_query_memory_evaluation_report,
     serialize_query_memory_recommendation_evaluation_report,
 )
-from sql_assistant.platform.evaluation_run_service import create_evaluation_run
-from sql_assistant.platform.maintenance_run_service import (
+from sql_assistant.platform.models import MaintenanceRunStatus
+from sql_assistant.platform.observability.evaluation_run_service import create_evaluation_run
+from sql_assistant.platform.observability.maintenance_run_service import (
     complete_maintenance_run,
     create_committed_maintenance_run,
     fail_committed_maintenance_run_after_rollback,
 )
-from sql_assistant.platform.models import MaintenanceRunStatus
-from sql_assistant.platform.service import get_workspace_by_id
+from sql_assistant.platform.workspace.service import get_workspace_by_id
 
 TASK_NAME = "local_benchmark"
 

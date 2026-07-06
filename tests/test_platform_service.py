@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
 from sql_assistant.platform.models import WorkspaceRole
-from sql_assistant.platform.service import (
+from sql_assistant.platform.workspace.service import (
     DuplicateWorkspaceSlugError,
     create_workspace,
     get_user_workspace_by_slug,

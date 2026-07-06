@@ -6,13 +6,23 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-import sql_assistant.platform.query_memory_retrieval_service as retrieval_service
+import sql_assistant.platform.memory.query_memory_retrieval_service as retrieval_service
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
-from sql_assistant.platform.chat_message_service import create_chat_message
-from sql_assistant.platform.database_connection_service import create_database_connection
-from sql_assistant.platform.embedding_service import create_fake_embedding
+from sql_assistant.platform.memory.embedding_service import create_fake_embedding
+from sql_assistant.platform.memory.query_memory_embedding_service import (
+    ensure_query_memory_embedding,
+)
+from sql_assistant.platform.memory.query_memory_retrieval_service import (
+    normalized_cosine_similarity,
+    retrieve_approved_query_memories,
+)
+from sql_assistant.platform.memory.query_memory_service import (
+    maybe_create_query_memory_candidate,
+    update_query_memory_candidate_review,
+)
+from sql_assistant.platform.metadata.database_connection_service import create_database_connection
 from sql_assistant.platform.models import (
     ChatMessageRole,
     DatabaseConnection,
@@ -23,17 +33,9 @@ from sql_assistant.platform.models import (
     Workspace,
     WorkspaceRole,
 )
-from sql_assistant.platform.query_memory_embedding_service import ensure_query_memory_embedding
-from sql_assistant.platform.query_memory_retrieval_service import (
-    normalized_cosine_similarity,
-    retrieve_approved_query_memories,
-)
-from sql_assistant.platform.query_memory_service import (
-    maybe_create_query_memory_candidate,
-    update_query_memory_candidate_review,
-)
-from sql_assistant.platform.service import create_workspace
-from sql_assistant.platform.session_service import create_chat_session
+from sql_assistant.platform.workspace.chat_message_service import create_chat_message
+from sql_assistant.platform.workspace.service import create_workspace
+from sql_assistant.platform.workspace.session_service import create_chat_session
 
 
 @pytest.fixture

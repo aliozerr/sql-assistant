@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
-from sql_assistant.platform.database_connection_service import create_database_connection
+from sql_assistant.platform.metadata.database_connection_service import create_database_connection
 from sql_assistant.platform.models import (
     DatabaseProviderType,
     SavedReport,
@@ -18,7 +18,7 @@ from sql_assistant.platform.models import (
     ScheduleRunStatus,
     Workspace,
 )
-from sql_assistant.platform.report_schedule_service import (
+from sql_assistant.platform.reporting.report_schedule_service import (
     ScheduleValidationError,
     compute_next_run_at,
     create_report_schedule,
@@ -31,8 +31,8 @@ from sql_assistant.platform.report_schedule_service import (
     set_report_schedule_active,
     validate_schedule_fields,
 )
-from sql_assistant.platform.saved_report_service import create_saved_report
-from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.reporting.saved_report_service import create_saved_report
+from sql_assistant.platform.workspace.service import create_workspace
 
 # 2026-06-17 is a Wednesday (weekday() == 2); anchors the cadence assertions.
 NOW = datetime(2026, 6, 17, 8, 30, tzinfo=UTC)

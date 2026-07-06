@@ -8,17 +8,24 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
-import sql_assistant.platform.answer_synthesis_service as answer_synthesis_service
-import sql_assistant.platform.query_pipeline_service as query_pipeline_service
-import sql_assistant.platform.query_schema_context_service as query_schema_context_service
+import sql_assistant.platform.query.answer_synthesis_service as answer_synthesis_service
+import sql_assistant.platform.query.query_pipeline_service as query_pipeline_service
+import sql_assistant.platform.query.query_schema_context_service as query_schema_context_service
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.llm.client import LLMClientError
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMUsageMetadata
-from sql_assistant.platform.chat_message_service import create_chat_message
-from sql_assistant.platform.database_connection_service import create_database_connection
-from sql_assistant.platform.database_metadata_service import (
+from sql_assistant.platform.memory.embedding_service import create_fake_embedding
+from sql_assistant.platform.memory.query_memory_embedding_service import (
+    ensure_query_memory_embedding,
+)
+from sql_assistant.platform.memory.query_memory_service import (
+    maybe_create_query_memory_candidate,
+    update_query_memory_candidate_review,
+)
+from sql_assistant.platform.metadata.database_connection_service import create_database_connection
+from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseColumnMetadata,
     DatabaseForeignKeyMetadata,
     DatabaseRoutineMetadata,
@@ -27,11 +34,11 @@ from sql_assistant.platform.database_metadata_service import (
     DatabaseSchemaMetadata,
     DatabaseTableMetadata,
 )
-from sql_assistant.platform.embedding_service import create_fake_embedding
-from sql_assistant.platform.followup_suggestion_service import (
-    FOLLOWUP_SUGGESTION_SYSTEM_PROMPT,
+from sql_assistant.platform.metadata.llm_provider_service import create_llm_provider_connection
+from sql_assistant.platform.metadata.routine_snapshot_service import (
+    create_database_routine_snapshot,
 )
-from sql_assistant.platform.llm_provider_service import create_llm_provider_connection
+from sql_assistant.platform.metadata.schema_snapshot_service import create_database_schema_snapshot
 from sql_assistant.platform.models import (
     ChatMessageRole,
     DataAccessPolicyRule,
@@ -45,27 +52,24 @@ from sql_assistant.platform.models import (
     WorkspaceMember,
     WorkspaceRole,
 )
-from sql_assistant.platform.query_execution_service import (
+from sql_assistant.platform.observability.usage_event_service import list_usage_events_for_workspace
+from sql_assistant.platform.query.followup_suggestion_service import (
+    FOLLOWUP_SUGGESTION_SYSTEM_PROMPT,
+)
+from sql_assistant.platform.query.query_execution_service import (
     ReadOnlyQueryExecutionError,
     _configure_readonly_session,
     _is_statement_timeout_enforced,
     execute_readonly_query,
 )
-from sql_assistant.platform.query_memory_embedding_service import ensure_query_memory_embedding
-from sql_assistant.platform.query_memory_service import (
-    maybe_create_query_memory_candidate,
-    update_query_memory_candidate_review,
-)
-from sql_assistant.platform.query_pipeline_service import (
+from sql_assistant.platform.query.query_pipeline_service import (
     parse_sql_generation_response,
     render_answer_synthesis_prompt,
     run_sql_pipeline_skeleton,
 )
-from sql_assistant.platform.routine_snapshot_service import create_database_routine_snapshot
-from sql_assistant.platform.schema_snapshot_service import create_database_schema_snapshot
-from sql_assistant.platform.service import create_workspace
-from sql_assistant.platform.session_service import create_chat_session
-from sql_assistant.platform.usage_event_service import list_usage_events_for_workspace
+from sql_assistant.platform.workspace.chat_message_service import create_chat_message
+from sql_assistant.platform.workspace.service import create_workspace
+from sql_assistant.platform.workspace.session_service import create_chat_session
 
 
 @pytest.fixture
@@ -2386,7 +2390,7 @@ def test_parse_sql_generation_response_extracts_embedded_json_object() -> None:
 
 
 def test_looks_like_reasoning_leak_detects_chain_of_thought() -> None:
-    from sql_assistant.platform.query_pipeline_service import _looks_like_reasoning_leak
+    from sql_assistant.platform.query.query_pipeline_service import _looks_like_reasoning_leak
 
     leaked = (
         "We need answer Turkish. Need concise 1-3 sentences. The user asks about "

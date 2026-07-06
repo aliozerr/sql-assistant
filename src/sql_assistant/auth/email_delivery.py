@@ -6,7 +6,7 @@ from email.message import EmailMessage
 from html import escape
 
 from sql_assistant.core.config import Settings
-from sql_assistant.platform.result_export import csv_export_filename, rows_to_csv
+from sql_assistant.platform.reporting.result_export import csv_export_filename, rows_to_csv
 
 # A scheduled digest email shows at most this many result rows inline; the rest
 # are summarised by the total row count so the message stays small. The full

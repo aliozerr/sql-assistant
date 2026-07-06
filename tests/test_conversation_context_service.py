@@ -8,14 +8,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
-from sql_assistant.platform.chat_message_service import create_chat_message
-from sql_assistant.platform.conversation_context_service import (
+from sql_assistant.platform.models import ChatMessageRole
+from sql_assistant.platform.query.conversation_context_service import (
     build_recent_conversation_context,
     serialize_conversation_context,
 )
-from sql_assistant.platform.models import ChatMessageRole
-from sql_assistant.platform.service import create_workspace
-from sql_assistant.platform.session_service import create_chat_session
+from sql_assistant.platform.workspace.chat_message_service import create_chat_message
+from sql_assistant.platform.workspace.service import create_workspace
+from sql_assistant.platform.workspace.session_service import create_chat_session
 
 
 @pytest.fixture
