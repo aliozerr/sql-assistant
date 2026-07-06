@@ -1,0 +1,173 @@
+import { FormEvent, useEffect, useState } from "react";
+
+import { ApiError, createWorkspace, deleteWorkspace, listWorkspaces } from "../lib/api";
+import { getInitialWorkspace } from "../lib/workspace";
+import type { Workspace } from "../types";
+import type { ConfirmFn, WithAuthenticatedSession } from "./deps";
+
+type UseWorkspacesOptions = {
+  withAuthenticatedSession: WithAuthenticatedSession;
+  acceptedWorkspaceId: string | null;
+  accessToken: string;
+  confirm: ConfirmFn;
+  onWorkspaceDeleted: () => void;
+};
+
+export type WorkspacesModel = {
+  workspaces: Workspace[];
+  selectedWorkspace: Workspace | null;
+  setSelectedWorkspace: (workspace: Workspace) => void;
+  workspaceName: string;
+  setWorkspaceName: (name: string) => void;
+  isLoadingWorkspaces: boolean;
+  isCreatingWorkspace: boolean;
+  deletingWorkspaceIds: string[];
+  workspaceError: string | null;
+  handleCreateWorkspace: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  handleDeleteWorkspace: (workspace: Workspace) => Promise<void>;
+};
+
+/** Workspace list + selection and workspace create/delete. */
+export function useWorkspaces({
+  withAuthenticatedSession,
+  acceptedWorkspaceId,
+  accessToken,
+  confirm,
+  onWorkspaceDeleted,
+}: UseWorkspacesOptions): WorkspacesModel {
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | null>(null);
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [isLoadingWorkspaces, setIsLoadingWorkspaces] = useState(true);
+  const [isCreatingWorkspace, setIsCreatingWorkspace] = useState(false);
+  const [deletingWorkspaceIds, setDeletingWorkspaceIds] = useState<string[]>([]);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadWorkspaces() {
+      setWorkspaceError(null);
+      setIsLoadingWorkspaces(true);
+
+      try {
+        const workspaceList = await withAuthenticatedSession((token) => listWorkspaces(token));
+        if (!isMounted) {
+          return;
+        }
+        setWorkspaces(workspaceList);
+        setSelectedWorkspace((currentWorkspace) => {
+          if (acceptedWorkspaceId !== null) {
+            return (
+              workspaceList.find((workspace) => workspace.id === acceptedWorkspaceId) ??
+              currentWorkspace ??
+              getInitialWorkspace(workspaceList)
+            );
+          }
+          if (currentWorkspace !== null) {
+            return workspaceList.find((workspace) => workspace.id === currentWorkspace.id) ?? null;
+          }
+          return getInitialWorkspace(workspaceList);
+        });
+      } catch (error) {
+        if (!isMounted) {
+          return;
+        }
+        setWorkspaceError(
+          error instanceof ApiError ? error.message : "Could not load workspaces.",
+        );
+      } finally {
+        if (isMounted) {
+          setIsLoadingWorkspaces(false);
+        }
+      }
+    }
+
+    void loadWorkspaces();
+
+    return () => {
+      isMounted = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [acceptedWorkspaceId, accessToken]);
+
+  async function handleCreateWorkspace(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedName = workspaceName.trim();
+
+    if (!trimmedName) {
+      return;
+    }
+
+    setWorkspaceError(null);
+    setIsCreatingWorkspace(true);
+
+    try {
+      const workspace = await withAuthenticatedSession((token) =>
+        createWorkspace(token, trimmedName),
+      );
+      setWorkspaces((currentWorkspaces) => [...currentWorkspaces, workspace]);
+      setSelectedWorkspace(workspace);
+      setWorkspaceName("");
+    } catch (error) {
+      setWorkspaceError(
+        error instanceof ApiError ? error.message : "Could not create workspace.",
+      );
+    } finally {
+      setIsCreatingWorkspace(false);
+    }
+  }
+
+  async function handleDeleteWorkspace(workspace: Workspace): Promise<void> {
+    const confirmed = await confirm({
+      title: "Delete workspace",
+      message: `Delete workspace "${workspace.name}"? This permanently removes the workspace and its data.`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return;
+    }
+
+    setWorkspaceError(null);
+    setDeletingWorkspaceIds((currentIds) => [...currentIds, workspace.id]);
+
+    try {
+      await withAuthenticatedSession((token) => deleteWorkspace(token, workspace.id));
+      setWorkspaces((currentWorkspaces) => {
+        const nextWorkspaces = currentWorkspaces.filter(
+          (currentWorkspace) => currentWorkspace.id !== workspace.id,
+        );
+        setSelectedWorkspace((currentWorkspace) =>
+          currentWorkspace?.id === workspace.id
+            ? getInitialWorkspace(nextWorkspaces)
+            : currentWorkspace,
+        );
+        return nextWorkspaces;
+      });
+      onWorkspaceDeleted();
+    } catch (error) {
+      setWorkspaceError(
+        error instanceof ApiError ? error.message : "Could not delete workspace.",
+      );
+    } finally {
+      setDeletingWorkspaceIds((currentIds) =>
+        currentIds.filter((currentId) => currentId !== workspace.id),
+      );
+    }
+  }
+
+  return {
+    workspaces,
+    selectedWorkspace,
+    setSelectedWorkspace,
+    workspaceName,
+    setWorkspaceName,
+    isLoadingWorkspaces,
+    isCreatingWorkspace,
+    deletingWorkspaceIds,
+    workspaceError,
+    handleCreateWorkspace,
+    handleDeleteWorkspace,
+  };
+}
