@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from sql_assistant.platform.rate_limit_service import reset_rate_limits
+from sql_assistant.platform.observability.rate_limit_service import reset_rate_limits
 
 
 @pytest.fixture(autouse=True)

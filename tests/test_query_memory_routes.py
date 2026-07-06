@@ -13,8 +13,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.chat_message_feedback_service import upsert_chat_message_feedback
-from sql_assistant.platform.chat_message_service import create_chat_message
+from sql_assistant.platform.memory.query_memory_service import maybe_create_query_memory_candidate
 from sql_assistant.platform.models import (
     AuditLog,
     ChatMessageFeedbackRating,
@@ -28,8 +27,11 @@ from sql_assistant.platform.models import (
     User,
     Workspace,
 )
-from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
-from sql_assistant.platform.session_service import create_chat_session
+from sql_assistant.platform.workspace.chat_message_feedback_service import (
+    upsert_chat_message_feedback,
+)
+from sql_assistant.platform.workspace.chat_message_service import create_chat_message
+from sql_assistant.platform.workspace.session_service import create_chat_session
 
 
 @pytest.fixture

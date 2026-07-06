@@ -12,13 +12,13 @@ from sql_assistant.api.routes.workspace_common import (
 )
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import (
+from sql_assistant.platform.models import AuditLog, User, WorkspaceRole
+from sql_assistant.platform.observability.audit_service import (
     list_account_audit_logs_for_user,
     list_audit_logs_for_workspace,
 )
-from sql_assistant.platform.models import AuditLog, User, WorkspaceRole
 from sql_assistant.platform.schemas import AuditLogResponse
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,

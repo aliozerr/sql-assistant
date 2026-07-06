@@ -13,13 +13,13 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.database_connection_service import (
+from sql_assistant.platform.metadata.database_connection_service import (
     filter_accessible_connection_ids,
     get_accessible_database_connection,
 )
 from sql_assistant.platform.models import SavedReport, User, Workspace, WorkspaceRole
-from sql_assistant.platform.saved_report_service import (
+from sql_assistant.platform.observability.audit_service import create_audit_log
+from sql_assistant.platform.reporting.saved_report_service import (
     DuplicateSavedReportNameError,
     SavedReportPolicyError,
     SavedReportRunError,
@@ -35,7 +35,7 @@ from sql_assistant.platform.schemas import (
     SavedReportResponse,
     SavedReportRunResponse,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,

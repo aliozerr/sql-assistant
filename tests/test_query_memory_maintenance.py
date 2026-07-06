@@ -14,10 +14,8 @@ from sql_assistant.maintenance.query_memory import (
     run_query_memory_embedding_backfill,
     run_query_memory_review_recalculation,
 )
-from sql_assistant.platform.abuse_guard_service import AbuseGuardError
-from sql_assistant.platform.chat_message_feedback_service import upsert_chat_message_feedback
-from sql_assistant.platform.chat_message_service import create_chat_message
-from sql_assistant.platform.database_connection_service import create_database_connection
+from sql_assistant.platform.memory.query_memory_service import maybe_create_query_memory_candidate
+from sql_assistant.platform.metadata.database_connection_service import create_database_connection
 from sql_assistant.platform.models import (
     AuditLog,
     ChatMessageFeedbackRating,
@@ -32,9 +30,13 @@ from sql_assistant.platform.models import (
     User,
     Workspace,
 )
-from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
-from sql_assistant.platform.service import create_workspace
-from sql_assistant.platform.session_service import create_chat_session
+from sql_assistant.platform.observability.abuse_guard_service import AbuseGuardError
+from sql_assistant.platform.workspace.chat_message_feedback_service import (
+    upsert_chat_message_feedback,
+)
+from sql_assistant.platform.workspace.chat_message_service import create_chat_message
+from sql_assistant.platform.workspace.service import create_workspace
+from sql_assistant.platform.workspace.session_service import create_chat_session
 
 
 @pytest.fixture

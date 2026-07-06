@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
-from sql_assistant.platform.evaluation_run_service import (
+from sql_assistant.platform.observability.evaluation_run_service import (
     create_evaluation_run,
     list_evaluation_runs_for_workspace,
 )
-from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.workspace.service import create_workspace
 
 
 @pytest.fixture

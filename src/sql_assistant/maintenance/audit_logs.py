@@ -11,13 +11,13 @@ from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import get_settings
 from sql_assistant.db.session import get_session_factory
-from sql_assistant.platform.audit_service import prune_old_audit_logs
-from sql_assistant.platform.maintenance_run_service import (
+from sql_assistant.platform.models import MaintenanceRunStatus
+from sql_assistant.platform.observability.audit_service import prune_old_audit_logs
+from sql_assistant.platform.observability.maintenance_run_service import (
     complete_maintenance_run,
     create_committed_maintenance_run,
     fail_committed_maintenance_run_after_rollback,
 )
-from sql_assistant.platform.models import MaintenanceRunStatus
 
 TASK_NAME = "audit_log_prune"
 

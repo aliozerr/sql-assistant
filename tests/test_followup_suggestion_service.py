@@ -6,7 +6,8 @@ from typing import NoReturn
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMUsageMetadata
-from sql_assistant.platform.followup_suggestion_service import (
+from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
+from sql_assistant.platform.query.followup_suggestion_service import (
     FollowupSuggestionContext,
     parse_followup_suggestions_response,
     render_followup_suggestions_prompt,
@@ -14,7 +15,6 @@ from sql_assistant.platform.followup_suggestion_service import (
     serialize_followup_suggestion_metadata,
     skipped_followup_suggestions,
 )
-from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 
 
 def valid_followup_payload() -> dict[str, object]:

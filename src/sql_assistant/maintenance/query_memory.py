@@ -12,14 +12,14 @@ from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_session_factory
-from sql_assistant.platform.abuse_guard_service import normalize_bounded_limit
-from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.database_connection_service import get_database_connection
-from sql_assistant.platform.maintenance_run_service import (
-    complete_maintenance_run,
-    create_committed_maintenance_run,
-    fail_committed_maintenance_run_after_rollback,
+from sql_assistant.platform.memory.query_memory_embedding_service import (
+    DEFAULT_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
+    MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
+    QueryMemoryEmbeddingBackfillResult,
+    backfill_query_memory_embeddings,
 )
+from sql_assistant.platform.memory.query_memory_service import build_query_memory_review_metadata
+from sql_assistant.platform.metadata.database_connection_service import get_database_connection
 from sql_assistant.platform.models import (
     ChatMessageFeedback,
     MaintenanceRunStatus,
@@ -27,14 +27,14 @@ from sql_assistant.platform.models import (
     QueryMemoryCandidateStatus,
     Workspace,
 )
-from sql_assistant.platform.query_memory_embedding_service import (
-    DEFAULT_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
-    MAX_QUERY_MEMORY_EMBEDDING_BACKFILL_LIMIT,
-    QueryMemoryEmbeddingBackfillResult,
-    backfill_query_memory_embeddings,
+from sql_assistant.platform.observability.abuse_guard_service import normalize_bounded_limit
+from sql_assistant.platform.observability.audit_service import create_audit_log
+from sql_assistant.platform.observability.maintenance_run_service import (
+    complete_maintenance_run,
+    create_committed_maintenance_run,
+    fail_committed_maintenance_run_after_rollback,
 )
-from sql_assistant.platform.query_memory_service import build_query_memory_review_metadata
-from sql_assistant.platform.service import get_workspace_by_id, get_workspace_by_slug
+from sql_assistant.platform.workspace.service import get_workspace_by_id, get_workspace_by_slug
 
 EMBEDDING_BACKFILL_TASK_NAME = "query_memory_embedding_backfill"
 REVIEW_RECALCULATION_TASK_NAME = "query_memory_review_recalculation"

@@ -9,20 +9,20 @@ from sqlalchemy.orm import Session, sessionmaker
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
-from sql_assistant.platform.database_connection_service import create_database_connection
-from sql_assistant.platform.database_metadata_service import (
+from sql_assistant.platform.metadata.database_connection_service import create_database_connection
+from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseRoutineMetadata,
     DatabaseRoutineParameterMetadata,
     DatabaseRoutinesMetadata,
 )
-from sql_assistant.platform.models import DatabaseProviderType
-from sql_assistant.platform.routine_snapshot_service import (
+from sql_assistant.platform.metadata.routine_snapshot_service import (
     create_database_routine_snapshot,
     delete_database_routine_snapshots,
     deserialize_database_routines_metadata,
     get_latest_database_routine_snapshot,
 )
-from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.models import DatabaseProviderType
+from sql_assistant.platform.workspace.service import create_workspace
 
 
 @pytest.fixture

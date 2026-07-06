@@ -8,8 +8,11 @@ from sqlalchemy.orm import Session
 
 from sql_assistant.platform.models import User, Workspace, WorkspaceRole
 from sql_assistant.platform.schemas import WorkspaceResponse
-from sql_assistant.platform.service import get_workspace_by_id
-from sql_assistant.platform.session_service import WorkspaceAccessError, WorkspaceRoleError
+from sql_assistant.platform.workspace.service import get_workspace_by_id
+from sql_assistant.platform.workspace.session_service import (
+    WorkspaceAccessError,
+    WorkspaceRoleError,
+)
 
 
 def get_user_workspace_role(workspace: Workspace, user: User) -> WorkspaceRole:

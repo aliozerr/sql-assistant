@@ -18,8 +18,8 @@ from sql_assistant.auth.email_delivery import (
 )
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
 from sql_assistant.platform.models import User, WorkspaceInvitation, WorkspaceRole
+from sql_assistant.platform.observability.audit_service import create_audit_log
 from sql_assistant.platform.schemas import (
     WorkspaceInvitationAcceptResponse,
     WorkspaceInvitationCreateRequest,
@@ -27,12 +27,12 @@ from sql_assistant.platform.schemas import (
     WorkspaceInvitationResponse,
     WorkspaceResponse,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,
 )
-from sql_assistant.platform.workspace_invitation_service import (
+from sql_assistant.platform.workspace.workspace_invitation_service import (
     DuplicateWorkspaceInvitationError,
     WorkspaceInvitationEmailMismatchError,
     WorkspaceInvitationError,

@@ -8,8 +8,8 @@ from typing import Any, cast
 import pytest
 
 from sql_assistant.core.config import Settings
-from sql_assistant.platform import query_execution_service as qes
 from sql_assistant.platform.models import DatabaseProviderType
+from sql_assistant.platform.query import query_execution_service as qes
 
 
 class _FakeEngine:

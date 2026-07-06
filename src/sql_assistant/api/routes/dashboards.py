@@ -12,8 +12,9 @@ from sql_assistant.api.routes.workspace_common import (
 )
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.dashboard_service import (
+from sql_assistant.platform.models import Dashboard, User, WorkspaceRole
+from sql_assistant.platform.observability.audit_service import create_audit_log
+from sql_assistant.platform.reporting.dashboard_service import (
     DashboardValidationError,
     DuplicateDashboardNameError,
     create_dashboard,
@@ -22,14 +23,13 @@ from sql_assistant.platform.dashboard_service import (
     list_dashboards,
     update_dashboard,
 )
-from sql_assistant.platform.models import Dashboard, User, WorkspaceRole
 from sql_assistant.platform.schemas import (
     DashboardCreateRequest,
     DashboardItemResponse,
     DashboardResponse,
     DashboardUpdateRequest,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,

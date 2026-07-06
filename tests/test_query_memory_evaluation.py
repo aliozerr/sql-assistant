@@ -11,7 +11,7 @@ from sql_assistant.evaluation.query_memory import (
     serialize_query_memory_evaluation_report,
     serialize_query_memory_recommendation_evaluation_report,
 )
-from sql_assistant.platform.embedding_service import EmbeddingResult
+from sql_assistant.platform.memory.embedding_service import EmbeddingResult
 
 
 def test_evaluate_query_memory_examples_reports_hits_and_scores(

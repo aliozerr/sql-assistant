@@ -19,11 +19,11 @@ from sql_assistant.evaluation.text2sql_runner import (
     run_case_attempt,
     run_text2sql_evaluation,
 )
-from sql_assistant.platform.query_execution_service import (
+from sql_assistant.platform.query.query_execution_service import (
     ReadOnlyQueryExecutionError,
     ReadOnlyQueryExecutionResult,
 )
-from sql_assistant.platform.query_pipeline_service import QueryPipelineSkeletonResult
+from sql_assistant.platform.query.query_pipeline_service import QueryPipelineSkeletonResult
 
 DUMMY = SimpleNamespace(provider_type="openai", default_model="gpt-test")
 DUMMY_SETTINGS = SimpleNamespace()

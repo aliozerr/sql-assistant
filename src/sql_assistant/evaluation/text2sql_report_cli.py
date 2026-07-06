@@ -31,9 +31,9 @@ from sql_assistant.evaluation.text2sql_runner import (
     EvaluationResults,
     run_text2sql_evaluation,
 )
-from sql_assistant.platform.database_connection_service import get_database_connection
-from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
-from sql_assistant.platform.service import get_workspace_by_id
+from sql_assistant.platform.metadata.database_connection_service import get_database_connection
+from sql_assistant.platform.metadata.llm_provider_service import get_llm_provider_connection
+from sql_assistant.platform.workspace.service import get_workspace_by_id
 
 _SLUG_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 

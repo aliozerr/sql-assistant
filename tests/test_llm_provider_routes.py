@@ -13,7 +13,7 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.llm_provider_test_service import LLMProviderTestResult
+from sql_assistant.platform.metadata.llm_provider_test_service import LLMProviderTestResult
 from sql_assistant.platform.models import AuditLog, User, WorkspaceMember, WorkspaceRole
 
 

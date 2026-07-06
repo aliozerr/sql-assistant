@@ -1,14 +1,4 @@
-from sql_assistant.platform.audit_service import (
-    create_audit_log,
-    list_audit_logs_for_user,
-    list_audit_logs_for_workspace,
-)
-from sql_assistant.platform.chat_message_service import (
-    create_chat_message,
-    list_chat_messages,
-    normalize_chat_message_content,
-)
-from sql_assistant.platform.database_connection_service import (
+from sql_assistant.platform.metadata.database_connection_service import (
     DuplicateDatabaseConnectionNameError,
     create_database_connection,
     decrypt_database_password,
@@ -20,12 +10,12 @@ from sql_assistant.platform.database_connection_service import (
     normalize_database_connection_name,
     user_can_access_connection,
 )
-from sql_assistant.platform.database_connection_test_service import (
+from sql_assistant.platform.metadata.database_connection_test_service import (
     DatabaseConnectionTestResult,
     build_sqlalchemy_url,
     check_database_connection,
 )
-from sql_assistant.platform.database_metadata_service import (
+from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseColumnMetadata,
     DatabaseForeignKeyMetadata,
     DatabaseIndexMetadata,
@@ -39,11 +29,7 @@ from sql_assistant.platform.database_metadata_service import (
     try_discover_database_routines,
     try_discover_database_schema,
 )
-from sql_assistant.platform.evaluation_run_service import (
-    create_evaluation_run,
-    list_evaluation_runs_for_workspace,
-)
-from sql_assistant.platform.llm_provider_service import (
+from sql_assistant.platform.metadata.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
     create_llm_provider_connection,
     decrypt_llm_provider_api_key,
@@ -52,20 +38,12 @@ from sql_assistant.platform.llm_provider_service import (
     list_llm_provider_connections,
     normalize_connection_name,
 )
-from sql_assistant.platform.llm_provider_test_service import (
+from sql_assistant.platform.metadata.llm_provider_test_service import (
     LLMProviderTestRequest,
     LLMProviderTestResult,
     build_llm_provider_test_request,
     check_llm_provider_connection,
 )
-from sql_assistant.platform.maintenance_run_service import (
-    complete_maintenance_run,
-    create_committed_maintenance_run,
-    create_maintenance_run,
-    fail_committed_maintenance_run_after_rollback,
-    list_maintenance_runs_for_workspace,
-)
-from sql_assistant.platform.metrics_service import get_workspace_metrics_summary
 from sql_assistant.platform.models import (
     AuditLog,
     ChatMessage,
@@ -92,7 +70,33 @@ from sql_assistant.platform.models import (
     WorkspaceMember,
     WorkspaceRole,
 )
-from sql_assistant.platform.service import (
+from sql_assistant.platform.observability.audit_service import (
+    create_audit_log,
+    list_audit_logs_for_user,
+    list_audit_logs_for_workspace,
+)
+from sql_assistant.platform.observability.evaluation_run_service import (
+    create_evaluation_run,
+    list_evaluation_runs_for_workspace,
+)
+from sql_assistant.platform.observability.maintenance_run_service import (
+    complete_maintenance_run,
+    create_committed_maintenance_run,
+    create_maintenance_run,
+    fail_committed_maintenance_run_after_rollback,
+    list_maintenance_runs_for_workspace,
+)
+from sql_assistant.platform.observability.metrics_service import get_workspace_metrics_summary
+from sql_assistant.platform.observability.usage_event_service import (
+    create_usage_event,
+    list_usage_events_for_workspace,
+)
+from sql_assistant.platform.workspace.chat_message_service import (
+    create_chat_message,
+    list_chat_messages,
+    normalize_chat_message_content,
+)
+from sql_assistant.platform.workspace.service import (
     DuplicateWorkspaceSlugError,
     create_workspace,
     get_user_workspace_by_slug,
@@ -102,7 +106,7 @@ from sql_assistant.platform.service import (
     normalize_workspace_name,
     slugify_workspace_name,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WORKSPACE_ROLE_RANKS,
     WorkspaceAccessError,
     WorkspaceRoleError,
@@ -115,10 +119,6 @@ from sql_assistant.platform.session_service import (
     require_workspace_role,
     user_has_workspace_access,
     user_has_workspace_role,
-)
-from sql_assistant.platform.usage_event_service import (
-    create_usage_event,
-    list_usage_events_for_workspace,
 )
 
 __all__ = [

@@ -13,8 +13,7 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.llm_provider_service import (
+from sql_assistant.platform.metadata.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
     UnsupportedLLMProviderBaseURLError,
     create_llm_provider_connection,
@@ -23,8 +22,9 @@ from sql_assistant.platform.llm_provider_service import (
     list_llm_provider_connections,
     update_llm_provider_connection,
 )
-from sql_assistant.platform.llm_provider_test_service import check_llm_provider_connection
+from sql_assistant.platform.metadata.llm_provider_test_service import check_llm_provider_connection
 from sql_assistant.platform.models import LLMProviderConnection, User, WorkspaceRole
+from sql_assistant.platform.observability.audit_service import create_audit_log
 from sql_assistant.platform.schemas import (
     LLMProviderConnectionCreateRequest,
     LLMProviderConnectionResponse,
@@ -32,7 +32,7 @@ from sql_assistant.platform.schemas import (
     LLMProviderConnectionTestResponse,
     LLMProviderConnectionUpdateRequest,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,

@@ -4,18 +4,18 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from sql_assistant.platform.maintenance_run_service import (
-    complete_maintenance_run,
-    create_committed_maintenance_run,
-    fail_committed_maintenance_run_after_rollback,
-)
 from sql_assistant.platform.models import (
     MaintenanceRun,
     MaintenanceRunStatus,
     User,
     Workspace,
 )
-from sql_assistant.platform.usage_event_service import (
+from sql_assistant.platform.observability.maintenance_run_service import (
+    complete_maintenance_run,
+    create_committed_maintenance_run,
+    fail_committed_maintenance_run_after_rollback,
+)
+from sql_assistant.platform.observability.usage_event_service import (
     delete_usage_events_for_workspace,
 )
 

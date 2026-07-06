@@ -15,7 +15,7 @@ from sql_assistant.llm.providers import (
     LLMUsageMetadata,
     create_llm_provider_adapter,
 )
-from sql_assistant.platform.llm_provider_service import decrypt_llm_provider_api_key
+from sql_assistant.platform.metadata.llm_provider_service import decrypt_llm_provider_api_key
 from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 
 OPENAI_BASE_URL = "https://api.openai.com/v1"

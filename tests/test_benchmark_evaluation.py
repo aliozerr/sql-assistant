@@ -15,9 +15,11 @@ from sql_assistant.evaluation.benchmark import (
     run_local_benchmark,
     store_local_benchmark_report,
 )
-from sql_assistant.platform.evaluation_run_service import list_evaluation_runs_for_workspace
 from sql_assistant.platform.models import MaintenanceRun, MaintenanceRunStatus
-from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.observability.evaluation_run_service import (
+    list_evaluation_runs_for_workspace,
+)
+from sql_assistant.platform.workspace.service import create_workspace
 
 
 @pytest.fixture

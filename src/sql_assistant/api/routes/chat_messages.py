@@ -18,36 +18,14 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.abuse_guard_service import (
-    AbuseGuardError,
-    require_text_within_limit,
-)
-from sql_assistant.platform.audit_service import create_audit_log
-from sql_assistant.platform.chat_message_feedback_service import (
-    get_chat_message_feedback,
-    get_chat_message_for_feedback,
-    list_chat_message_feedback_by_message_id,
-    upsert_chat_message_feedback,
-)
-from sql_assistant.platform.chat_message_service import (
-    create_chat_message,
-    delete_chat_messages,
-    list_chat_messages,
-)
-from sql_assistant.platform.chat_sql_rerun_service import (
-    ChatSqlRerunExecutionError,
-    ChatSqlRerunResult,
-    ChatSqlRerunValidationError,
-    rerun_edited_sql,
-    resolve_rerun_row_limit,
-)
-from sql_assistant.platform.data_access_policy_service import (
+from sql_assistant.platform.governance.data_access_policy_service import (
     serialize_data_access_policy_metadata,
 )
-from sql_assistant.platform.database_connection_service import (
+from sql_assistant.platform.memory.query_memory_service import maybe_create_query_memory_candidate
+from sql_assistant.platform.metadata.database_connection_service import (
     get_accessible_database_connection,
 )
-from sql_assistant.platform.llm_provider_service import get_llm_provider_connection
+from sql_assistant.platform.metadata.llm_provider_service import get_llm_provider_connection
 from sql_assistant.platform.models import (
     ChatMessage,
     ChatMessageFeedback,
@@ -58,10 +36,21 @@ from sql_assistant.platform.models import (
     User,
     Workspace,
 )
-from sql_assistant.platform.query_memory_service import maybe_create_query_memory_candidate
-from sql_assistant.platform.query_pipeline_service import run_sql_pipeline_skeleton
-from sql_assistant.platform.query_safety_service import serialize_query_safety_metadata
-from sql_assistant.platform.rate_limit_service import enforce_chat_rate_limit
+from sql_assistant.platform.observability.abuse_guard_service import (
+    AbuseGuardError,
+    require_text_within_limit,
+)
+from sql_assistant.platform.observability.audit_service import create_audit_log
+from sql_assistant.platform.observability.rate_limit_service import enforce_chat_rate_limit
+from sql_assistant.platform.query.chat_sql_rerun_service import (
+    ChatSqlRerunExecutionError,
+    ChatSqlRerunResult,
+    ChatSqlRerunValidationError,
+    rerun_edited_sql,
+    resolve_rerun_row_limit,
+)
+from sql_assistant.platform.query.query_pipeline_service import run_sql_pipeline_skeleton
+from sql_assistant.platform.query.query_safety_service import serialize_query_safety_metadata
 from sql_assistant.platform.schemas import (
     ChatMessageCreateRequest,
     ChatMessageFeedbackResponse,
@@ -72,7 +61,18 @@ from sql_assistant.platform.schemas import (
     ChatSqlRerunRequest,
     ChatSqlRerunResponse,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.chat_message_feedback_service import (
+    get_chat_message_feedback,
+    get_chat_message_for_feedback,
+    list_chat_message_feedback_by_message_id,
+    upsert_chat_message_feedback,
+)
+from sql_assistant.platform.workspace.chat_message_service import (
+    create_chat_message,
+    delete_chat_messages,
+    list_chat_messages,
+)
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     get_chat_session,
 )

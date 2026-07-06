@@ -9,15 +9,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
-from sql_assistant.platform.maintenance_run_service import (
+from sql_assistant.platform.models import MaintenanceRun, MaintenanceRunStatus
+from sql_assistant.platform.observability.maintenance_run_service import (
     complete_maintenance_run,
     create_committed_maintenance_run,
     create_maintenance_run,
     fail_committed_maintenance_run_after_rollback,
     list_maintenance_runs_for_workspace,
 )
-from sql_assistant.platform.models import MaintenanceRun, MaintenanceRunStatus
-from sql_assistant.platform.service import create_workspace
+from sql_assistant.platform.workspace.service import create_workspace
 
 
 @pytest.fixture

@@ -9,10 +9,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sql_assistant.auth.service import create_user
 from sql_assistant.db.base import Base
-from sql_assistant.platform.metrics_service import get_workspace_metrics_summary
 from sql_assistant.platform.models import UsageEventStatus, UsageOperationType
-from sql_assistant.platform.service import create_workspace
-from sql_assistant.platform.usage_event_service import create_usage_event
+from sql_assistant.platform.observability.metrics_service import get_workspace_metrics_summary
+from sql_assistant.platform.observability.usage_event_service import create_usage_event
+from sql_assistant.platform.workspace.service import create_workspace
 
 
 @pytest.fixture

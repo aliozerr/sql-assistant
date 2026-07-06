@@ -13,11 +13,11 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.chat_sql_rerun_service import resolve_rerun_row_limit
-from sql_assistant.platform.database_metadata_service import DatabaseSchemaMetadata
+from sql_assistant.platform.metadata.database_metadata_service import DatabaseSchemaMetadata
 from sql_assistant.platform.models import AuditLog, ChatMessage
-from sql_assistant.platform.query_execution_service import ReadOnlyQueryExecutionResult
-from sql_assistant.platform.query_pipeline_service import QueryPipelineSkeletonResult
+from sql_assistant.platform.query.chat_sql_rerun_service import resolve_rerun_row_limit
+from sql_assistant.platform.query.query_execution_service import ReadOnlyQueryExecutionResult
+from sql_assistant.platform.query.query_pipeline_service import QueryPipelineSkeletonResult
 
 
 @pytest.fixture
@@ -188,11 +188,11 @@ def stub_rerun_schema_and_execution(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setattr(
-        "sql_assistant.platform.schema_snapshot_service.try_discover_database_schema",
+        "sql_assistant.platform.metadata.schema_snapshot_service.try_discover_database_schema",
         lambda *_args, **_kwargs: (DatabaseSchemaMetadata(tables=[]), None),
     )
     monkeypatch.setattr(
-        "sql_assistant.platform.chat_sql_rerun_service.execute_readonly_query",
+        "sql_assistant.platform.query.chat_sql_rerun_service.execute_readonly_query",
         fake_execute_readonly_query,
     )
 

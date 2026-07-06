@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from sql_assistant.db.base import Base
-from sql_assistant.platform.data_access_policy_service import (
+from sql_assistant.platform.governance.data_access_policy_service import (
     POLICY_STATUS_ALLOWED,
     POLICY_STATUS_DENIED,
     POLICY_STATUS_NOT_APPLICABLE,
@@ -16,7 +16,7 @@ from sql_assistant.platform.data_access_policy_service import (
     normalize_policy_identifier,
     serialize_data_access_policy_metadata,
 )
-from sql_assistant.platform.database_metadata_service import (
+from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseColumnMetadata,
     DatabaseSchemaMetadata,
     DatabaseTableMetadata,
@@ -389,12 +389,12 @@ def test_rerun_edited_sql_is_policy_gated(
     from sqlalchemy import text
 
     from sql_assistant.core.config import Settings
-    from sql_assistant.platform.chat_sql_rerun_service import (
+    from sql_assistant.platform.metadata.schema_snapshot_service import (
+        create_database_schema_snapshot,
+    )
+    from sql_assistant.platform.query.chat_sql_rerun_service import (
         ChatSqlRerunValidationError,
         rerun_edited_sql,
-    )
-    from sql_assistant.platform.schema_snapshot_service import (
-        create_database_schema_snapshot,
     )
 
     target_database_path = tmp_path / "rerun-policy.db"

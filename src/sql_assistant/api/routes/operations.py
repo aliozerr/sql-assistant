@@ -13,7 +13,7 @@ from sql_assistant.api.routes.workspace_common import (
 from sql_assistant.auth.dependencies import get_current_user
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.models import MaintenanceRun, User, Workspace, WorkspaceRole
-from sql_assistant.platform.operational_status_service import (
+from sql_assistant.platform.observability.operational_status_service import (
     WorkspaceOperationalStatus,
     get_workspace_operational_status,
 )
@@ -21,7 +21,7 @@ from sql_assistant.platform.schemas import (
     MaintenanceRunStatusResponse,
     WorkspaceOperationalStatusResponse,
 )
-from sql_assistant.platform.session_service import (
+from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
     WorkspaceRoleError,
     require_workspace_role,

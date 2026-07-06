@@ -19,11 +19,11 @@ from sql_assistant.platform.models import (
     User,
     Workspace,
 )
-from sql_assistant.platform.report_schedule_service import (
+from sql_assistant.platform.reporting.report_schedule_service import (
     list_due_schedules,
     record_schedule_run,
 )
-from sql_assistant.platform.saved_report_service import run_saved_report
+from sql_assistant.platform.reporting.saved_report_service import run_saved_report
 
 # Injectable so tests can deliver to a fake mailbox instead of real SMTP.
 DigestSender = Callable[..., int]

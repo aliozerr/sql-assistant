@@ -6,11 +6,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from sql_assistant.core.config import Settings, get_settings
-from sql_assistant.platform.embedding_service import create_embedding
-from sql_assistant.platform.query_memory_recommendation_service import (
+from sql_assistant.platform.memory.embedding_service import create_embedding
+from sql_assistant.platform.memory.query_memory_recommendation_service import (
     compute_query_memory_review_recommendation,
 )
-from sql_assistant.platform.query_memory_retrieval_service import normalized_cosine_similarity
+from sql_assistant.platform.memory.query_memory_retrieval_service import (
+    normalized_cosine_similarity,
+)
 
 
 @dataclass(frozen=True)

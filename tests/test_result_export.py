@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sql_assistant.platform.result_export import csv_export_filename, rows_to_csv
+from sql_assistant.platform.reporting.result_export import csv_export_filename, rows_to_csv
 
 
 def test_rows_to_csv_quotes_special_characters() -> None:

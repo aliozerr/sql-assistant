@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from sql_assistant.platform.abuse_guard_service import (
+from sql_assistant.platform.observability.abuse_guard_service import (
     AbuseGuardError,
     normalize_bounded_limit,
     require_text_within_limit,

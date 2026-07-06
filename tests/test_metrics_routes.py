@@ -14,8 +14,8 @@ from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.models import UsageEventStatus, UsageOperationType
-from sql_assistant.platform.service import get_workspace_by_id
-from sql_assistant.platform.usage_event_service import create_usage_event
+from sql_assistant.platform.observability.usage_event_service import create_usage_event
+from sql_assistant.platform.workspace.service import get_workspace_by_id
 
 
 @pytest.fixture
