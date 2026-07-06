@@ -6,12 +6,14 @@ from hashlib import sha256
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sql_assistant.core.config import Settings
 from sql_assistant.platform.database_metadata_service import (
     DatabaseColumnMetadata,
     DatabaseForeignKeyMetadata,
     DatabaseIndexMetadata,
     DatabaseSchemaMetadata,
     DatabaseTableMetadata,
+    try_discover_database_schema,
 )
 from sql_assistant.platform.models import (
     DatabaseConnection,
@@ -58,6 +60,35 @@ def get_latest_database_schema_snapshot(
         .limit(1)
     )
     return session.scalars(statement).one_or_none()
+
+
+def load_database_schema_snapshot_or_live(
+    session: Session,
+    workspace: Workspace,
+    database_connection: DatabaseConnection,
+    settings: Settings,
+) -> tuple[DatabaseSchemaMetadata, str | None]:
+    """Return schema metadata for a connection: latest snapshot, then live discovery.
+
+    Mirrors the pipeline's snapshot-then-live resolution and is shared by every
+    caller that needs a connection's schema to reason about a statement (the
+    edited-SQL rerun and the saved-report data access policy gate). Returns the
+    snapshot's ``schema_hash`` when a snapshot is used and ``None`` for a
+    live-discovered schema. When no schema is available at all, returns an empty
+    schema so downstream analysis still runs; a rule-bearing data access policy
+    then fails closed on the empty schema, and read-only execution stays the
+    ultimate authority on validity.
+    """
+
+    snapshot = get_latest_database_schema_snapshot(session, workspace, database_connection)
+    if snapshot is not None:
+        return deserialize_database_schema_metadata(snapshot.schema_json), snapshot.schema_hash
+
+    schema, _schema_error = try_discover_database_schema(database_connection, settings)
+    if schema is not None:
+        return schema, None
+
+    return DatabaseSchemaMetadata(tables=[]), None
 
 
 def delete_database_schema_snapshots(

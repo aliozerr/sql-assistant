@@ -21,9 +21,11 @@ from sql_assistant.platform.database_connection_service import (
 from sql_assistant.platform.models import SavedReport, User, Workspace, WorkspaceRole
 from sql_assistant.platform.saved_report_service import (
     DuplicateSavedReportNameError,
+    SavedReportPolicyError,
     SavedReportRunError,
     create_saved_report,
     delete_saved_report,
+    evaluate_saved_report_policy,
     get_saved_report,
     list_saved_reports,
     run_saved_report,
@@ -120,6 +122,7 @@ def create_saved_report_endpoint(
     payload: SavedReportCreateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> SavedReportResponse:
     """Save an answered question (and its SQL) as a reusable report."""
 
@@ -136,6 +139,22 @@ def create_saved_report_endpoint(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Database connection was not found.",
+            )
+        # Early UX feedback: block obviously policy-violating SQL at creation.
+        # Run time stays the security boundary (rules can change afterward).
+        policy_decision = evaluate_saved_report_policy(
+            session,
+            workspace=workspace,
+            database_connection=connection,
+            settings=settings,
+            sql=payload.generated_sql,
+            acting_user=current_user,
+        )
+        if policy_decision.is_denied:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=" ".join(policy_decision.violations)
+                or "The report SQL is blocked by the workspace data access policy.",
             )
         report = create_saved_report(
             session,
@@ -220,7 +239,17 @@ def run_saved_report_endpoint(
         saved_report_id=saved_report_id,
     )
     try:
-        result = run_saved_report(session, workspace=workspace, settings=settings, report=report)
+        result = run_saved_report(
+            session,
+            workspace=workspace,
+            settings=settings,
+            report=report,
+            acting_user=current_user,
+        )
+    except SavedReportPolicyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)
+        ) from error
     except SavedReportRunError as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)

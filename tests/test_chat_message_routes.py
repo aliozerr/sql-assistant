@@ -392,6 +392,11 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
                     "explanation": "Aggregates revenue by country.",
                 },
                 "sql_validation": {"is_valid": True, "errors": []},
+                "data_access_policy": {
+                    "status": "allowed",
+                    "violations": [],
+                    "rule_count": 1,
+                },
                 "sql_execution_status": "succeeded",
                 "sql_execution": {
                     "columns": ["country", "revenue"],
@@ -483,6 +488,11 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
             "explanation": "Aggregates revenue by country.",
         },
         "sql_validation": {"is_valid": True, "errors": []},
+        "data_access_policy": {
+            "status": "allowed",
+            "violations": [],
+            "rule_count": 1,
+        },
         "sql_execution_status": "succeeded",
         "sql_execution": {
             "columns": ["country", "revenue"],
@@ -528,6 +538,7 @@ def test_ask_chat_question_persists_user_and_pipeline_assistant_messages(
         "llm_provider_connection_id": llm_connection["id"],
         "database_connection_id": database_connection["id"],
         "query_pipeline_status": "answered",
+        "data_access_policy_status": "allowed",
         "generated_sql_hash": "sql-hash-123",
         "validation_status": True,
         "execution_status": "succeeded",
