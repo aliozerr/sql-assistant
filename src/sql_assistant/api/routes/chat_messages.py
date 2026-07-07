@@ -652,6 +652,7 @@ def ask_chat_question_endpoint(
         user=current_user,
         chat_session=chat_session,
         conversation_messages=conversation_messages,
+        response_language=workspace.response_language.value,
     )
     pipeline_latency_ms = max(round((perf_counter() - pipeline_started_at) * 1000), 0)
     assistant_message = create_chat_message(
@@ -944,6 +945,7 @@ async def ask_chat_question_stream_endpoint(
                     user=user_obj,
                     chat_session=chat_session_obj,
                     conversation_messages=conversation_messages,
+                    response_language=workspace_obj.response_language.value,
                     on_phase=on_phase,
                 )
                 pipeline_latency_ms = max(

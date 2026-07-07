@@ -80,9 +80,11 @@ def test_build_recent_conversation_context_includes_clarification_pair(
     assert "order_date" in serialized
 
 
-def test_build_recent_conversation_context_summarizes_sql_without_rows(
+def test_build_recent_conversation_context_summarizes_sql_with_bounded_preview(
     session: Session,
 ) -> None:
+    # The summary carries a bounded ``result_preview`` (never the raw ``rows``
+    # payload) so referential follow-ups can resolve which entity was discussed.
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
     chat_session = create_chat_session(session, user, workspace, "Revenue")
@@ -117,10 +119,11 @@ def test_build_recent_conversation_context_summarizes_sql_without_rows(
                 "explanation": "Lists revenue by country.",
                 "columns": ["country", "revenue"],
                 "row_count": 1,
+                "result_preview": [{"country": "TR", "revenue": 120}],
             },
         }
     ]
-    assert "rows" not in serialize_conversation_context(context)
+    assert '"rows"' not in serialize_conversation_context(context)
 
 
 def test_build_recent_conversation_context_truncates_large_text_fields(
@@ -154,6 +157,141 @@ def test_build_recent_conversation_context_truncates_large_text_fields(
     sql_summary = context[0]["sql_summary"]
     assert isinstance(sql_summary, dict)
     assert sql_summary["explanation"] == f"{'y' * 237}..."
+
+
+def test_result_preview_bounds_rows_cells_and_total_size(session: Session) -> None:
+    user = create_user(session, email="prev@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Preview Analytics")
+    chat_session = create_chat_session(session, user, workspace, "Preview")
+    message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "Ten films found.",
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            "sql_generation": {"sql_hash": "hash", "explanation": "Lists films."},
+            "sql_execution": {
+                "columns": ["title"],
+                "rows": [{"title": f"{'FILM ' * 20}{index}"} for index in range(10)],
+                "row_count": 10,
+            },
+        },
+    )
+
+    context = build_recent_conversation_context([message])
+
+    sql_summary = context[0]["sql_summary"]
+    assert isinstance(sql_summary, dict)
+    preview = sql_summary["result_preview"]
+    assert isinstance(preview, list)
+    # First 3 rows only, each cell truncated to the per-cell bound.
+    assert len(preview) <= 3
+    for row in preview:
+        for cell in row.values():
+            assert isinstance(cell, str)
+            assert len(cell) <= 40
+            assert cell.endswith("...")
+    # The whole preview respects the total budget (per-key + per-cell chars).
+    serialized_size = sum(
+        len(str(key)) + len(str(value)) for row in preview for key, value in row.items()
+    )
+    assert serialized_size <= 300
+
+
+def test_result_preview_total_cap_stops_wide_rows(session: Session) -> None:
+    user = create_user(session, email="wide@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Wide Analytics")
+    chat_session = create_chat_session(session, user, workspace, "Wide")
+    wide_row = {f"column_{index}": "v" * 40 for index in range(20)}
+    message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "One very wide row.",
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            "sql_generation": {"sql_hash": "hash", "explanation": "Wide result."},
+            "sql_execution": {
+                "columns": list(wide_row.keys()),
+                "rows": [wide_row, dict(wide_row)],
+                "row_count": 2,
+            },
+        },
+    )
+
+    context = build_recent_conversation_context([message])
+
+    sql_summary = context[0]["sql_summary"]
+    assert isinstance(sql_summary, dict)
+    preview = sql_summary["result_preview"]
+    assert isinstance(preview, list)
+    serialized_size = sum(
+        len(str(key)) + len(str(value)) for row in preview for key, value in row.items()
+    )
+    assert serialized_size <= 300
+    # The cap kicks in mid-row: not every column survives.
+    assert len(preview[0]) < len(wide_row)
+
+
+def test_result_preview_absent_on_no_execution_turns(session: Session) -> None:
+    # A failed or clarification turn has no ``sql_execution`` metadata, so the
+    # summary must not carry columns/row_count/result_preview (the guard that
+    # keeps a misleading ``row_count: 0`` out of the next turn's context).
+    user = create_user(session, email="noexec@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="NoExec Analytics")
+    chat_session = create_chat_session(session, user, workspace, "NoExec")
+    message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "The query failed to execute.",
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            "query_pipeline_status": "execution_failed",
+            "sql_generation": {"sql_hash": "hash", "explanation": "Attempted query."},
+        },
+    )
+
+    context = build_recent_conversation_context([message])
+
+    sql_summary = context[0]["sql_summary"]
+    assert isinstance(sql_summary, dict)
+    assert "result_preview" not in sql_summary
+    assert "columns" not in sql_summary
+    assert "row_count" not in sql_summary
+
+
+def test_result_preview_skips_empty_and_malformed_rows(session: Session) -> None:
+    user = create_user(session, email="mal@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Malformed Analytics")
+    chat_session = create_chat_session(session, user, workspace, "Malformed")
+    message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        "No rows.",
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            "sql_generation": {"sql_hash": "hash", "explanation": "Empty result."},
+            "sql_execution": {
+                "columns": ["id"],
+                "rows": "not-a-list",
+                "row_count": 0,
+            },
+        },
+    )
+
+    context = build_recent_conversation_context([message])
+
+    sql_summary = context[0]["sql_summary"]
+    assert isinstance(sql_summary, dict)
+    # Malformed/empty rows yield no preview key at all.
+    assert "result_preview" not in sql_summary
 
 
 def test_serialize_conversation_context_returns_none_for_empty_context() -> None:

@@ -32,6 +32,7 @@ def to_workspace_response(workspace: Workspace, user: User) -> WorkspaceResponse
         name=workspace.name,
         slug=workspace.slug,
         role=get_user_workspace_role(workspace, user),
+        response_language=workspace.response_language,
     )
 
 

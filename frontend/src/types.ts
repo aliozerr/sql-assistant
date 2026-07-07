@@ -39,7 +39,11 @@ export type Workspace = {
   name: string;
   slug: string;
   role: WorkspaceRole;
+  response_language: ResponseLanguage;
 };
+
+/** Language the assistant answers in; "auto" mirrors each question's language. */
+export type ResponseLanguage = "auto" | "tr" | "en";
 
 export type WorkspaceRole = "owner" | "admin" | "member";
 

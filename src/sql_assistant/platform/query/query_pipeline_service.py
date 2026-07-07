@@ -68,6 +68,12 @@ from sql_assistant.platform.models import (
     User,
 )
 from sql_assistant.platform.observability.usage_event_service import create_usage_event
+from sql_assistant.platform.query.answer_rendering import (
+    DEFAULT_RESPONSE_LANGUAGE,
+    normalize_response_language,
+    render_fast_path_answer,
+    render_language_directive,
+)
 from sql_assistant.platform.query.answer_synthesis_service import (
     ANSWER_SYNTHESIS_SYSTEM_PROMPT,
     _looks_like_reasoning_leak,
@@ -155,6 +161,10 @@ CLARIFICATION_AVAILABLE_DIRECTIVE = (
     '{"needs_clarification":true,"question":"one short specific question",'
     '"reason":"why the request is ambiguous"}\n'
     "- Never ask more than one question and never clarify when you can answer.\n"
+    "- If the question refers to an entity from a previous result (for example "
+    "'bu film', 'o müşteri', 'that order') and the referent cannot be resolved "
+    "from the conversation context, ask a clarification — NEVER invent "
+    "identifiers such as a specific id.\n"
 )
 # Directive used on the turn immediately after a clarification: the one-round
 # guard forbids a second clarifying question so the thread cannot loop.
@@ -372,12 +382,17 @@ def run_sql_pipeline_skeleton(
     user: User | None = None,
     chat_session: ChatSession | None = None,
     conversation_messages: list[ChatMessage] | None = None,
+    response_language: str | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
     on_phase: Callable[[str], None] | None = None,
 ) -> QueryPipelineSkeletonResult:
     """Generate, validate, and safely execute bounded read-only SQL."""
 
     pipeline_started_at = perf_counter()
+    response_language_setting = _resolve_response_language_setting(
+        response_language,
+        database_connection,
+    )
     _emit_phase(on_phase, "schema")
     schema_source = "live"
     routine_source = "live"
@@ -526,6 +541,7 @@ def run_sql_pipeline_skeleton(
             enabled=settings.clarification_enabled,
             blocked_by_guard=clarification_blocked_by_guard,
         ),
+        response_language=response_language_setting,
     )
 
     sql_generation_response_format = _json_response_format_for_connection(
@@ -793,6 +809,7 @@ def run_sql_pipeline_skeleton(
             conversation_context=conversation_context_text,
             expanded_schema_context=True,
             required_schema_table_sources=retry_required_table_sources,
+            response_language=response_language_setting,
         )
         sql_generation_timeout = _remaining_pipeline_timeout_seconds(
             pipeline_started_at,
@@ -1226,6 +1243,7 @@ def run_sql_pipeline_skeleton(
         question=question,
         sql=generated_sql,
         execution_metadata=execution_metadata,
+        response_language=response_language_setting,
     )
     answer_timeout = _remaining_pipeline_timeout_seconds(
         pipeline_started_at,
@@ -1234,15 +1252,27 @@ def run_sql_pipeline_skeleton(
         reserve_seconds=0.05,
     )
     if answer_timeout is None or not settings.answer_synthesis_llm_enabled:
-        # Default fast path: skip the second LLM round-trip and answer from the
-        # SQL-generation explanation. Enable answer_synthesis_llm_enabled for a
-        # dedicated natural-language answer (optionally at low reasoning effort).
+        # Default fast path: skip the second LLM round-trip and answer with a
+        # deterministic, value-bearing rendering of the actual result (localized to
+        # the resolved response language) rather than the pre-execution explanation,
+        # which only describes the query. Enable answer_synthesis_llm_enabled for a
+        # dedicated LLM natural-language answer (optionally at low reasoning effort).
         answer_status = (
             "skipped_timeout_budget"
             if answer_timeout is None
             else "deterministic"
         )
-        answer_content = _with_truncation_notice(draft.explanation, execution)
+        answer_content = _with_truncation_notice(
+            render_fast_path_answer(
+                question=question,
+                columns=execution.columns,
+                rows=execution.rows,
+                row_count=execution.row_count,
+                explanation=draft.explanation,
+                response_language=response_language_setting,
+            ),
+            execution,
+        )
         quality_judge = evaluate_deterministic_quality(
             question=question,
             sql=generated_sql,
@@ -1570,6 +1600,7 @@ def render_sql_generation_prompt(
     selected_schema_table_names: Sequence[str] | None = None,
     required_schema_table_sources: Mapping[str, Sequence[str]] | None = None,
     clarification_directive: str = "",
+    response_language: object = DEFAULT_RESPONSE_LANGUAGE,
 ) -> str:
     """Render the SQL generation prompt with compact metadata context."""
 
@@ -1589,6 +1620,10 @@ def render_sql_generation_prompt(
             "memory_context": memory_context,
             "conversation_context": conversation_context,
             "clarification_directive": clarification_directive,
+            "response_language_directive": render_language_directive(
+                response_language,
+                subject="`explanation`",
+            ),
         },
     )
 
@@ -1816,6 +1851,26 @@ def _previous_assistant_message_is_clarification(
         if message.role is ChatMessageRole.ASSISTANT:
             return message.metadata_json.get("query_pipeline_status") == "needs_clarification"
     return False
+
+
+def _resolve_response_language_setting(
+    response_language: str | None,
+    database_connection: DatabaseConnection,
+) -> str:
+    """Resolve the workspace response-language setting for this pipeline run.
+
+    An explicit ``response_language`` (threaded from the chat route) wins.
+    Otherwise fall back to the connection's workspace setting, defaulting to
+    ``auto`` when it is absent or the workspace is not loadable.
+    """
+
+    if response_language is not None:
+        return normalize_response_language(response_language)
+    try:
+        workspace = database_connection.workspace
+    except Exception:  # pragma: no cover - detached/unavailable workspace
+        return DEFAULT_RESPONSE_LANGUAGE
+    return normalize_response_language(getattr(workspace, "response_language", None))
 
 
 def _clarification_prompt_directive(*, enabled: bool, blocked_by_guard: bool) -> str:

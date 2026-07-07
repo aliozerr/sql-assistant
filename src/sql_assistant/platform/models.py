@@ -140,6 +140,18 @@ class DataAccessPolicyRuleType(StrEnum):
     DENY_COLUMN = "deny_column"
 
 
+class ResponseLanguage(StrEnum):
+    """Language the assistant answers a workspace's questions in.
+
+    ``auto`` mirrors the language of each user question; ``tr``/``en`` force a
+    specific language for the explanation and the generated answer.
+    """
+
+    AUTO = "auto"
+    TR = "tr"
+    EN = "en"
+
+
 def enum_values(enum_class: type[StrEnum]) -> list[str]:
     """Return enum values for SQLAlchemy enum storage."""
 
@@ -217,6 +229,12 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    response_language: Mapped[ResponseLanguage] = mapped_column(
+        Enum(ResponseLanguage, name="response_language", values_callable=enum_values),
+        default=ResponseLanguage.AUTO,
+        server_default=ResponseLanguage.AUTO.value,
+        nullable=False,
+    )
 
     members: Mapped[list[WorkspaceMember]] = relationship(
         back_populates="workspace",

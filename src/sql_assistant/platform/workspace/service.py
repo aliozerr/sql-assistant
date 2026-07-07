@@ -6,7 +6,13 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sql_assistant.platform.models import User, Workspace, WorkspaceMember, WorkspaceRole
+from sql_assistant.platform.models import (
+    ResponseLanguage,
+    User,
+    Workspace,
+    WorkspaceMember,
+    WorkspaceRole,
+)
 
 
 class DuplicateWorkspaceSlugError(ValueError):
@@ -84,6 +90,18 @@ def list_user_workspaces(session: Session, user: User) -> list[Workspace]:
         .order_by(Workspace.created_at)
     )
     return list(session.scalars(statement).all())
+
+
+def update_workspace_response_language(
+    session: Session,
+    workspace: Workspace,
+    response_language: ResponseLanguage,
+) -> Workspace:
+    """Update a workspace's response-language setting."""
+
+    workspace.response_language = response_language
+    session.flush()
+    return workspace
 
 
 def delete_workspace(session: Session, workspace: Workspace) -> None:

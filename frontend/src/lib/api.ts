@@ -28,6 +28,7 @@ import type {
   RegistrationResponse,
   ReportSchedule,
   ReportScheduleCreatePayload,
+  ResponseLanguage,
   SavedReport,
   SavedReportCreatePayload,
   SavedReportRunResult,
@@ -547,6 +548,18 @@ export function deleteWorkspace(accessToken: string, workspaceId: string): Promi
   return request<void>(`/workspaces/${workspaceId}`, {
     method: "DELETE",
     headers: authHeaders(accessToken),
+  });
+}
+
+export function updateWorkspaceResponseLanguage(
+  accessToken: string,
+  workspaceId: string,
+  responseLanguage: ResponseLanguage,
+): Promise<Workspace> {
+  return request<Workspace>(`/workspaces/${workspaceId}`, {
+    method: "PATCH",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ response_language: responseLanguage }),
   });
 }
 

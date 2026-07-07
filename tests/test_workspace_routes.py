@@ -193,6 +193,96 @@ def test_list_workspaces_returns_current_user_workspaces_only(client: TestClient
     assert [workspace["role"] for workspace in response.json()] == ["owner", "owner"]
 
 
+def test_workspace_response_language_defaults_to_auto_and_round_trips(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client)
+    headers = auth_headers(token)
+
+    create_response = client.post(
+        "/workspaces",
+        json={"name": "Lang Analytics"},
+        headers=headers,
+    )
+    workspace_id = create_response.json()["id"]
+
+    assert create_response.status_code == 201
+    assert create_response.json()["response_language"] == "auto"
+
+    update_response = client.patch(
+        f"/workspaces/{workspace_id}",
+        json={"response_language": "tr"},
+        headers=headers,
+    )
+
+    assert update_response.status_code == 200
+    assert update_response.json()["response_language"] == "tr"
+    # The setting round-trips through the list endpoint.
+    list_response = client.get("/workspaces", headers=headers)
+    assert list_response.json()[0]["response_language"] == "tr"
+    audit_log = (
+        session.query(AuditLog).filter_by(event_type="workspace.settings_updated").one()
+    )
+    assert audit_log.metadata_json == {"response_language": "tr"}
+
+    revert_response = client.patch(
+        f"/workspaces/{workspace_id}",
+        json={"response_language": "auto"},
+        headers=headers,
+    )
+
+    assert revert_response.status_code == 200
+    assert revert_response.json()["response_language"] == "auto"
+
+
+def test_workspace_response_language_rejects_unknown_value(client: TestClient) -> None:
+    token = register_and_get_token(client)
+    headers = auth_headers(token)
+    workspace_id = client.post(
+        "/workspaces",
+        json={"name": "Lang Analytics"},
+        headers=headers,
+    ).json()["id"]
+
+    response = client.patch(
+        f"/workspaces/{workspace_id}",
+        json={"response_language": "fr"},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+
+
+def test_workspace_response_language_update_rejects_non_owner(
+    client: TestClient,
+    session: Session,
+) -> None:
+    owner_token = register_and_get_token(client, email="owner@example.com")
+    member_token = register_and_get_token(client, email="member@example.com")
+    workspace_id = UUID(
+        client.post(
+            "/workspaces",
+            json={"name": "Lang Analytics"},
+            headers=auth_headers(owner_token),
+        ).json()["id"]
+    )
+    add_workspace_member(
+        session,
+        workspace_id=workspace_id,
+        email="member@example.com",
+        role=WorkspaceRole.ADMIN,
+    )
+
+    response = client.patch(
+        f"/workspaces/{workspace_id}",
+        json={"response_language": "en"},
+        headers=auth_headers(member_token),
+    )
+
+    assert response.status_code == 403
+
+
 def test_workspace_admin_can_list_members(
     client: TestClient,
     session: Session,
