@@ -1,8 +1,20 @@
 import { Plus, Trash2 } from "lucide-react";
 
 import { getWorkspaceInitials } from "../lib/workspace";
-import type { ChatSession, DatabaseConnection, LlmProviderConnection, Workspace } from "../types";
+import type {
+  ChatSession,
+  DatabaseConnection,
+  LlmProviderConnection,
+  ResponseLanguage,
+  Workspace,
+} from "../types";
 import type { WorkspacesModel } from "./useWorkspaces";
+
+const RESPONSE_LANGUAGE_OPTIONS: { value: ResponseLanguage; label: string }[] = [
+  { value: "auto", label: "Auto (match the question)" },
+  { value: "tr", label: "Türkçe" },
+  { value: "en", label: "English" },
+];
 
 export function OverviewSection({
   workspacesModel,
@@ -24,9 +36,11 @@ export function OverviewSection({
     isLoadingWorkspaces,
     isCreatingWorkspace,
     deletingWorkspaceIds,
+    isUpdatingResponseLanguage,
     workspaceError,
     handleCreateWorkspace,
     handleDeleteWorkspace,
+    handleUpdateResponseLanguage,
   } = workspacesModel;
 
   return (
@@ -102,6 +116,33 @@ export function OverviewSection({
                 <h2>{selectedWorkspace.name}</h2>
                 <p>{selectedWorkspace.slug}</p>
               </div>
+            </div>
+            <div className="workspace-settings" aria-label="Workspace settings">
+              <label htmlFor="workspace-response-language">
+                Answer language
+                <select
+                  disabled={selectedWorkspace.role !== "owner" || isUpdatingResponseLanguage}
+                  id="workspace-response-language"
+                  onChange={(event) =>
+                    void handleUpdateResponseLanguage(
+                      selectedWorkspace,
+                      event.target.value as ResponseLanguage,
+                    )
+                  }
+                  value={selectedWorkspace.response_language}
+                >
+                  {RESPONSE_LANGUAGE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <small>
+                {selectedWorkspace.role === "owner"
+                  ? "Language the assistant answers in for this workspace."
+                  : "Only the workspace owner can change the answer language."}
+              </small>
             </div>
             <div className="workspace-summary-details">
               <div>

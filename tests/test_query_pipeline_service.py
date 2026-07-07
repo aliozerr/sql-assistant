@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 import sql_assistant.platform.query.answer_synthesis_service as answer_synthesis_service
 import sql_assistant.platform.query.query_pipeline_service as query_pipeline_service
 import sql_assistant.platform.query.query_schema_context_service as query_schema_context_service
+from sql_assistant.api.routes.chat_messages import build_public_chat_query_metadata
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
@@ -43,10 +44,12 @@ from sql_assistant.platform.models import (
     ChatMessageRole,
     DataAccessPolicyRule,
     DataAccessPolicyRuleType,
+    DatabaseConnection,
     DatabaseProviderType,
     LLMProviderConnection,
     LLMProviderType,
     QueryMemoryCandidateStatus,
+    ResponseLanguage,
     UsageEventStatus,
     UsageOperationType,
     WorkspaceMember,
@@ -296,10 +299,11 @@ def test_run_sql_pipeline_skeleton_answers_deterministically_without_second_llm_
         send_llm_chat=fake_send_chat,
     )
 
-    # Only the SQL-generation call is made; the answer reuses its explanation.
+    # Only the SQL-generation call is made; the answer is rendered
+    # deterministically from the actual result values (not the explanation).
     assert len(seen_requests) == 1
     assert result.metadata["answer_synthesis_status"] == "deterministic"
-    assert result.assistant_content == "Lists countries by name."
+    assert result.assistant_content == "Found 2 results: (country: TR); (country: US)."
     assert result.metadata["query_pipeline_status"] == "answered"
 
 
@@ -1016,7 +1020,7 @@ def test_run_sql_pipeline_skeleton_answers_even_when_followup_suggestions_fail(
     )
 
     assert result.metadata["query_pipeline_status"] == "answered"
-    assert result.assistant_content == "Lists countries by name."
+    assert result.assistant_content == "Result: country: TR."
     assert result.metadata["followup_suggestions"] == {
         "status": "error",
         "suggestions": [],
@@ -2504,6 +2508,116 @@ def test_render_answer_synthesis_prompt_includes_result_and_execution_context() 
     assert '"duration_ms": 9' in prompt
     assert "Do not output markdown tables" in prompt
     assert "Do not use bullet lists" in prompt
+    # No response_language provided: the auto directive mirrors the question.
+    assert "same language as the user question" in prompt
+    assert "{response_language_directive}" not in prompt
+
+
+@pytest.mark.parametrize(
+    ("response_language", "expected_directive"),
+    [
+        ("auto", "same language as the user question"),
+        ("tr", "Turkish"),
+        ("en", "English"),
+        # Missing-key safety: unknown settings degrade to the auto directive.
+        ("de", "same language as the user question"),
+        (None, "same language as the user question"),
+    ],
+)
+def test_render_answer_synthesis_prompt_language_modes(
+    response_language: str | None,
+    expected_directive: str,
+) -> None:
+    prompt = render_answer_synthesis_prompt(
+        question="Show revenue by country",
+        sql="SELECT country, revenue FROM orders",
+        execution_metadata={
+            "columns": ["country", "revenue"],
+            "rows": [{"country": "TR", "revenue": 120}],
+            "row_count": 1,
+            "row_limit": 100,
+            "duration_ms": 9,
+        },
+        response_language=response_language,
+    )
+
+    assert expected_directive in prompt
+    assert "{response_language_directive}" not in prompt
+
+
+def _prompt_language_env(
+    session: Session,
+    tmp_path: Path,
+) -> DatabaseConnection:
+    """Create the database connection needed to render the generation prompt."""
+
+    settings = Settings(fernet_key="test-fernet-key")
+    user = create_user(session, email="lang@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Lang Analytics")
+    return create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(tmp_path / "lang.db"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("response_language", "expected_directive"),
+    [
+        ("auto", "same language as the user question"),
+        ("tr", "Turkish"),
+        ("en", "English"),
+        ("nope", "same language as the user question"),
+    ],
+)
+def test_render_sql_generation_prompt_language_modes(
+    session: Session,
+    tmp_path: Path,
+    response_language: str,
+    expected_directive: str,
+) -> None:
+    database_connection = _prompt_language_env(session, tmp_path)
+
+    prompt = query_pipeline_service.render_sql_generation_prompt(
+        question="Kaç sipariş var?",
+        database_connection=database_connection,
+        schema=DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+        routines=None,
+        response_language=response_language,
+    )
+
+    assert expected_directive in prompt
+    assert "Write the `explanation`" in prompt
+    assert "{response_language_directive}" not in prompt
+
+
+def test_render_sql_generation_prompt_defaults_to_auto_language(
+    session: Session,
+    tmp_path: Path,
+) -> None:
+    # Callers that do not thread a language still render a valid prompt.
+    database_connection = _prompt_language_env(session, tmp_path)
+
+    prompt = query_pipeline_service.render_sql_generation_prompt(
+        question="How many orders are there?",
+        database_connection=database_connection,
+        schema=DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+        routines=None,
+    )
+
+    assert "same language as the user question" in prompt
+    assert "{response_language_directive}" not in prompt
+
+
+def test_clarification_directive_forbids_invented_identifiers() -> None:
+    directive = query_pipeline_service.CLARIFICATION_AVAILABLE_DIRECTIVE
+
+    assert "bu film" in directive
+    assert "o müşteri" in directive
+    assert "NEVER invent" in directive
 
 
 def test_serialize_result_context_limits_rows_for_answer_synthesis() -> None:
@@ -3270,3 +3384,134 @@ def test_pipeline_policy_allows_workspace_owner(
     assert isinstance(policy_metadata, dict)
     assert policy_metadata["status"] == "allowed"
     assert policy_metadata["bypass_reason"] == "workspace_manager"
+
+
+def test_referential_followup_prompt_contains_previous_result_values(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    """Turn 1 answers with actual values; turn 2's generation prompt carries them.
+
+    The deterministic fast path renders the real result values (in Turkish for a
+    Turkish question), the values are persisted in the assistant message metadata,
+    and the next turn's SQL-generation prompt receives them via the conversation
+    ``result_preview`` — so a referential follow-up ("bu film...") can resolve the
+    entity instead of inventing an identifier.
+    """
+
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "films.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE films (
+                    film_id INTEGER PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    rentals INTEGER NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO films (film_id, title, rentals) "
+                "VALUES (42, 'BUCKET BROTHERHOOD', 34), (7, 'ACE GOLDFINGER', 12)"
+            )
+        )
+
+    user = create_user(session, email="ref@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ref Analytics")
+    assert workspace.response_language == ResponseLanguage.AUTO
+    chat_session = create_chat_session(session, workspace=workspace, user=user, title="Ref")
+    llm_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Films SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    seen_prompts: list[str] = []
+
+    def fake_send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_prompts.append(request.messages[1].content)
+        if "bu filmin" in request.messages[1].content:
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT film_id FROM films WHERE film_id = 42",'
+                    '"confidence":0.9,"explanation":"Seçilen filmin kimliğini getirir."}'
+                )
+            )
+        return LLMChatResult(
+            content=(
+                '{"sql":"SELECT film_id, title FROM films ORDER BY rentals DESC, '
+                'film_id LIMIT 1","confidence":0.9,'
+                '"explanation":"En çok kiralanan filmi bulur."}'
+            )
+        )
+
+    first_question = "En çok kiralanan film hangisi?"
+    first_result = run_sql_pipeline_skeleton(
+        question=first_question,
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        send_llm_chat=fake_send_chat,
+    )
+
+    # Turn 1: the fast path answers in Turkish WITH the actual values.
+    assert first_result.metadata["query_pipeline_status"] == "answered"
+    assert first_result.metadata["answer_synthesis_status"] == "deterministic"
+    assert "BUCKET BROTHERHOOD" in first_result.assistant_content
+    assert "42" in first_result.assistant_content
+    assert first_result.assistant_content.startswith("Sonuç")
+
+    # Persist the turn as the chat route does (public metadata keeps the rows).
+    user_message = create_chat_message(session, user, workspace, chat_session, first_question)
+    assistant_message = create_chat_message(
+        session,
+        user,
+        workspace,
+        chat_session,
+        first_result.assistant_content,
+        role=ChatMessageRole.ASSISTANT,
+        metadata=build_public_chat_query_metadata(first_result.metadata),
+    )
+
+    second_result = run_sql_pipeline_skeleton(
+        question="Peki bu filmin film_id değeri nedir?",
+        llm_connection=llm_connection,
+        database_connection=database_connection,
+        settings=settings,
+        platform_session=session,
+        user=user,
+        chat_session=chat_session,
+        conversation_messages=[user_message, assistant_message],
+        send_llm_chat=fake_send_chat,
+    )
+
+    # Turn 2's rendered SQL-generation prompt contains the previous values, so
+    # the referent is resolvable from context.
+    followup_generation_prompt = seen_prompts[-1]
+    assert "result_preview" in followup_generation_prompt
+    assert "BUCKET BROTHERHOOD" in followup_generation_prompt
+    assert second_result.metadata["query_pipeline_status"] == "answered"
+    assert "42" in second_result.assistant_content

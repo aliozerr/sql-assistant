@@ -13,8 +13,8 @@ SQL result:
 
 Execution metadata:
 {execution_context}
-
-Write a concise answer in the user's language. If the result is empty, say that no matching data was found.
+{response_language_directive}
+Write a concise answer in the resolved language. If the result is empty, say that no matching data was found.
 
 Answer behavior:
 - State the direct answer first.

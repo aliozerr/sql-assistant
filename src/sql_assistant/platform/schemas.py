@@ -14,6 +14,7 @@ from sql_assistant.platform.models import (
     DatabaseProviderType,
     LLMProviderType,
     QueryMemoryCandidateStatus,
+    ResponseLanguage,
     ScheduleFrequency,
     ScheduleRunStatus,
     WorkspaceRole,
@@ -34,6 +35,13 @@ class WorkspaceResponse(BaseModel):
     name: str
     slug: str
     role: WorkspaceRole
+    response_language: ResponseLanguage
+
+
+class WorkspaceUpdateRequest(BaseModel):
+    """Payload for updating workspace settings."""
+
+    response_language: ResponseLanguage
 
 
 class WorkspaceMemberResponse(BaseModel):

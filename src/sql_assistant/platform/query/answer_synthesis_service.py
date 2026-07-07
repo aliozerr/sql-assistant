@@ -10,6 +10,10 @@ from __future__ import annotations
 import json
 from typing import cast
 
+from sql_assistant.platform.query.answer_rendering import (
+    DEFAULT_RESPONSE_LANGUAGE,
+    render_language_directive,
+)
 from sql_assistant.platform.query.prompt_context import sanitize_prompt_rows
 from sql_assistant.platform.query.query_execution_service import ReadOnlyQueryExecutionResult
 from sql_assistant.prompts import PromptName, render_prompt
@@ -58,6 +62,7 @@ def render_answer_synthesis_prompt(
     question: str,
     sql: str,
     execution_metadata: dict[str, object],
+    response_language: object = DEFAULT_RESPONSE_LANGUAGE,
 ) -> str:
     """Render the answer synthesis prompt from a SQL result."""
 
@@ -68,6 +73,10 @@ def render_answer_synthesis_prompt(
             "sql": sql,
             "result_context": serialize_result_context(execution_metadata),
             "execution_context": serialize_execution_context(execution_metadata),
+            "response_language_directive": render_language_directive(
+                response_language,
+                subject="answer",
+            ),
         },
     )
 

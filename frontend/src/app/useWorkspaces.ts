@@ -1,8 +1,14 @@
 import { FormEvent, useEffect, useState } from "react";
 
-import { ApiError, createWorkspace, deleteWorkspace, listWorkspaces } from "../lib/api";
+import {
+  ApiError,
+  createWorkspace,
+  deleteWorkspace,
+  listWorkspaces,
+  updateWorkspaceResponseLanguage,
+} from "../lib/api";
 import { getInitialWorkspace } from "../lib/workspace";
-import type { Workspace } from "../types";
+import type { ResponseLanguage, Workspace } from "../types";
 import type { ConfirmFn, WithAuthenticatedSession } from "./deps";
 
 type UseWorkspacesOptions = {
@@ -22,9 +28,14 @@ export type WorkspacesModel = {
   isLoadingWorkspaces: boolean;
   isCreatingWorkspace: boolean;
   deletingWorkspaceIds: string[];
+  isUpdatingResponseLanguage: boolean;
   workspaceError: string | null;
   handleCreateWorkspace: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   handleDeleteWorkspace: (workspace: Workspace) => Promise<void>;
+  handleUpdateResponseLanguage: (
+    workspace: Workspace,
+    responseLanguage: ResponseLanguage,
+  ) => Promise<void>;
 };
 
 /** Workspace list + selection and workspace create/delete. */
@@ -41,6 +52,7 @@ export function useWorkspaces({
   const [isLoadingWorkspaces, setIsLoadingWorkspaces] = useState(true);
   const [isCreatingWorkspace, setIsCreatingWorkspace] = useState(false);
   const [deletingWorkspaceIds, setDeletingWorkspaceIds] = useState<string[]>([]);
+  const [isUpdatingResponseLanguage, setIsUpdatingResponseLanguage] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -157,6 +169,38 @@ export function useWorkspaces({
     }
   }
 
+  async function handleUpdateResponseLanguage(
+    workspace: Workspace,
+    responseLanguage: ResponseLanguage,
+  ): Promise<void> {
+    if (workspace.response_language === responseLanguage) {
+      return;
+    }
+
+    setWorkspaceError(null);
+    setIsUpdatingResponseLanguage(true);
+
+    try {
+      const updatedWorkspace = await withAuthenticatedSession((token) =>
+        updateWorkspaceResponseLanguage(token, workspace.id, responseLanguage),
+      );
+      setWorkspaces((currentWorkspaces) =>
+        currentWorkspaces.map((currentWorkspace) =>
+          currentWorkspace.id === updatedWorkspace.id ? updatedWorkspace : currentWorkspace,
+        ),
+      );
+      setSelectedWorkspace((currentWorkspace) =>
+        currentWorkspace?.id === updatedWorkspace.id ? updatedWorkspace : currentWorkspace,
+      );
+    } catch (error) {
+      setWorkspaceError(
+        error instanceof ApiError ? error.message : "Could not update the response language.",
+      );
+    } finally {
+      setIsUpdatingResponseLanguage(false);
+    }
+  }
+
   return {
     workspaces,
     selectedWorkspace,
@@ -166,8 +210,10 @@ export function useWorkspaces({
     isLoadingWorkspaces,
     isCreatingWorkspace,
     deletingWorkspaceIds,
+    isUpdatingResponseLanguage,
     workspaceError,
     handleCreateWorkspace,
     handleDeleteWorkspace,
+    handleUpdateResponseLanguage,
   };
 }

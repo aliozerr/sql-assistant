@@ -21,12 +21,14 @@ from sql_assistant.platform.schemas import (
     WorkspaceMemberResponse,
     WorkspaceMemberRoleUpdateRequest,
     WorkspaceResponse,
+    WorkspaceUpdateRequest,
 )
 from sql_assistant.platform.workspace.service import (
     DuplicateWorkspaceSlugError,
     create_workspace,
     delete_workspace,
     list_user_workspaces,
+    update_workspace_response_language,
 )
 from sql_assistant.platform.workspace.session_service import (
     WorkspaceAccessError,
@@ -85,6 +87,43 @@ def list_workspaces_endpoint(
 
     workspaces = list_user_workspaces(session, current_user)
     return [to_workspace_response(workspace, current_user) for workspace in workspaces]
+
+
+@router.patch("/{workspace_id}", response_model=WorkspaceResponse)
+def update_workspace_endpoint(
+    workspace_id: UUID,
+    payload: WorkspaceUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db_session)],
+) -> WorkspaceResponse:
+    """Update workspace settings (response language) as a workspace owner."""
+
+    workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
+    try:
+        workspace_role = get_user_workspace_role(workspace, current_user)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this workspace.",
+        ) from error
+
+    if workspace_role != WorkspaceRole.OWNER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only workspace owners can update workspace settings.",
+        )
+
+    update_workspace_response_language(session, workspace, payload.response_language)
+    create_audit_log(
+        session,
+        event_type="workspace.settings_updated",
+        user=current_user,
+        workspace=workspace,
+        metadata={"response_language": workspace.response_language.value},
+    )
+    session.commit()
+    session.refresh(workspace)
+    return to_workspace_response(workspace, current_user)
 
 
 @router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberResponse])

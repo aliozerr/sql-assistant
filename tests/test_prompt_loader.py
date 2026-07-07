@@ -48,6 +48,7 @@ def test_render_prompt_fills_template_context() -> None:
             "memory_context": "none",
             "conversation_context": "none",
             "clarification_directive": "",
+            "response_language_directive": "",
         },
     )
 
@@ -56,6 +57,7 @@ def test_render_prompt_fills_template_context() -> None:
     assert "orders(id, total)" in prompt
     assert "{question}" not in prompt
     assert "{clarification_directive}" not in prompt
+    assert "{response_language_directive}" not in prompt
 
 
 def test_render_llm_judge_prompt_fills_bounded_context() -> None:
