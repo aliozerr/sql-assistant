@@ -1,0 +1,42 @@
+# Evaluation-dataset gate: runs the deterministic checks (dataset linter in
+# static mode + evaluation unit tests) on every PR that touches the evaluation
+# framework or its datasets.
+#
+# Database-backed checks (gold-SQL execution, non-empty results, literal range
+# probes, schema-hash drift) are LOCAL-only by design — CI provisions no
+# database. Run them locally against the pinned Pagila copy before changing a
+# dataset:
+#
+#   uv run sql-assistant-lint-dataset --dataset pagila_golden \
+#     --database-url "postgresql+psycopg://<user>:<password>@localhost:5434/postgres"
+
+name: eval-dataset
+
+on:
+  pull_request:
+    paths:
+      - "src/sql_assistant/evaluation/**"
+      - "tests/test_eval_*.py"
+      - ".github/workflows/eval-dataset.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Lint golden dataset (static rules — parse, read-only, categories, difficulty)
+        run: uv run sql-assistant-lint-dataset --dataset pagila_golden
+
+      - name: Run evaluation unit tests
+        run: uv run pytest tests/test_eval_dataset.py tests/test_eval_dataset_lint.py tests/test_eval_difficulty.py

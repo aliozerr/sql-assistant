@@ -103,3 +103,82 @@ def test_parse_case_defaults_mode_and_order() -> None:
     assert case.comparison_mode is ComparisonMode.SUBSET
     assert case.ordered is False
     assert case.tags == ()
+
+
+def test_parse_case_defaults_categories_and_expects_empty() -> None:
+    case = _parse_case(
+        {
+            "id": "x",
+            "difficulty": "easy",
+            "question": "q",
+            "canonical_sql": "SELECT 1",
+        }
+    )
+    assert case.categories == ()
+    assert case.expects_empty is False
+
+
+def test_parse_case_reads_categories_and_expects_empty() -> None:
+    case = _parse_case(
+        {
+            "id": "x",
+            "difficulty": "easy",
+            "question": "q",
+            "canonical_sql": "SELECT 1",
+            "categories": ["aggregation", "empty-result"],
+            "expects_empty": True,
+        }
+    )
+    assert case.categories == ("aggregation", "empty-result")
+    assert case.expects_empty is True
+
+
+def test_parse_case_rejects_non_boolean_expects_empty() -> None:
+    with pytest.raises(DatasetError):
+        _parse_case(
+            {
+                "id": "x",
+                "difficulty": "easy",
+                "question": "q",
+                "canonical_sql": "SELECT 1",
+                "expects_empty": "yes",
+            }
+        )
+
+
+def test_parse_case_rejects_invalid_categories() -> None:
+    with pytest.raises(DatasetError):
+        _parse_case(
+            {
+                "id": "x",
+                "difficulty": "easy",
+                "question": "q",
+                "canonical_sql": "SELECT 1",
+                "categories": "aggregation",
+            }
+        )
+
+
+def test_legacy_datasets_have_no_schema_hash() -> None:
+    dataset = load_text2sql_dataset()
+    assert dataset.schema_hash is None
+
+
+def test_golden_dataset_carries_schema_hash() -> None:
+    dataset = load_text2sql_dataset("pagila_golden_text2sql.json")
+    assert dataset.schema == "pagila"
+    assert dataset.dialect == "postgresql"
+    assert isinstance(dataset.schema_hash, str)
+    assert len(dataset.schema_hash) == 64
+
+
+def test_golden_dataset_is_well_formed() -> None:
+    dataset = load_text2sql_dataset("pagila_golden_text2sql.json")
+    ids = [case.id for case in dataset.cases]
+    assert len(ids) == len(set(ids)), "case ids must be unique"
+    for case in dataset.cases:
+        assert case.question.strip()
+        assert case.canonical_sql.strip()
+        assert isinstance(case.difficulty, Difficulty)
+        if case.expects_empty:
+            assert "empty-result" in case.categories

@@ -466,6 +466,42 @@ Methodology and how to extend the datasets are in
 [`docs/text2sql_evaluation.md`](docs/text2sql_evaluation.md); a worked report with charts is in
 [`docs/benchmark_final_report_v2.md`](docs/benchmark_final_report_v2.md).
 
+### Dataset quality gate (linter)
+
+Every case in a dataset must be **provably answerable** against the pinned source database —
+no questions about data that is not there, and no hand-waved difficulty labels. The
+`sql-assistant-lint-dataset` CLI enforces this, and the
+[golden Pagila set](src/sql_assistant/evaluation/datasets/pagila_golden_text2sql.json)
+(30 cases) is the first dataset fully under the gate.
+
+- **Static rules (deterministic, run in CI)** — the gold SQL parses via sqlglot for the
+  dataset's dialect and passes the read-only validator; the **declared difficulty equals the
+  tier computed from the SQL** (`easy` = single table, no join; `medium` = ≤2 joins and/or
+  GROUP BY / HAVING / top-N / date functions; `hard` = ≥3 joins or subquery / CTE / window /
+  set operation); `categories` only uses the allowed semantic set (`aggregation`,
+  `time-series`, `top-n`, `ratio`, `negation`, `empty-result`, `clarification-expected`);
+  and the dataset pins a `schema_hash`.
+- **Execution rules (local only — CI provisions no database)** — the gold SQL executes and
+  returns rows unless the case is marked `expects_empty`; WHERE literals are range-checked
+  against the live min/max of their column (best-effort, reported as warnings); and the live
+  database's structural schema hash must match the dataset's pinned `schema_hash`, so schema
+  drift fails the lint instead of silently rotting the dataset.
+
+```bash
+# deterministic checks only (what CI runs)
+uv run sql-assistant-lint-dataset --dataset pagila_golden
+
+# full check against the pinned local Pagila database
+uv run sql-assistant-lint-dataset --dataset pagila_golden \
+  --database-url "postgresql+psycopg://<user>:<password>@localhost:5434/postgres"
+```
+
+The [`eval-dataset` workflow](.github/workflows/eval-dataset.yml) runs the static lint and the
+evaluation unit tests on every PR touching `src/sql_assistant/evaluation/`. When you change the
+target database's schema on purpose, re-pin: compute the new hash with
+`sql_assistant.evaluation.dataset_lint.compute_live_schema_hash` and update the dataset's
+`schema_hash`, then re-run the execution lint.
+
 ## Development
 
 ```bash
