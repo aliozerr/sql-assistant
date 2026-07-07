@@ -1,0 +1,562 @@
+{
+  "schema": "pagila",
+  "dialect": "postgresql",
+  "schema_hash": "03432151fcc188d271c25027c9c0c623e24e3b7daa0d49bba0b651516a57fc6b",
+  "notes": "Golden starter set (30 cases) authored against the pinned local Pagila database (PostgreSQL; payments 2022-01..2022-07, rentals 2022-02..2022-08, release years 2006-2024). Every case is validated by sql-assistant-lint-dataset: gold SQL parses, is read-only, executes non-empty (unless expects_empty), literals sit inside observed data ranges, and the declared difficulty equals the tier computed from the SQL. 'categories' uses the linter's closed semantic set; 'tags' keeps the free-form structural labels the benchmark report groups on.",
+  "cases": [
+    {
+      "id": "easy_count_films",
+      "difficulty": "easy",
+      "question": "How many films are in the catalog in total?",
+      "canonical_sql": "SELECT COUNT(*) AS film_count FROM film",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "easy_count_customers",
+      "difficulty": "easy",
+      "question": "How many customers are registered in total?",
+      "canonical_sql": "SELECT COUNT(*) AS customer_count FROM customer",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "easy_active_customers",
+      "difficulty": "easy",
+      "question": "How many customers are currently active?",
+      "canonical_sql": "SELECT COUNT(*) AS active_customer_count FROM customer WHERE active = 1",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation",
+        "filter"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "easy_inactive_customers",
+      "difficulty": "easy",
+      "question": "How many customers are inactive?",
+      "canonical_sql": "SELECT COUNT(*) AS inactive_customer_count FROM customer WHERE active = 0",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation",
+        "filter"
+      ],
+      "categories": [
+        "aggregation",
+        "negation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "easy_films_not_rated_r",
+      "difficulty": "easy",
+      "question": "How many films are not rated R?",
+      "canonical_sql": "SELECT COUNT(*) AS non_r_film_count FROM film WHERE rating <> 'R'",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation",
+        "filter"
+      ],
+      "categories": [
+        "aggregation",
+        "negation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "easy_total_revenue",
+      "difficulty": "easy",
+      "question": "What is the total payment revenue across all payments?",
+      "canonical_sql": "SELECT SUM(amount) AS total_revenue FROM payment",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "easy_avg_rental_rate",
+      "difficulty": "easy",
+      "question": "What is the average rental rate of the films?",
+      "canonical_sql": "SELECT AVG(rental_rate) AS average_rental_rate FROM film",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "easy_pg13_share",
+      "difficulty": "easy",
+      "question": "What percentage of the films are rated PG-13?",
+      "canonical_sql": "SELECT 100.0 * COUNT(*) FILTER (WHERE rating = 'PG-13') / COUNT(*) AS pg13_percentage FROM film",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation",
+        "conditional"
+      ],
+      "categories": [
+        "aggregation",
+        "ratio"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "easy_films_after_2024",
+      "difficulty": "easy",
+      "question": "Which films were released after 2024?",
+      "canonical_sql": "SELECT title FROM film WHERE release_year > 2024",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "filter"
+      ],
+      "categories": [
+        "empty-result"
+      ],
+      "expects_empty": true,
+      "notes": "Release years in the pinned Pagila copy span 2006-2024, so this is an intentional empty-result case (the assistant should return no rows, not invent data)."
+    },
+    {
+      "id": "medium_films_per_rating",
+      "difficulty": "medium",
+      "question": "How many films are there for each rating?",
+      "canonical_sql": "SELECT rating, COUNT(*) AS film_count FROM film GROUP BY rating",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation",
+        "group_by"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "medium_top5_longest_films",
+      "difficulty": "medium",
+      "question": "What are the five longest films?",
+      "canonical_sql": "SELECT title, length FROM film ORDER BY length DESC, title LIMIT 5",
+      "comparison_mode": "subset",
+      "ordered": true,
+      "tags": [
+        "order_by",
+        "limit"
+      ],
+      "categories": [
+        "top-n"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "medium_top10_customers_by_rentals",
+      "difficulty": "medium",
+      "question": "Which ten customers have made the most rentals?",
+      "canonical_sql": "SELECT c.first_name, c.last_name, COUNT(*) AS rental_count FROM customer c JOIN rental r ON r.customer_id = c.customer_id GROUP BY c.customer_id, c.first_name, c.last_name ORDER BY rental_count DESC, c.customer_id LIMIT 10",
+      "comparison_mode": "subset",
+      "ordered": true,
+      "tags": [
+        "join",
+        "aggregation",
+        "group_by",
+        "order_by",
+        "limit"
+      ],
+      "categories": [
+        "top-n",
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "medium_monthly_revenue",
+      "difficulty": "medium",
+      "question": "What is the total payment revenue for each month, in chronological order?",
+      "canonical_sql": "SELECT DATE_TRUNC('month', payment_date) AS month, SUM(amount) AS revenue FROM payment GROUP BY DATE_TRUNC('month', payment_date) ORDER BY month",
+      "comparison_mode": "subset",
+      "ordered": true,
+      "tags": [
+        "aggregation",
+        "group_by",
+        "date",
+        "order_by"
+      ],
+      "categories": [
+        "time-series",
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "medium_rentals_per_month",
+      "difficulty": "medium",
+      "question": "How many rentals were made in each calendar month, ordered by month number?",
+      "canonical_sql": "SELECT EXTRACT(MONTH FROM rental_date) AS month_number, COUNT(*) AS rental_count FROM rental GROUP BY EXTRACT(MONTH FROM rental_date) ORDER BY month_number",
+      "comparison_mode": "subset",
+      "ordered": true,
+      "tags": [
+        "aggregation",
+        "group_by",
+        "date",
+        "order_by"
+      ],
+      "categories": [
+        "time-series",
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "medium_films_per_category",
+      "difficulty": "medium",
+      "question": "How many films are in each category?",
+      "canonical_sql": "SELECT c.name AS category, COUNT(*) AS film_count FROM category c JOIN film_category fc ON fc.category_id = c.category_id GROUP BY c.name",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "join",
+        "aggregation",
+        "group_by"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "medium_categories_over_150",
+      "difficulty": "medium",
+      "question": "Which categories contain more than 150 films?",
+      "canonical_sql": "SELECT c.name AS category, COUNT(*) AS film_count FROM category c JOIN film_category fc ON fc.category_id = c.category_id GROUP BY c.name HAVING COUNT(*) > 150",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "join",
+        "aggregation",
+        "group_by",
+        "having"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "medium_categories_over_500_empty",
+      "difficulty": "medium",
+      "question": "Which categories contain more than 500 films?",
+      "canonical_sql": "SELECT c.name AS category, COUNT(*) AS film_count FROM category c JOIN film_category fc ON fc.category_id = c.category_id GROUP BY c.name HAVING COUNT(*) > 500",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "join",
+        "aggregation",
+        "group_by",
+        "having"
+      ],
+      "categories": [
+        "aggregation",
+        "empty-result"
+      ],
+      "expects_empty": true,
+      "notes": "The largest category holds 152 films, so this is an intentional empty-result case; the threshold is provably above every category's film count."
+    },
+    {
+      "id": "medium_films_not_in_inventory",
+      "difficulty": "medium",
+      "question": "Which films are not available in any store's inventory?",
+      "canonical_sql": "SELECT f.title FROM film f LEFT JOIN inventory i ON i.film_id = f.film_id WHERE i.film_id IS NULL",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "join",
+        "anti_join"
+      ],
+      "categories": [
+        "negation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "medium_gina_film_count",
+      "difficulty": "medium",
+      "question": "How many films does the actor GINA DEGENERES appear in?",
+      "canonical_sql": "SELECT COUNT(*) AS film_count FROM actor a JOIN film_actor fa ON fa.actor_id = a.actor_id WHERE a.first_name = 'GINA' AND a.last_name = 'DEGENERES'",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "join",
+        "aggregation",
+        "filter"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "medium_best_customers_clarify",
+      "difficulty": "medium",
+      "question": "Who are our best customers?",
+      "canonical_sql": "SELECT c.first_name, c.last_name, SUM(p.amount) AS total_spent FROM customer c JOIN payment p ON p.customer_id = c.customer_id GROUP BY c.customer_id, c.first_name, c.last_name ORDER BY total_spent DESC, c.customer_id LIMIT 10",
+      "comparison_mode": "subset",
+      "ordered": true,
+      "tags": [
+        "join",
+        "aggregation",
+        "group_by",
+        "order_by",
+        "limit"
+      ],
+      "categories": [
+        "clarification-expected",
+        "top-n",
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": "'Best' is ambiguous (spend? rental count? recency?) - a clarifying question is a reasonable response. Canonical interpretation: top 10 customers by total payment amount."
+    },
+    {
+      "id": "hard_films_longer_than_avg",
+      "difficulty": "hard",
+      "question": "Which films are longer than the average film length?",
+      "canonical_sql": "SELECT title, length FROM film WHERE length > (SELECT AVG(length) FROM film)",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "subquery",
+        "aggregation",
+        "filter"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "hard_never_rented_films",
+      "difficulty": "hard",
+      "question": "Which films have never been rented?",
+      "canonical_sql": "SELECT f.title FROM film f WHERE NOT EXISTS (SELECT 1 FROM inventory i JOIN rental r ON r.inventory_id = i.inventory_id WHERE i.film_id = f.film_id)",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "subquery",
+        "anti_join"
+      ],
+      "categories": [
+        "negation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "hard_docu_actor_count",
+      "difficulty": "hard",
+      "question": "How many distinct actors have appeared in at least one Documentary film?",
+      "canonical_sql": "SELECT COUNT(DISTINCT a.actor_id) AS documentary_actor_count FROM actor a JOIN film_actor fa ON fa.actor_id = a.actor_id JOIN film_category fc ON fc.film_id = fa.film_id JOIN category c ON c.category_id = fc.category_id WHERE c.name = 'Documentary'",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "join",
+        "aggregation",
+        "distinct",
+        "filter"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "hard_category_revenue_ranked",
+      "difficulty": "hard",
+      "question": "Rank the film categories by their total payment revenue, highest first.",
+      "canonical_sql": "SELECT c.name AS category, SUM(p.amount) AS revenue, RANK() OVER (ORDER BY SUM(p.amount) DESC) AS revenue_rank FROM category c JOIN film_category fc ON fc.category_id = c.category_id JOIN inventory i ON i.film_id = fc.film_id JOIN rental r ON r.inventory_id = i.inventory_id JOIN payment p ON p.rental_id = r.rental_id GROUP BY c.name ORDER BY revenue_rank, category",
+      "comparison_mode": "subset",
+      "ordered": true,
+      "tags": [
+        "join",
+        "aggregation",
+        "group_by",
+        "window",
+        "order_by"
+      ],
+      "categories": [
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "hard_top_film_per_category",
+      "difficulty": "hard",
+      "question": "What is the most rented film in each category?",
+      "canonical_sql": "WITH film_rentals AS (SELECT fc.category_id, f.title, COUNT(*) AS rental_count FROM film f JOIN film_category fc ON fc.film_id = f.film_id JOIN inventory i ON i.film_id = f.film_id JOIN rental r ON r.inventory_id = i.inventory_id GROUP BY fc.category_id, f.film_id, f.title), ranked AS (SELECT category_id, title, rental_count, ROW_NUMBER() OVER (PARTITION BY category_id ORDER BY rental_count DESC, title) AS rank_in_category FROM film_rentals) SELECT c.name AS category, ranked.title, ranked.rental_count FROM ranked JOIN category c ON c.category_id = ranked.category_id WHERE ranked.rank_in_category = 1",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "cte",
+        "window",
+        "join",
+        "aggregation",
+        "group_by"
+      ],
+      "categories": [
+        "top-n",
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "hard_monthly_revenue_running_total",
+      "difficulty": "hard",
+      "question": "Show the payment revenue for each month together with the cumulative revenue over time.",
+      "canonical_sql": "SELECT DATE_TRUNC('month', payment_date) AS month, SUM(amount) AS monthly_revenue, SUM(SUM(amount)) OVER (ORDER BY DATE_TRUNC('month', payment_date)) AS cumulative_revenue FROM payment GROUP BY DATE_TRUNC('month', payment_date) ORDER BY month",
+      "comparison_mode": "subset",
+      "ordered": true,
+      "tags": [
+        "aggregation",
+        "group_by",
+        "window",
+        "date",
+        "order_by"
+      ],
+      "categories": [
+        "time-series",
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "hard_category_revenue_share",
+      "difficulty": "hard",
+      "question": "What share of the total payment revenue does each film category generate, as a percentage?",
+      "canonical_sql": "SELECT c.name AS category, ROUND(100.0 * SUM(p.amount) / (SELECT SUM(amount) FROM payment), 2) AS revenue_share_pct FROM category c JOIN film_category fc ON fc.category_id = c.category_id JOIN inventory i ON i.film_id = fc.film_id JOIN rental r ON r.inventory_id = i.inventory_id JOIN payment p ON p.rental_id = r.rental_id GROUP BY c.name",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "join",
+        "aggregation",
+        "group_by",
+        "subquery"
+      ],
+      "categories": [
+        "ratio",
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "hard_big_spenders",
+      "difficulty": "hard",
+      "question": "Which customers have spent more than 1.5 times the average customer's total spend?",
+      "canonical_sql": "WITH customer_spend AS (SELECT c.customer_id, c.first_name, c.last_name, SUM(p.amount) AS total_spent FROM customer c JOIN payment p ON p.customer_id = c.customer_id GROUP BY c.customer_id, c.first_name, c.last_name) SELECT first_name, last_name, total_spent FROM customer_spend WHERE total_spent > 1.5 * (SELECT AVG(total_spent) FROM customer_spend)",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "cte",
+        "subquery",
+        "aggregation",
+        "group_by"
+      ],
+      "categories": [
+        "ratio",
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": null
+    },
+    {
+      "id": "hard_uninventoried_film_ids",
+      "difficulty": "hard",
+      "question": "Which film IDs exist in the catalog but do not appear in any store's inventory?",
+      "canonical_sql": "WITH missing AS (SELECT film_id FROM film EXCEPT SELECT film_id FROM inventory) SELECT film_id FROM missing",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "cte",
+        "set_operation"
+      ],
+      "categories": [
+        "negation"
+      ],
+      "expects_empty": false,
+      "notes": "The read-only validator only accepts top-level SELECT/UNION statements, so the EXCEPT is wrapped in a CTE - the same shape the product pipeline would have to generate."
+    },
+    {
+      "id": "hard_last_month_sales_clarify",
+      "difficulty": "hard",
+      "question": "What were our sales last month?",
+      "canonical_sql": "SELECT SUM(amount) AS last_month_revenue FROM payment WHERE DATE_TRUNC('month', payment_date) = (SELECT DATE_TRUNC('month', MAX(payment_date)) FROM payment)",
+      "comparison_mode": "subset",
+      "ordered": false,
+      "tags": [
+        "aggregation",
+        "subquery",
+        "date",
+        "filter"
+      ],
+      "categories": [
+        "clarification-expected",
+        "time-series",
+        "aggregation"
+      ],
+      "expects_empty": false,
+      "notes": "'Last month' is ambiguous relative to wall-clock time - a clarifying question is a reasonable response. Canonical interpretation: the most recent month present in the payment data (data-relative, so the case stays answerable regardless of when it runs)."
+    }
+  ]
+}

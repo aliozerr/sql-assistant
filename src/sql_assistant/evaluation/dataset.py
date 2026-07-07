@@ -31,7 +31,15 @@ class Difficulty(StrEnum):
 
 @dataclass(frozen=True)
 class Text2SqlCase:
-    """A single labelled text-to-SQL evaluation case."""
+    """A single labelled text-to-SQL evaluation case.
+
+    ``categories`` are the *semantic* classification tags validated by the dataset
+    linter against a closed allowed set (see ``dataset_lint.ALLOWED_CATEGORIES``);
+    they are distinct from the free-form structural ``tags`` (join, cte, window …)
+    the benchmark report groups on. ``expects_empty`` marks a case whose gold SQL
+    is *meant* to return no rows, so the linter's non-empty execution rule is
+    inverted for it instead of failing.
+    """
 
     id: str
     difficulty: Difficulty
@@ -41,15 +49,24 @@ class Text2SqlCase:
     ordered: bool
     tags: tuple[str, ...]
     notes: str | None
+    categories: tuple[str, ...] = ()
+    expects_empty: bool = False
 
 
 @dataclass(frozen=True)
 class Text2SqlDataset:
-    """A named collection of evaluation cases for one schema/dialect."""
+    """A named collection of evaluation cases for one schema/dialect.
+
+    ``schema_hash`` optionally pins the dataset to a specific structure of the
+    target database (the ``hash_schema_json`` structural hash). When present, the
+    dataset linter recomputes it against the live database and fails on drift, so a
+    dataset can never silently rot against a schema it was never authored for.
+    """
 
     schema: str
     dialect: str
     cases: tuple[Text2SqlCase, ...]
+    schema_hash: str | None = None
 
     def by_difficulty(self, difficulty: Difficulty) -> tuple[Text2SqlCase, ...]:
         return tuple(case for case in self.cases if case.difficulty is difficulty)
@@ -100,6 +117,17 @@ def _parse_case(raw: Mapping[str, object]) -> Text2SqlCase:
         f"case '{case_id}' has invalid 'tags'",
     )
     assert isinstance(raw_tags, Sequence)
+    raw_categories = raw.get("categories", [])
+    _require(
+        isinstance(raw_categories, Sequence) and not isinstance(raw_categories, str | bytes),
+        f"case '{case_id}' has invalid 'categories'",
+    )
+    assert isinstance(raw_categories, Sequence)
+    raw_expects_empty = raw.get("expects_empty", False)
+    _require(
+        isinstance(raw_expects_empty, bool),
+        f"case '{case_id}' has invalid 'expects_empty' (must be a boolean)",
+    )
     notes = raw.get("notes")
     _require(notes is None or isinstance(notes, str), f"case '{case_id}' has invalid 'notes'")
 
@@ -112,6 +140,8 @@ def _parse_case(raw: Mapping[str, object]) -> Text2SqlCase:
         ordered=bool(raw.get("ordered", False)),
         tags=tuple(str(tag) for tag in raw_tags),
         notes=notes if isinstance(notes, str) else None,
+        categories=tuple(str(category) for category in raw_categories),
+        expects_empty=bool(raw_expects_empty),
     )
 
 
@@ -128,8 +158,13 @@ def load_text2sql_dataset(filename: str = DEFAULT_DATASET_FILE) -> Text2SqlDatas
     schema = payload.get("schema")
     dialect = payload.get("dialect")
     raw_cases = payload.get("cases")
+    schema_hash = payload.get("schema_hash")
     _require(isinstance(schema, str) and bool(schema), "dataset is missing 'schema'")
     _require(isinstance(dialect, str) and bool(dialect), "dataset is missing 'dialect'")
+    _require(
+        schema_hash is None or (isinstance(schema_hash, str) and bool(schema_hash)),
+        "dataset has an invalid 'schema_hash' (must be a non-empty string when present)",
+    )
     _require(
         isinstance(raw_cases, Sequence) and not isinstance(raw_cases, str | bytes),
         "dataset is missing a 'cases' list",
@@ -149,4 +184,9 @@ def load_text2sql_dataset(filename: str = DEFAULT_DATASET_FILE) -> Text2SqlDatas
         cases.append(case)
 
     _require(bool(cases), "dataset has no cases")
-    return Text2SqlDataset(schema=schema, dialect=dialect, cases=tuple(cases))
+    return Text2SqlDataset(
+        schema=schema,
+        dialect=dialect,
+        cases=tuple(cases),
+        schema_hash=schema_hash if isinstance(schema_hash, str) else None,
+    )
