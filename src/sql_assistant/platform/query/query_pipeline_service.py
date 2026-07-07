@@ -87,6 +87,7 @@ from sql_assistant.platform.query.conversation_context_service import (
 from sql_assistant.platform.query.followup_suggestion_service import (
     FollowupSuggestionContext,
     FollowupSuggestionResult,
+    build_followup_schema_tables,
     run_followup_suggestions,
     serialize_followup_suggestion_metadata,
     skipped_followup_suggestions,
@@ -1301,6 +1302,8 @@ def run_sql_pipeline_skeleton(
         followup_suggestions = _run_followup_suggestions_stage(
             question=question,
             sql_summary=draft.explanation,
+            sql=generated_sql,
+            schema=schema,
             execution=execution,
             llm_connection=llm_connection,
             database_connection=database_connection,
@@ -1547,6 +1550,8 @@ def run_sql_pipeline_skeleton(
     followup_suggestions = _run_followup_suggestions_stage(
         question=question,
         sql_summary=draft.explanation,
+        sql=generated_sql,
+        schema=schema,
         execution=execution,
         llm_connection=llm_connection,
         database_connection=database_connection,
@@ -2039,6 +2044,8 @@ def _run_followup_suggestions_stage(
     *,
     question: str,
     sql_summary: str,
+    sql: str,
+    schema: DatabaseSchemaMetadata | None,
     execution: ReadOnlyQueryExecutionResult,
     llm_connection: LLMProviderConnection,
     database_connection: DatabaseConnection,
@@ -2058,6 +2065,11 @@ def _run_followup_suggestions_stage(
             columns=execution.columns,
             row_count=execution.row_count,
             row_limit=execution.row_limit,
+            schema_tables=build_followup_schema_tables(
+                sql=sql,
+                schema=schema,
+                dialect=get_sqlglot_dialect(database_connection.provider_type),
+            ),
         ),
         llm_connection=llm_connection,
         settings=settings,

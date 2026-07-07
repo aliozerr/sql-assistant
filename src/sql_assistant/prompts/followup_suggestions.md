@@ -25,9 +25,13 @@ Rules:
   breaking a total down by a time period or category present in the result,
   ranking or limiting to a top N, comparing against a prior period, or drilling
   into one entity from the result.
-- Only suggest something answerable from the columns in the result profile
-  below; do not invent columns, tables, or metrics that are not implied by the
-  question, SQL summary, or result profile.
+- Every suggestion must be answerable using ONLY the tables and columns listed
+  in the "Available tables and columns" section below. Never invent or reference
+  a column, table, metric, or attribute that is not present there. For example,
+  do not suggest grouping, filtering, or comparing by age, birthdate, gender,
+  location, or any other attribute unless a matching column is actually listed.
+  If the section says the schema is unavailable, keep suggestions general and do
+  not name any specific attribute.
 - Write every suggestion in the SAME language as the user question below. Do
   not translate or switch languages.
 - Do not repeat the original question verbatim and do not suggest the same
@@ -43,6 +47,9 @@ User question:
 
 Executed SQL summary:
 {sql_summary}
+
+Available tables and columns (the ONLY schema you may reference):
+{schema_context}
 
 Bounded result profile:
 {result_profile}
