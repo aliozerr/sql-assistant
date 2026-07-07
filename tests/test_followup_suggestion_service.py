@@ -6,9 +6,16 @@ from typing import NoReturn
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError
 from sql_assistant.llm.providers import LLMChatRequest, LLMChatResult, LLMUsageMetadata
+from sql_assistant.platform.metadata.database_metadata_service import (
+    DatabaseColumnMetadata,
+    DatabaseSchemaMetadata,
+    DatabaseTableMetadata,
+)
 from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 from sql_assistant.platform.query.followup_suggestion_service import (
+    FollowupSchemaTable,
     FollowupSuggestionContext,
+    build_followup_schema_tables,
     parse_followup_suggestions_response,
     render_followup_suggestions_prompt,
     run_followup_suggestions,
@@ -25,6 +32,43 @@ def valid_followup_payload() -> dict[str, object]:
             "Compare against last year",
         ]
     }
+
+
+def _column(name: str) -> DatabaseColumnMetadata:
+    return DatabaseColumnMetadata(name=name, data_type="text", is_nullable=True)
+
+
+def pagila_schema() -> DatabaseSchemaMetadata:
+    return DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="customer",
+                columns=[
+                    _column("customer_id"),
+                    _column("first_name"),
+                    _column("last_name"),
+                    _column("email"),
+                ],
+            ),
+            DatabaseTableMetadata(
+                name="rental",
+                columns=[
+                    _column("rental_id"),
+                    _column("rental_date"),
+                    _column("customer_id"),
+                ],
+            ),
+        ]
+    )
+
+
+def customer_schema_tables() -> list[FollowupSchemaTable]:
+    return [
+        FollowupSchemaTable(
+            name="customer",
+            columns=["customer_id", "first_name", "last_name", "email"],
+        )
+    ]
 
 
 def followup_context() -> FollowupSuggestionContext:
@@ -318,3 +362,232 @@ def test_skipped_followup_suggestions_serializes_like_other_optional_stages() ->
         "status": "skipped",
         "suggestions": [],
     }
+
+
+def test_render_followup_suggestions_prompt_injects_schema_tables_and_columns() -> None:
+    context = FollowupSuggestionContext(
+        question="List customers",
+        sql_summary="Selects customers.",
+        columns=["customer_id", "first_name"],
+        row_count=5,
+        schema_tables=customer_schema_tables(),
+    )
+
+    prompt = render_followup_suggestions_prompt(context)
+
+    assert "Available tables and columns" in prompt
+    assert "- customer: customer_id, first_name, last_name, email" in prompt
+    assert "answerable using ONLY the tables and columns" in prompt
+
+
+def test_render_followup_suggestions_prompt_marks_schema_unavailable() -> None:
+    prompt = render_followup_suggestions_prompt(followup_context())
+
+    assert "schema unavailable" in prompt
+
+
+def test_build_followup_schema_tables_resolves_touched_tables() -> None:
+    tables = build_followup_schema_tables(
+        sql="SELECT customer_id, first_name FROM customer",
+        schema=pagila_schema(),
+        dialect="postgres",
+    )
+
+    assert [table.name for table in tables] == ["customer"]
+    assert tables[0].columns == ["customer_id", "first_name", "last_name", "email"]
+
+
+def test_build_followup_schema_tables_returns_empty_without_schema() -> None:
+    assert build_followup_schema_tables(
+        sql="SELECT 1",
+        schema=None,
+        dialect="postgres",
+    ) == []
+
+
+def test_build_followup_schema_tables_falls_back_to_full_schema_when_unmatched() -> None:
+    tables = build_followup_schema_tables(
+        sql="WITH totals AS (SELECT 1 AS n) SELECT n FROM totals",
+        schema=pagila_schema(),
+        dialect="postgres",
+    )
+
+    assert {table.name for table in tables} == {"customer", "rental"}
+
+
+def test_parse_drops_suggestion_with_hallucinated_identifier() -> None:
+    payload = {
+        "suggestions": [
+            "Filter these customers by birth_date",
+            "Break this down by first name",
+            "Show only customers with a matching last name",
+        ]
+    }
+
+    result = parse_followup_suggestions_response(
+        json.dumps(payload),
+        schema_tables=customer_schema_tables(),
+        result_columns=["customer_id", "first_name"],
+    )
+
+    assert result.status == "ok"
+    assert result.suggestions == [
+        "Break this down by first name",
+        "Show only customers with a matching last name",
+    ]
+    assert result.filtered_count == 1
+    assert serialize_followup_suggestion_metadata(result) == {
+        "status": "ok",
+        "suggestions": [
+            "Break this down by first name",
+            "Show only customers with a matching last name",
+        ],
+        "filtered_count": 1,
+    }
+
+
+def test_parse_keeps_natural_language_suggestions_that_match_no_identifier() -> None:
+    payload = {
+        "suggestions": [
+            "How many customers signed up last month?",
+            "Which customers rented the most?",
+        ]
+    }
+
+    result = parse_followup_suggestions_response(
+        json.dumps(payload),
+        schema_tables=customer_schema_tables(),
+        result_columns=["customer_id"],
+    )
+
+    assert result.status == "ok"
+    assert result.suggestions == [
+        "How many customers signed up last month?",
+        "Which customers rented the most?",
+    ]
+    assert result.filtered_count == 0
+
+
+def test_parse_keeps_grounded_snake_case_and_camel_case_identifiers() -> None:
+    payload = {
+        "suggestions": [
+            "Group these by customer_id",
+            "Sort them by firstName",
+        ]
+    }
+
+    result = parse_followup_suggestions_response(
+        json.dumps(payload),
+        schema_tables=customer_schema_tables(),
+        result_columns=["customer_id"],
+    )
+
+    assert result.status == "ok"
+    assert result.suggestions == [
+        "Group these by customer_id",
+        "Sort them by firstName",
+    ]
+    assert result.filtered_count == 0
+
+
+def test_parse_keeps_result_column_alias_not_present_in_base_tables() -> None:
+    payload = {
+        "suggestions": [
+            "Break total_revenue down by month",
+            "Compare total_revenue against last year",
+        ]
+    }
+
+    result = parse_followup_suggestions_response(
+        json.dumps(payload),
+        schema_tables=customer_schema_tables(),
+        result_columns=["total_revenue"],
+    )
+
+    assert result.status == "ok"
+    assert result.filtered_count == 0
+
+
+def test_parse_degrades_to_error_when_filter_leaves_too_few_suggestions() -> None:
+    payload = {
+        "suggestions": [
+            "Filter these customers by birth_date",
+            "Group them by account_balance",
+            "Break this down by first name",
+        ]
+    }
+
+    result = parse_followup_suggestions_response(
+        json.dumps(payload),
+        schema_tables=customer_schema_tables(),
+        result_columns=["customer_id"],
+    )
+
+    assert result.status == "error"
+    assert result.suggestions == []
+    assert result.reason == (
+        "Follow-up suggestions were dropped for referencing tables or columns "
+        "absent from the database schema."
+    )
+    assert result.filtered_count == 2
+    assert serialize_followup_suggestion_metadata(result) == {
+        "status": "error",
+        "suggestions": [],
+        "filtered_count": 2,
+    }
+
+
+def test_parse_filter_inactive_without_schema_grounding() -> None:
+    payload = {
+        "suggestions": [
+            "Filter these customers by birth_date",
+            "Group them by account_balance",
+        ]
+    }
+
+    result = parse_followup_suggestions_response(json.dumps(payload))
+
+    assert result.status == "ok"
+    assert result.suggestions == [
+        "Filter these customers by birth_date",
+        "Group them by account_balance",
+    ]
+    assert result.filtered_count == 0
+
+
+def test_run_followup_suggestions_filters_against_schema_context() -> None:
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        _request: LLMChatRequest,
+    ) -> LLMChatResult:
+        return LLMChatResult(
+            content=json.dumps(
+                {
+                    "suggestions": [
+                        "Filter these customers by birth_date",
+                        "Break this down by first name",
+                        "Rank customers by last name",
+                    ]
+                }
+            )
+        )
+
+    context = FollowupSuggestionContext(
+        question="List customers",
+        sql_summary="Selects customers.",
+        columns=["customer_id", "first_name"],
+        row_count=5,
+        schema_tables=customer_schema_tables(),
+    )
+
+    result = run_followup_suggestions(
+        context=context,
+        llm_connection=llm_connection(),
+        settings=Settings(followup_suggestions_llm_enabled=True),
+        send_llm_chat=send_chat,
+    )
+
+    assert result.status == "ok"
+    assert result.filtered_count == 1
+    assert "Filter these customers by birth_date" not in result.suggestions
