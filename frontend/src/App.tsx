@@ -479,6 +479,7 @@ function Dashboard({
         {activeSection === "dashboards" && selectedWorkspace ? (
           <SavedReportDashboardsPanel
             accessToken={authState.accessToken}
+            responseLanguage={selectedWorkspace.response_language}
             workspaceId={selectedWorkspace.id}
           />
         ) : null}
@@ -528,6 +529,7 @@ function Dashboard({
               selectedChatDatabaseConnectionId={chat.selectedChatDatabaseConnection?.id ?? ""}
               selectedChatLlmConnectionId={chat.selectedChatLlmConnection?.id ?? ""}
               selectedChatSession={chat.selectedChatSession}
+              workspaceResponseLanguage={selectedWorkspace?.response_language}
             />
           </>
         ) : null}

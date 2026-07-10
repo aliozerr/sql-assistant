@@ -220,6 +220,8 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
         "limits": {},
         "validation_warnings": ["Visualization planner is disabled."],
         "fallback_reason": "Visualization planner is disabled.",
+        "selection_source": "fallback",
+        "selection_reason": "Visualization planner is disabled.",
         "provider_error_code": None,
         "response_format": None,
     }
@@ -636,6 +638,8 @@ def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
             "Answer synthesis failed; visualization planner was skipped."
         ],
         "fallback_reason": "Answer synthesis failed; visualization planner was skipped.",
+        "selection_source": "fallback",
+        "selection_reason": "Answer synthesis failed; visualization planner was skipped.",
         "provider_error_code": None,
         "response_format": None,
     }
@@ -1294,7 +1298,7 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
         "chart_type": "bar",
         "confidence": 0.8,
         "title": "Revenue by Country",
-        "reason": "Categorical and quantitative fields support comparison.",
+        "reason": "A category compared by a measure reads best as a bar chart.",
         "encoding": {
             "x": {"field": "country", "type": "nominal"},
             "y": {"field": "revenue", "type": "quantitative"},
@@ -1303,6 +1307,8 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
         "limits": {"max_categories": 10},
         "validation_warnings": [],
         "fallback_reason": None,
+        "selection_source": "deterministic",
+        "selection_reason": "Deterministic pre-classifier matched a confident bar shape.",
         "provider_error_code": None,
         "response_format": None,
     }
