@@ -19,6 +19,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { MorphingLoader } from "./MorphingLoader";
 import { ResultExportActions } from "./ResultExportActions";
+import { resolveChartLocale } from "./lib/chartFormat";
+import type { ChartLocale } from "./lib/chartFormat";
 import { formatSqlForDisplay } from "./lib/sqlFormat";
 import type {
   ChatMessage,
@@ -26,6 +28,7 @@ import type {
   ChatSession,
   DatabaseConnection,
   LlmProviderConnection,
+  ResponseLanguage,
 } from "./types";
 
 type PipelineBadgeTone = "neutral" | "success" | "warning" | "danger";
@@ -201,6 +204,7 @@ type ChatSessionShellProps = {
   selectedChatDatabaseConnectionId: string;
   selectedChatLlmConnectionId: string;
   selectedChatSession: ChatSession | null;
+  workspaceResponseLanguage?: ResponseLanguage;
 };
 
 export function ChatSessionShell({
@@ -237,11 +241,16 @@ export function ChatSessionShell({
   selectedChatDatabaseConnectionId,
   selectedChatLlmConnectionId,
   selectedChatSession,
+  workspaceResponseLanguage,
 }: ChatSessionShellProps) {
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const previousMessageCountRef = useRef(0);
   const chatMessageFormRef = useRef<HTMLFormElement | null>(null);
   const [pendingFollowupSuggestion, setPendingFollowupSuggestion] = useState<string | null>(null);
+  const chartLocale = resolveChartLocale(
+    workspaceResponseLanguage,
+    typeof navigator !== "undefined" ? navigator.language : null,
+  );
 
   useEffect(() => {
     const shouldScroll =
@@ -422,7 +431,7 @@ export function ChatSessionShell({
                         <span>{message.role}</span>
                         <PipelineStatusBadges message={message} />
                         <div className="chat-message-content">
-                          <ChatMessageBody message={message} />
+                          <ChatMessageBody chartLocale={chartLocale} message={message} />
                         </div>
                         {message.role === "assistant" ? (
                           <FollowupSuggestionChips
@@ -1271,9 +1280,11 @@ function getPipelineErrors(metadata: Record<string, unknown>): PipelineBadge[] {
 }
 
 function QueryResultDisplay({
+  chartLocale = "en-US",
   result,
   visualization,
 }: {
+  chartLocale?: ChartLocale;
   result: QueryResultPreview;
   visualization: VisualizationPlanPreview | null;
 }): ReactNode {
@@ -1321,7 +1332,11 @@ function QueryResultDisplay({
       </div>
       {selectedView === "chart" && visualization !== null ? (
         <Suspense fallback={<div className="chat-chart-frame loading">Loading chart...</div>}>
-          <LazyVisualizationChart result={result} visualization={visualization} />
+          <LazyVisualizationChart
+            locale={chartLocale}
+            result={result}
+            visualization={visualization}
+          />
         </Suspense>
       ) : (
         <QueryResultTable result={result} />
@@ -1388,15 +1403,25 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
   );
 }
 
+const RENDERABLE_CHART_TYPES = [
+  "metric",
+  "bar",
+  "line",
+  "pie",
+  "donut",
+  "histogram",
+  "area",
+  "stacked_bar",
+  "grouped_bar",
+  "scatter",
+  "combo",
+];
+
 export function canRenderVisualization(
   visualization: VisualizationPlanPreview,
   result: QueryResultPreview,
 ): boolean {
-  if (
-    !["metric", "bar", "line", "pie", "donut", "histogram"].includes(
-      visualization.chartType,
-    )
-  ) {
+  if (!RENDERABLE_CHART_TYPES.includes(visualization.chartType)) {
     return false;
   }
   if (visualization.chartType === "metric") {
@@ -1418,11 +1443,31 @@ export function canRenderVisualization(
   if (visualization.chartType === "histogram") {
     return result.rows.some((row) => numericValue(row[valueField]) !== null);
   }
-  return (
-    categoryField !== null &&
-    result.columns.includes(categoryField) &&
-    result.rows.some((row) => numericValue(row[valueField]) !== null)
-  );
+  if (categoryField === null || !result.columns.includes(categoryField)) {
+    return false;
+  }
+  if (visualization.chartType === "scatter") {
+    return result.rows.some(
+      (row) =>
+        numericValue(row[categoryField]) !== null && numericValue(row[valueField]) !== null,
+    );
+  }
+  if (
+    visualization.chartType === "stacked_bar" ||
+    visualization.chartType === "grouped_bar"
+  ) {
+    const seriesField = visualization.encoding.series?.field ?? null;
+    if (seriesField === null || !result.columns.includes(seriesField)) {
+      return false;
+    }
+  }
+  if (visualization.chartType === "combo") {
+    const secondMeasure = visualization.encoding.y2?.field ?? null;
+    if (secondMeasure === null || !result.columns.includes(secondMeasure)) {
+      return false;
+    }
+  }
+  return result.rows.some((row) => numericValue(row[valueField]) !== null);
 }
 
 export function numericValue(value: unknown): number | null {
@@ -1616,7 +1661,13 @@ function truncateDecimalDisplay(value: string): string {
 // A clarification message renders as a distinct callout, and a policy-denied
 // message renders as a blocked-state callout, instead of the normal answer
 // body; every other message renders through the shared content renderer.
-function ChatMessageBody({ message }: { message: ChatMessage }): ReactNode {
+function ChatMessageBody({
+  chartLocale,
+  message,
+}: {
+  chartLocale: ChartLocale;
+  message: ChatMessage;
+}): ReactNode {
   const clarification =
     message.role === "assistant" ? getClarification(message.metadata) : null;
   if (clarification !== null) {
@@ -1627,7 +1678,7 @@ function ChatMessageBody({ message }: { message: ChatMessage }): ReactNode {
   if (policyDenial !== null) {
     return <PolicyDeniedCallout content={message.content} />;
   }
-  return <>{renderChatMessageContent(message)}</>;
+  return <>{renderChatMessageContent(message, chartLocale)}</>;
 }
 
 function ClarificationCallout({
@@ -1663,7 +1714,10 @@ function PolicyDeniedCallout({ content }: { content: string }): ReactNode {
   );
 }
 
-function renderChatMessageContent(message: ChatMessage): ReactNode[] {
+function renderChatMessageContent(
+  message: ChatMessage,
+  chartLocale: ChartLocale = "en-US",
+): ReactNode[] {
   const execution = getQueryResultPreview(message.metadata);
   if (message.role === "assistant" && execution !== null) {
     const visualization = getVisualizationPlanPreview(message.metadata);
@@ -1674,6 +1728,7 @@ function renderChatMessageContent(message: ChatMessage): ReactNode[] {
     });
     nodes.push(
       <QueryResultDisplay
+        chartLocale={chartLocale}
         key="answer-result"
         result={execution}
         visualization={visualization}

@@ -11,7 +11,9 @@ import {
   listSavedReports,
   runSavedReport,
 } from "./lib/api";
-import type { Dashboard, SavedReport, SavedReportRunResult } from "./types";
+import { resolveChartLocale } from "./lib/chartFormat";
+import type { ChartLocale } from "./lib/chartFormat";
+import type { Dashboard, ResponseLanguage, SavedReport, SavedReportRunResult } from "./types";
 
 const LazyVisualizationChart = lazy(() =>
   import("./ChatVisualizationChart").then((module) => ({ default: module.VisualizationChart })),
@@ -19,6 +21,7 @@ const LazyVisualizationChart = lazy(() =>
 
 type DashboardsPanelProps = {
   accessToken: string;
+  responseLanguage?: ResponseLanguage;
   workspaceId: string;
 };
 
@@ -40,10 +43,12 @@ function errorMessage(error: unknown): string {
 
 function DashboardReportCard({
   accessToken,
+  chartLocale,
   workspaceId,
   report,
 }: {
   accessToken: string;
+  chartLocale: ChartLocale;
   workspaceId: string;
   report: SavedReport;
 }): ReactNode {
@@ -119,7 +124,7 @@ function DashboardReportCard({
         <div className="dashboard-card-body">
           {canChart && showChart && plan ? (
             <Suspense fallback={<div className="dashboard-card-status">Loading chart…</div>}>
-              <LazyVisualizationChart result={preview} visualization={plan} />
+              <LazyVisualizationChart locale={chartLocale} result={preview} visualization={plan} />
             </Suspense>
           ) : (
             <DashboardResultTable result={result} />
@@ -179,8 +184,13 @@ function formatCell(value: unknown): string {
 
 export function SavedReportDashboardsPanel({
   accessToken,
+  responseLanguage,
   workspaceId,
 }: DashboardsPanelProps): ReactNode {
+  const chartLocale = resolveChartLocale(
+    responseLanguage,
+    typeof navigator !== "undefined" ? navigator.language : null,
+  );
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -287,6 +297,7 @@ export function SavedReportDashboardsPanel({
               <DashboardReportCard
                 key={report.id}
                 accessToken={accessToken}
+                chartLocale={chartLocale}
                 workspaceId={workspaceId}
                 report={report}
               />

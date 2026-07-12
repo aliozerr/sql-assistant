@@ -21,16 +21,44 @@ from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 from sql_assistant.prompts import PromptName, render_prompt
 
 VisualizationColumnType = Literal["quantitative", "temporal", "nominal", "boolean", "unknown"]
-VisualizationSuggestionType = Literal["table", "metric", "bar", "line", "pie", "donut", "histogram"]
+VisualizationSuggestionType = Literal[
+    "table",
+    "metric",
+    "bar",
+    "line",
+    "pie",
+    "donut",
+    "histogram",
+    "area",
+    "stacked_bar",
+    "grouped_bar",
+    "scatter",
+    "combo",
+]
 VisualizationPlannerStatus = Literal["chart", "table_only", "not_applicable", "error"]
+VisualizationSelectionSource = Literal["deterministic", "llm", "fallback"]
 VisualizationSortDirection = Literal["ascending", "descending"]
 VisualizationCellValue = str | int | float | bool | None
 
 ALLOWED_VISUALIZATION_STATUSES = {"chart", "table_only", "not_applicable", "error"}
-ALLOWED_VISUALIZATION_CHART_TYPES = {"metric", "bar", "line", "pie", "donut", "histogram"}
+ALLOWED_VISUALIZATION_CHART_TYPES = {
+    "metric",
+    "bar",
+    "line",
+    "pie",
+    "donut",
+    "histogram",
+    "area",
+    "stacked_bar",
+    "grouped_bar",
+    "scatter",
+    "combo",
+}
 TABLE_VISUALIZATION_CHART_TYPE = "table"
-ALLOWED_VISUALIZATION_ENCODING_KEYS = {"x", "y", "series", "category", "value"}
+ALLOWED_VISUALIZATION_ENCODING_KEYS = {"x", "y", "y2", "series", "category", "value"}
 ALLOWED_VISUALIZATION_ENCODING_TYPES = {"nominal", "quantitative", "temporal", "boolean"}
+# Encoding keys that must always resolve to a numeric measure.
+QUANTITATIVE_ENCODING_KEYS = {"y", "y2", "value"}
 ALLOWED_VISUALIZATION_SORT_DIRECTIONS = {"ascending", "descending"}
 MAX_VISUALIZATION_TITLE_LENGTH = 120
 MAX_VISUALIZATION_REASON_LENGTH = 240
@@ -68,35 +96,50 @@ DETAIL_FIELD_TERMS = (
     "postal",
 )
 SHARE_INTENT_TERMS = ("share", "percentage", "percent", "oran", "pay", "yüzde")
-RANKING_INTENT_TERMS = (
-    "top",
-    "highest",
-    "most",
-    "least",
-    "ranking",
-    "sırala",
-    "en çok",
-    "en fazla",
-    "en yüksek",
+# Terms that make a cumulative/running measure over time plausible (area vs line).
+CUMULATIVE_INTENT_TERMS = (
+    "cumulative",
+    "running total",
+    "running",
+    "kümülatif",
+    "birikimli",
 )
-TREND_INTENT_TERMS = ("trend", "over time", "monthly", "daily", "yearly", "aylara", "yıllara")
-HISTOGRAM_INTENT_TERMS = ("distribution", "histogram", "dağılım")
+# Column-name tokens that make a part-of-whole (share) reading plausible.
+PART_OF_WHOLE_FIELD_TERMS = (
+    "share",
+    "percent",
+    "pct",
+    "ratio",
+    "proportion",
+    "oran",
+    "pay",
+    "yüzde",
+)
+PART_OF_WHOLE_DONUT_MAX_CATEGORIES = 6
+# Above this, a single-category bar keeps only the top-N slice and notes it.
+BAR_TOP_N_CARDINALITY = DEFAULT_VISUALIZATION_CATEGORY_LIMIT
+# A very high-cardinality categorical is better read as a table than a bar.
+BAR_TO_TABLE_CARDINALITY = 60
+# A stacked/grouped bar's series (colour) dimension must stay small to read.
+MAX_SERIES_DIMENSION_CARDINALITY = 8
+# Both dimensions of a two-dimension breakdown must stay bounded to read.
+MAX_BREAKDOWN_DIMENSION_CARDINALITY = 24
 DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
     "metric",
     "bar",
     "line",
+    "area",
     "pie",
     "donut",
     "histogram",
+    "scatter",
+    "stacked_bar",
+    "grouped_bar",
+    "combo",
 ]
 VISUALIZATION_PLANNER_SYSTEM_PROMPT = (
     "You are a strict JSON visualization planner. Return exactly one JSON object."
 )
-VISUALIZATION_PLANNER_REPAIR_SYSTEM_PROMPT = (
-    "You repair visualization planner output. Return exactly one valid JSON object."
-)
-VISUALIZATION_PLANNER_INVALID_JSON_FALLBACK = "Planner response was not valid JSON."
-MAX_VISUALIZATION_REPAIR_RESPONSE_LENGTH = 2000
 
 VisualizationPlannerChatSender = Callable[
     [LLMProviderConnection, Settings, LLMChatRequest],
@@ -210,6 +253,8 @@ class VisualizationPlan:
     limits: dict[str, int] = field(default_factory=dict)
     validation_warnings: list[str] = field(default_factory=list)
     fallback_reason: str | None = None
+    selection_source: VisualizationSelectionSource = "deterministic"
+    selection_reason: str | None = None
     usage: LLMUsageMetadata | None = None
     provider_error_code: str | None = None
     response_format: str | None = None
@@ -231,6 +276,8 @@ class VisualizationPlan:
             "limits": self.limits,
             "validation_warnings": self.validation_warnings,
             "fallback_reason": self.fallback_reason,
+            "selection_source": self.selection_source,
+            "selection_reason": self.selection_reason,
             "provider_error_code": self.provider_error_code,
             "response_format": self.response_format,
         }
@@ -309,7 +356,14 @@ def run_visualization_planner(
     settings: Settings,
     send_llm_chat: VisualizationPlannerChatSender = send_chat_request,
 ) -> VisualizationPlan:
-    """Run the optional visualization planner with safe table fallback."""
+    """Select a visualization deterministically first, with the LLM as tie-breaker.
+
+    A deterministic pre-classifier reads the result profile and, when it is
+    confident, owns the decision outright (``selection_source`` = ``deterministic``).
+    Only genuinely ambiguous shapes are handed to the LLM, and then only to pick
+    one chart type from a shortlist whose members share a single encoding, so the
+    backend always owns the validated encoding. Every path degrades to a table.
+    """
 
     profile = profile_query_result(
         columns=context.columns,
@@ -322,118 +376,183 @@ def run_visualization_planner(
     if not settings.visualization_planner_enabled:
         return _fallback_plan("Visualization planner is disabled.")
 
-    backend_plan = _build_backend_visualization_plan(
+    classification = classify_result_visualization(
         question=context.question,
         profile=profile,
     )
-    if backend_plan is not None:
-        return backend_plan
+    if classification.decision == "table":
+        return _classified_table_plan(classification)
+    if classification.decision == "chart":
+        return _plan_from_classification(
+            classification,
+            selection_source="deterministic",
+            selection_reason=(
+                "Deterministic pre-classifier matched a confident "
+                f"{classification.chart_type} shape."
+            ),
+        )
 
+    # Ambiguous: the shortlisted chart types share one encoding, so the LLM only
+    # breaks the tie on chart_type; the backend still owns the validated encoding.
     if not settings.visualization_planner_llm_enabled:
-        return _table_only_plan("Visualization LLM planner is disabled.")
+        return _plan_from_classification(
+            classification,
+            selection_source="deterministic",
+            selection_reason=(
+                f"Ambiguous {'/'.join(classification.shortlist)} shape; used the "
+                f"deterministic default '{classification.chart_type}' "
+                "(LLM tie-breaker disabled)."
+            ),
+        )
+    return _resolve_ambiguous_with_llm(
+        classification=classification,
+        context=context,
+        profile=profile,
+        llm_connection=llm_connection,
+        settings=settings,
+        send_llm_chat=send_llm_chat,
+    )
 
-    allowed_chart_types = DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES
+
+def _resolve_ambiguous_with_llm(
+    *,
+    classification: VisualizationClassification,
+    context: VisualizationPlannerContext,
+    profile: VisualizationResultProfile,
+    llm_connection: LLMProviderConnection,
+    settings: Settings,
+    send_llm_chat: VisualizationPlannerChatSender,
+) -> VisualizationPlan:
+    """Ask the LLM to break the tie on chart type; keep the backend encoding."""
+
+    shortlist = list(classification.shortlist)
     prompt = render_visualization_planner_prompt(
         question=context.question,
         sql_summary=context.sql_summary,
         profile=profile,
-        allowed_chart_types=allowed_chart_types,
+        allowed_chart_types=shortlist,
     )
     try:
-        planner_provider_response = _send_visualization_planner_request(
+        provider_response = _send_visualization_planner_request(
             llm_connection=llm_connection,
             settings=settings,
             prompt=prompt,
             send_llm_chat=send_llm_chat,
         )
     except LLMClientError as error:
-        return _fallback_plan(
-            _visualization_provider_error_reason(error),
+        return _plan_from_classification(
+            classification,
+            selection_source="fallback",
+            selection_reason=(
+                "LLM tie-breaker failed "
+                f"({_visualization_provider_error_reason(error)}); kept the "
+                f"deterministic default '{classification.chart_type}'."
+            ),
             provider_error_code=_visualization_provider_error_code(error),
         )
-    if planner_provider_response is None:
-        return _fallback_plan("Visualization planner provider request failed.")
-
-    planner_response = planner_provider_response.result
-    planner_response_format = planner_provider_response.response_format
-    plan = parse_visualization_planner_response(
-        planner_response.content,
-        profile=profile,
-        allowed_chart_types=allowed_chart_types,
-    )
-    if plan.fallback_reason is None:
-        return replace(
-            plan,
-            usage=planner_response.usage,
-            response_format=planner_response_format,
+    if provider_response is None:
+        return _plan_from_classification(
+            classification,
+            selection_source="fallback",
+            selection_reason=(
+                "LLM tie-breaker request failed; kept the deterministic default "
+                f"'{classification.chart_type}'."
+            ),
+            provider_error_code="provider_request_failed",
         )
+
+    chosen_type = _extract_chart_type_choice(provider_response.result.content, shortlist)
+    if chosen_type is None:
+        return _plan_from_classification(
+            classification,
+            selection_source="fallback",
+            selection_reason=(
+                "LLM tie-breaker returned no shortlisted chart type; kept the "
+                f"deterministic default '{classification.chart_type}'."
+            ),
+            usage=provider_response.result.usage,
+            response_format=provider_response.response_format,
+            provider_error_code="contract_validation_failed",
+        )
+    return _plan_from_classification(
+        replace(classification, chart_type=chosen_type),
+        selection_source="llm",
+        selection_reason=(
+            f"LLM tie-breaker chose '{chosen_type}' among {', '.join(shortlist)}."
+        ),
+        usage=provider_response.result.usage,
+        response_format=provider_response.response_format,
+    )
+
+
+def _extract_chart_type_choice(
+    response_text: str,
+    shortlist: Sequence[VisualizationSuggestionType],
+) -> VisualizationSuggestionType | None:
+    """Read a shortlisted ``chart_type`` from a planner JSON response, if present."""
 
     try:
-        repaired_response = _send_visualization_planner_repair_request(
-            llm_connection=llm_connection,
-            settings=settings,
-            prompt=prompt,
-            invalid_response=planner_response.content,
-            send_llm_chat=send_llm_chat,
-        )
-    except LLMClientError:
-        return replace(
-            plan,
-            usage=planner_response.usage,
-            provider_error_code=_visualization_fallback_error_code(plan.fallback_reason),
-            response_format=planner_response_format,
-        )
-    if repaired_response is None:
-        return replace(
-            plan,
-            usage=planner_response.usage,
-            provider_error_code=_visualization_fallback_error_code(plan.fallback_reason),
-            response_format=planner_response_format,
-        )
-
-    repaired_plan = parse_visualization_planner_response(
-        repaired_response.content,
-        profile=profile,
-        allowed_chart_types=allowed_chart_types,
-    )
-    if repaired_plan.fallback_reason is not None:
-        return replace(
-            plan,
-            usage=_combine_usage(planner_response.usage, repaired_response.usage),
-            provider_error_code=_visualization_fallback_error_code(plan.fallback_reason),
-            response_format=planner_response_format,
-        )
-    return replace(
-        repaired_plan,
-        usage=_combine_usage(planner_response.usage, repaired_response.usage),
-        response_format="json",
-    )
+        payload = json.loads(_extract_json_object_text(response_text))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    chart_type = payload.get("chart_type")
+    if not isinstance(chart_type, str):
+        return None
+    for candidate in shortlist:
+        if candidate == chart_type:
+            return candidate
+    return None
 
 
-def _build_backend_visualization_plan(
+def _plan_from_classification(
+    classification: VisualizationClassification,
     *,
-    question: str,
-    profile: VisualizationResultProfile,
-) -> VisualizationPlan | None:
-    """Build a valid chart contract without relying on provider JSON discipline."""
+    selection_source: VisualizationSelectionSource,
+    selection_reason: str,
+    usage: LLMUsageMetadata | None = None,
+    response_format: str | None = None,
+    provider_error_code: str | None = None,
+) -> VisualizationPlan:
+    """Build a chart plan from a classifier decision with a recorded source."""
 
-    if profile.row_count == 0 or not profile.columns:
-        return _table_only_plan("Empty or columnless results should stay as a table.")
-    if _is_detail_or_list_result(question, profile):
-        return _table_only_plan("Detail/list-style results should stay as a table.")
+    return VisualizationPlan(
+        status="chart",
+        chart_type=classification.chart_type,
+        confidence=round(float(classification.confidence), 4),
+        title=_chart_title(classification.chart_type, classification.encoding),
+        reason=classification.reason,
+        encoding=classification.encoding,
+        sort=classification.sort,
+        limits=classification.limits,
+        validation_warnings=[],
+        fallback_reason=None,
+        selection_source=selection_source,
+        selection_reason=selection_reason,
+        usage=usage,
+        response_format=response_format,
+        provider_error_code=provider_error_code,
+    )
 
-    chart_suggestions = [
-        suggestion
-        for suggestion in profile.suggestions
-        if suggestion.chart_type != TABLE_VISUALIZATION_CHART_TYPE
-    ]
-    if not chart_suggestions:
-        return _table_only_plan("No reliable chart shape was detected.")
 
-    selected = _select_backend_chart_suggestion(question, chart_suggestions)
-    if selected is None:
-        return _table_only_plan("No reliable chart shape was detected.")
-    return _plan_from_backend_suggestion(selected, profile=profile)
+def _classified_table_plan(classification: VisualizationClassification) -> VisualizationPlan:
+    """Build a deterministic table-only plan from a classifier decision."""
+
+    return VisualizationPlan(
+        status="table_only",
+        chart_type="table",
+        confidence=round(float(classification.confidence), 4),
+        title="Result table",
+        reason=classification.reason,
+        encoding={},
+        sort=None,
+        limits={},
+        validation_warnings=[],
+        fallback_reason=None,
+        selection_source="deterministic",
+        selection_reason=classification.reason,
+    )
 
 
 def _is_detail_or_list_result(question: str, profile: VisualizationResultProfile) -> bool:
@@ -465,132 +584,374 @@ def _is_detail_or_list_result(question: str, profile: VisualizationResultProfile
     return False
 
 
-def _select_backend_chart_suggestion(
-    question: str,
-    suggestions: list[VisualizationSuggestion],
-) -> VisualizationSuggestion | None:
-    lowered_question = question.casefold()
-    chart_priority: list[str] = []
-    if any(term in lowered_question for term in TREND_INTENT_TERMS):
-        chart_priority.append("line")
-    if any(term in lowered_question for term in SHARE_INTENT_TERMS):
-        chart_priority.extend(["donut", "pie"])
-    if any(term in lowered_question for term in HISTOGRAM_INTENT_TERMS):
-        chart_priority.append("histogram")
-    if any(term in lowered_question for term in RANKING_INTENT_TERMS):
-        chart_priority.append("bar")
-    chart_priority.extend(["metric", "line", "bar", "donut", "histogram"])
+@dataclass(frozen=True)
+class VisualizationClassification:
+    """Deterministic pre-classification of a bounded result profile.
 
-    for chart_type in chart_priority:
-        for suggestion in suggestions:
-            if suggestion.chart_type == chart_type:
-                return suggestion
-    return suggestions[0] if suggestions else None
+    ``decision`` is one of ``chart`` (confident, backend owns everything),
+    ``table`` (confident non-chart), or ``ambiguous`` (the LLM picks one type
+    from ``shortlist`` — whose members share this single ``encoding``).
+    """
+
+    decision: Literal["chart", "table", "ambiguous"]
+    chart_type: VisualizationSuggestionType
+    encoding: dict[str, VisualizationEncodingField] = field(default_factory=dict)
+    confidence: float = 0.85
+    reason: str = ""
+    shortlist: tuple[VisualizationSuggestionType, ...] = ()
+    sort: VisualizationSort | None = None
+    limits: dict[str, int] = field(default_factory=dict)
 
 
-def _plan_from_backend_suggestion(
-    suggestion: VisualizationSuggestion,
+def classify_result_visualization(
     *,
+    question: str,
     profile: VisualizationResultProfile,
-) -> VisualizationPlan:
-    chart_type = suggestion.chart_type
-    encoding = _encoding_from_suggestion(suggestion, profile=profile)
-    if not encoding:
-        return _table_only_plan("Backend chart contract could not be built safely.")
-    return VisualizationPlan(
-        status="chart",
+) -> VisualizationClassification:
+    """Classify a result profile into a confident or ambiguous chart decision.
+
+    The rules are ordered so the most specific, least ambiguous shapes win first.
+    Only the two-dimension breakdown (stacked vs grouped bar) is left ambiguous —
+    both members share one encoding, so the LLM only has to pick a chart type.
+    """
+
+    if profile.row_count == 0 or not profile.columns:
+        return _table_classification("Empty or columnless results should stay as a table.")
+    if _is_detail_or_list_result(question, profile):
+        return _table_classification("Detail/list-style results should stay as a table.")
+
+    lowered_question = question.casefold()
+    numerics = [column for column in profile.columns if column.inferred_type == "quantitative"]
+    temporals = [column for column in profile.columns if column.inferred_type == "temporal"]
+    categoricals = [
+        column for column in profile.columns if column.inferred_type in {"nominal", "boolean"}
+    ]
+    dimensions = _genuine_dimensions(categoricals)
+
+    # 1. One row of a few measures is a KPI, not a chart.
+    if profile.row_count == 1 and 1 <= len(numerics) <= 3:
+        return _chart_classification(
+            "metric",
+            {"value": _encoding_field(numerics[0], force_type="quantitative")},
+            confidence=0.9,
+            reason="A single row of one to three measures reads best as KPI metrics.",
+        )
+
+    # 2. A measure over a time axis is a trend (area when it is cumulative).
+    if temporals and numerics:
+        encoding: dict[str, VisualizationEncodingField] = {
+            "x": _encoding_field(temporals[0], force_type="temporal"),
+            "y": _encoding_field(numerics[0], force_type="quantitative"),
+        }
+        series = _small_series_dimension(dimensions, profile)
+        if series is not None:
+            encoding["series"] = _encoding_field(series)
+        if _cumulative_semantics(lowered_question, numerics[0]):
+            return _chart_classification(
+                "area",
+                encoding,
+                confidence=0.8,
+                reason="A cumulative measure over time reads best as an area chart.",
+            )
+        return _chart_classification(
+            "line",
+            encoding,
+            confidence=0.85,
+            reason="A measure over a time axis reads best as a line chart.",
+        )
+
+    # 3. A lone quantitative column is a distribution.
+    if len(profile.columns) == 1 and numerics and profile.row_count > 1:
+        return _chart_classification(
+            "histogram",
+            {"value": _encoding_field(numerics[0], force_type="quantitative")},
+            confidence=0.7,
+            reason="A single quantitative column reads best as a distribution.",
+        )
+
+    # 4. Two independent measures (no grouping dimension) is a correlation.
+    if len(numerics) == 2 and not dimensions and not temporals and profile.row_count > 1:
+        return _chart_classification(
+            "scatter",
+            {
+                "x": _encoding_field(numerics[0], force_type="quantitative"),
+                "y": _encoding_field(numerics[1], force_type="quantitative"),
+            },
+            confidence=0.75,
+            reason="Two independent measures read best as a scatter plot.",
+        )
+
+    # 5. Two dimensions x one measure -> stacked vs grouped bar (the ambiguous case).
+    if len(dimensions) == 2 and numerics and profile.row_count > 1:
+        breakdown = _breakdown_encoding(dimensions, numerics[0], profile)
+        if breakdown is not None:
+            encoding, base_reason = breakdown
+            default_type: VisualizationSuggestionType = (
+                "stacked_bar"
+                if _part_of_whole_plausible(lowered_question, numerics)
+                else "grouped_bar"
+            )
+            return VisualizationClassification(
+                decision="ambiguous",
+                chart_type=default_type,
+                encoding=encoding,
+                confidence=0.6,
+                reason=base_reason,
+                shortlist=("grouped_bar", "stacked_bar"),
+                limits={"max_categories": DEFAULT_VISUALIZATION_CATEGORY_LIMIT},
+            )
+
+    # 6. One category compared by a measure -> share chart or bar.
+    category = _primary_category(dimensions)
+    if category is not None and numerics and profile.row_count > 1:
+        measure = numerics[0]
+        distinct_categories = _estimated_cardinality(category, profile)
+        if (
+            len(numerics) == 1
+            and distinct_categories <= PART_OF_WHOLE_DONUT_MAX_CATEGORIES
+            and _part_of_whole_plausible(lowered_question, numerics)
+        ):
+            share_type: VisualizationSuggestionType = (
+                "pie" if "pie" in lowered_question else "donut"
+            )
+            return _chart_classification(
+                share_type,
+                {
+                    "category": _encoding_field(category),
+                    "value": _encoding_field(measure, force_type="quantitative"),
+                },
+                confidence=0.7,
+                reason="A small set of parts of a whole reads best as a share chart.",
+                sort=VisualizationSort(field=measure.name, direction="descending"),
+                limits={"max_categories": PART_OF_WHOLE_DONUT_MAX_CATEGORIES},
+            )
+        if distinct_categories > BAR_TO_TABLE_CARDINALITY:
+            return _table_classification(
+                "Too many categories to chart clearly; a table is safer."
+            )
+        if len(numerics) >= 2:
+            reason = (
+                "Multiple measures on one axis would mislead; charting the primary "
+                f"measure '{measure.name}' as a bar."
+            )
+        elif distinct_categories > BAR_TOP_N_CARDINALITY:
+            reason = (
+                f"High-cardinality category; charting the top {BAR_TOP_N_CARDINALITY} "
+                "by the measure as a bar."
+            )
+        else:
+            reason = "A category compared by a measure reads best as a bar chart."
+        return _chart_classification(
+            "bar",
+            {
+                "x": _encoding_field(category),
+                "y": _encoding_field(measure, force_type="quantitative"),
+            },
+            confidence=0.8,
+            reason=reason,
+            sort=VisualizationSort(field=measure.name, direction="descending"),
+            limits={"max_categories": BAR_TOP_N_CARDINALITY},
+        )
+
+    return _table_classification("No reliable chart shape was detected.")
+
+
+def _chart_classification(
+    chart_type: VisualizationSuggestionType,
+    encoding: dict[str, VisualizationEncodingField],
+    *,
+    confidence: float,
+    reason: str,
+    sort: VisualizationSort | None = None,
+    limits: dict[str, int] | None = None,
+) -> VisualizationClassification:
+    """Build a confident chart classification."""
+
+    return VisualizationClassification(
+        decision="chart",
         chart_type=chart_type,
-        confidence=round(float(suggestion.confidence), 4),
-        title=_backend_chart_title(chart_type, encoding),
-        reason=suggestion.reason,
         encoding=encoding,
-        sort=_backend_sort(chart_type, encoding),
-        limits={"max_categories": DEFAULT_VISUALIZATION_CATEGORY_LIMIT}
-        if chart_type in {"bar", "pie", "donut"}
-        else {},
-        validation_warnings=[],
-        fallback_reason=None,
+        confidence=confidence,
+        reason=reason,
+        sort=sort,
+        limits=limits or {},
     )
 
 
-def _encoding_from_suggestion(
-    suggestion: VisualizationSuggestion,
+def _table_classification(reason: str) -> VisualizationClassification:
+    """Build a confident table classification."""
+
+    return VisualizationClassification(
+        decision="table",
+        chart_type="table",
+        confidence=0.85,
+        reason=reason,
+    )
+
+
+def _encoding_field(
+    column: VisualizationColumnProfile,
     *,
+    force_type: VisualizationColumnType | None = None,
+) -> VisualizationEncodingField:
+    """Build an encoding field, optionally forcing the renderer's treatment."""
+
+    return VisualizationEncodingField(field=column.name, type=force_type or column.inferred_type)
+
+
+def _has_field_token(name: str, tokens: tuple[str, ...]) -> bool:
+    """Return whether a column name contains any of the given tokens."""
+
+    lowered = name.casefold()
+    return any(token in lowered for token in tokens)
+
+
+def _genuine_dimensions(
+    categoricals: list[VisualizationColumnProfile],
+) -> list[VisualizationColumnProfile]:
+    """Collapse an id + its label (one entity) into a single grouping dimension.
+
+    ``customerid`` + ``companyname`` describe one entity, not two independent
+    dimensions, so they must not be read as a two-dimension breakdown.
+    """
+
+    identifiers = [column for column in categoricals if _has_field_token(column.name, ("id",))]
+    labels = [
+        column
+        for column in categoricals
+        if _has_field_token(column.name, ("name", "title", "label", "company"))
+    ]
+    if len(categoricals) == 2 and identifiers and labels:
+        return [labels[0]]
+    return categoricals
+
+
+def _primary_category(
+    dimensions: list[VisualizationColumnProfile],
+) -> VisualizationColumnProfile | None:
+    """Return the leading grouping dimension, if any."""
+
+    return dimensions[0] if dimensions else None
+
+
+def _estimated_cardinality(
+    column: VisualizationColumnProfile,
     profile: VisualizationResultProfile,
-) -> dict[str, VisualizationEncodingField]:
-    columns = _canonical_profile_columns(profile)
-    column_types: dict[str, VisualizationColumnType] = {
-        column.name.casefold(): column.inferred_type
-        for column in profile.columns
+) -> int:
+    """Estimate a column's true cardinality beyond the bounded sample rows.
+
+    The planner profiles only a handful of sample rows, so ``distinct_count``
+    saturates at the sample size. When every sampled value was distinct, the
+    full result (one row per group in aggregates) is the better estimate.
+    """
+
+    sampled_rows = len(profile.sample_rows)
+    if sampled_rows > 0 and column.distinct_count >= sampled_rows:
+        return max(column.distinct_count, profile.row_count)
+    return column.distinct_count
+
+
+def _small_series_dimension(
+    dimensions: list[VisualizationColumnProfile],
+    profile: VisualizationResultProfile,
+) -> VisualizationColumnProfile | None:
+    """Return a low-cardinality dimension usable as a colour series, if any."""
+
+    for column in dimensions:
+        if _estimated_cardinality(column, profile) <= MAX_SERIES_DIMENSION_CARDINALITY:
+            return column
+    return None
+
+
+def _breakdown_encoding(
+    dimensions: list[VisualizationColumnProfile],
+    measure: VisualizationColumnProfile,
+    profile: VisualizationResultProfile,
+) -> tuple[dict[str, VisualizationEncodingField], str] | None:
+    """Build the shared encoding for a two-dimension bar breakdown, if readable."""
+
+    ordered = sorted(
+        dimensions,
+        key=lambda column: _estimated_cardinality(column, profile),
+        reverse=True,
+    )
+    x_dimension, series_dimension = ordered[0], ordered[1]
+    if _estimated_cardinality(series_dimension, profile) > MAX_SERIES_DIMENSION_CARDINALITY:
+        return None
+    if _estimated_cardinality(x_dimension, profile) > MAX_BREAKDOWN_DIMENSION_CARDINALITY:
+        return None
+    encoding = {
+        "x": _encoding_field(x_dimension),
+        "y": _encoding_field(measure, force_type="quantitative"),
+        "series": _encoding_field(series_dimension),
     }
-
-    def field(name: str | None) -> VisualizationEncodingField | None:
-        if not name:
-            return None
-        canonical = columns.get(name.casefold())
-        if canonical is None:
-            return None
-        inferred_type = column_types.get(canonical.casefold(), "unknown")
-        return VisualizationEncodingField(field=canonical, type=inferred_type)
-
-    chart_type = suggestion.chart_type
-    if chart_type in {"bar", "line"}:
-        x = field(suggestion.fields.get("x"))
-        y = field(suggestion.fields.get("y"))
-        if x is None or y is None:
-            return {}
-        return {
-            "x": x,
-            "y": VisualizationEncodingField(field=y.field, type="quantitative"),
-        }
-    if chart_type in {"pie", "donut"}:
-        category = field(suggestion.fields.get("category"))
-        value = field(suggestion.fields.get("value"))
-        if category is None or value is None:
-            return {}
-        return {
-            "category": category,
-            "value": VisualizationEncodingField(field=value.field, type="quantitative"),
-        }
-    if chart_type == "histogram":
-        value = field(suggestion.fields.get("value"))
-        if value is None:
-            return {}
-        return {"value": VisualizationEncodingField(field=value.field, type="quantitative")}
-    if chart_type == "metric":
-        value_field = (suggestion.fields.get("values") or "").split(",")[0].strip()
-        value = field(value_field)
-        if value is None:
-            return {}
-        return {"value": VisualizationEncodingField(field=value.field, type="quantitative")}
-    return {}
+    reason = (
+        f"A measure split across {x_dimension.name} and {series_dimension.name} "
+        "reads best as a multi-series bar."
+    )
+    return encoding, reason
 
 
-def _backend_sort(
-    chart_type: VisualizationSuggestionType,
-    encoding: dict[str, VisualizationEncodingField],
-) -> VisualizationSort | None:
-    if chart_type not in {"bar", "pie", "donut"}:
-        return None
-    measure = encoding.get("y") or encoding.get("value")
-    if measure is None:
-        return None
-    return VisualizationSort(field=measure.field, direction="descending")
+def _cumulative_semantics(
+    lowered_question: str,
+    measure: VisualizationColumnProfile,
+) -> bool:
+    """Return whether a temporal measure reads as a cumulative running total."""
+
+    if any(term in lowered_question for term in CUMULATIVE_INTENT_TERMS):
+        return True
+    return _has_field_token(
+        measure.name, ("cumulative", "running", "cumul", "kümülatif", "birikimli")
+    )
 
 
-def _backend_chart_title(
+def _part_of_whole_plausible(
+    lowered_question: str,
+    numerics: list[VisualizationColumnProfile],
+) -> bool:
+    """Return whether a part-of-whole (share) reading is plausible for the result."""
+
+    if any(term in lowered_question for term in SHARE_INTENT_TERMS):
+        return True
+    return len(numerics) == 1 and _has_field_token(numerics[0].name, PART_OF_WHOLE_FIELD_TERMS)
+
+
+def _chart_title(
     chart_type: VisualizationSuggestionType,
     encoding: dict[str, VisualizationEncodingField],
 ) -> str:
+    """Build a short, neutral chart title from the encoding fields."""
+
     if chart_type == "metric":
         value = encoding.get("value")
         return _title_case_field(value.field if value else "Metric")
     if chart_type == "histogram":
         value = encoding.get("value")
         return f"{_title_case_field(value.field if value else 'Value')} Distribution"
+    if chart_type == "scatter":
+        x = encoding.get("x")
+        y = encoding.get("y")
+        if x is not None and y is not None:
+            return f"{_title_case_field(y.field)} vs {_title_case_field(x.field)}"
+        return "Scatter plot"
+    if chart_type == "combo":
+        x = encoding.get("x")
+        y = encoding.get("y")
+        y2 = encoding.get("y2")
+        if x is not None and y is not None and y2 is not None:
+            return (
+                f"{_title_case_field(y.field)} and {_title_case_field(y2.field)} "
+                f"by {_title_case_field(x.field)}"
+            )
     category = encoding.get("x") or encoding.get("category")
     measure = encoding.get("y") or encoding.get("value")
+    series = encoding.get("series")
     if category is not None and measure is not None:
+        if chart_type in {"stacked_bar", "grouped_bar"} and series is not None:
+            return (
+                f"{_title_case_field(measure.field)} by {_title_case_field(category.field)} "
+                f"and {_title_case_field(series.field)}"
+            )
         return f"{_title_case_field(measure.field)} by {_title_case_field(category.field)}"
     return "Result chart"
 
@@ -653,50 +1014,6 @@ def _send_visualization_planner_request(
     return None
 
 
-def _send_visualization_planner_repair_request(
-    *,
-    llm_connection: LLMProviderConnection,
-    settings: Settings,
-    prompt: str,
-    invalid_response: str,
-    send_llm_chat: VisualizationPlannerChatSender,
-) -> LLMChatResult | None:
-    """Retry invalid planner output once with a targeted JSON repair prompt."""
-
-    max_tokens = min(
-        settings.visualization_planner_max_tokens,
-        MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
-    )
-    repair_prompt = (
-        "The previous visualization planner response was invalid or failed "
-        "the chart contract.\n"
-        "Return exactly one minified JSON object that satisfies the original task.\n"
-        "Do not include markdown, prose, comments, or code fences.\n\n"
-        "Original task:\n"
-        f"{prompt}\n\n"
-        "Invalid response excerpt:\n"
-        f"{_bounded_text(invalid_response, MAX_VISUALIZATION_REPAIR_RESPONSE_LENGTH)}"
-    )
-    messages = [
-        LLMMessage(role="system", content=VISUALIZATION_PLANNER_REPAIR_SYSTEM_PROMPT),
-        LLMMessage(role="user", content=repair_prompt),
-    ]
-    return send_llm_chat(
-        llm_connection,
-        settings,
-        LLMChatRequest(
-            model="",
-            messages=messages,
-            temperature=0,
-            response_format="json",
-            max_tokens=max_tokens,
-            timeout_seconds=settings.visualization_planner_timeout_seconds,
-            seed=settings.llm_request_seed,
-            top_p=settings.llm_request_top_p,
-        ),
-    )
-
-
 def _should_retry_visualization_provider_error(error: LLMClientError) -> bool:
     message = str(error)
     return not any(
@@ -740,35 +1057,26 @@ def _visualization_provider_error_code(error: LLMClientError) -> str:
     return "provider_request_failed"
 
 
-def _visualization_fallback_error_code(reason: str | None) -> str | None:
-    """Map planner validation fallbacks into stable trace codes."""
-
-    if reason is None:
-        return None
-    if reason == VISUALIZATION_PLANNER_INVALID_JSON_FALLBACK:
-        return "json_parse_failed"
-    if reason.startswith("Planner response"):
-        return "contract_validation_failed"
-    return "planner_validation_failed"
-
-
 def render_visualization_planner_prompt(
     *,
     question: str,
     sql_summary: str,
     profile: VisualizationResultProfile,
-    allowed_chart_types: list[str] | None = None,
+    allowed_chart_types: Sequence[str] | None = None,
 ) -> str:
     """Render the visualization planner prompt with the deterministic profile."""
 
+    resolved_chart_types = (
+        list(allowed_chart_types)
+        if allowed_chart_types
+        else DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES
+    )
     return render_prompt(
         PromptName.VISUALIZATION_PLANNER,
         {
             "question": question,
             "sql_summary": sql_summary,
-            "allowed_chart_types": _json_dump(
-                allowed_chart_types or DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES
-            ),
+            "allowed_chart_types": _json_dump(resolved_chart_types),
             "result_profile": _json_dump(profile.to_dict()),
         },
     )
@@ -811,6 +1119,8 @@ def parse_visualization_planner_response(
         limits=_parse_limits(payload["limits"]),
         validation_warnings=[],
         fallback_reason=None,
+        selection_source="llm",
+        selection_reason="Validated LLM planner response.",
     )
 
 
@@ -1109,7 +1419,7 @@ def _validate_encoding(
         field_type = encoding_value["type"]
         if field_type not in ALLOWED_VISUALIZATION_ENCODING_TYPES:
             return "Planner response included an unsupported encoding type."
-        if key in {"y", "value"} and field_type != "quantitative":
+        if key in QUANTITATIVE_ENCODING_KEYS and field_type != "quantitative":
             return "Planner response measure encodings must be quantitative."
 
     return None
@@ -1123,13 +1433,18 @@ def _validate_chart_encoding_requirements(payload: dict[str, object]) -> str | N
     if not isinstance(chart_type, str) or not isinstance(encoding, dict):
         return "Planner response chart encoding could not be validated."
 
-    required_keys_by_chart_type = {
+    required_keys_by_chart_type: dict[str, set[str]] = {
         "metric": {"value"},
         "bar": {"x", "y"},
         "line": {"x", "y"},
+        "area": {"x", "y"},
         "pie": {"category", "value"},
         "donut": {"category", "value"},
         "histogram": {"value"},
+        "scatter": {"x", "y"},
+        "stacked_bar": {"x", "y", "series"},
+        "grouped_bar": {"x", "y", "series"},
+        "combo": {"x", "y", "y2"},
     }
     required_keys = required_keys_by_chart_type.get(chart_type, set())
     missing_keys = sorted(required_keys - set(encoding))
@@ -1138,6 +1453,11 @@ def _validate_chart_encoding_requirements(payload: dict[str, object]) -> str | N
             "Planner response encoding was missing required keys for "
             f"{chart_type}: {', '.join(missing_keys)}."
         )
+    # A scatter's x axis is a measure too, not a category.
+    if chart_type == "scatter":
+        x_encoding = encoding.get("x")
+        if not isinstance(x_encoding, dict) or x_encoding.get("type") != "quantitative":
+            return "Planner response scatter x encoding must be quantitative."
     if "series" in encoding:
         series = encoding["series"]
         if not isinstance(series, dict) or series.get("type") not in {"nominal", "boolean"}:
@@ -1256,44 +1576,10 @@ def _fallback_plan(
         limits={},
         validation_warnings=[reason],
         fallback_reason=reason,
+        selection_source="fallback",
+        selection_reason=reason,
         provider_error_code=provider_error_code,
     )
-
-
-def _table_only_plan(reason: str) -> VisualizationPlan:
-    return VisualizationPlan(
-        status="table_only",
-        chart_type="table",
-        confidence=0.85,
-        title="Result table",
-        reason=reason,
-        encoding={},
-        sort=None,
-        limits={},
-        validation_warnings=[],
-        fallback_reason=None,
-    )
-
-
-def _combine_usage(
-    first: LLMUsageMetadata | None,
-    second: LLMUsageMetadata | None,
-) -> LLMUsageMetadata | None:
-    if first is None:
-        return second
-    if second is None:
-        return first
-    return LLMUsageMetadata(
-        input_tokens=_sum_optional_tokens(first.input_tokens, second.input_tokens),
-        output_tokens=_sum_optional_tokens(first.output_tokens, second.output_tokens),
-        total_tokens=_sum_optional_tokens(first.total_tokens, second.total_tokens),
-    )
-
-
-def _sum_optional_tokens(first: int | None, second: int | None) -> int | None:
-    if first is None and second is None:
-        return None
-    return (first or 0) + (second or 0)
 
 
 def _bounded_text(value: str, max_length: int) -> str:

@@ -14,6 +14,7 @@ from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 from sql_assistant.platform.query.visualization_service import (
     VisualizationPlannerContext,
     VisualizationResultProfile,
+    classify_result_visualization,
     parse_visualization_planner_response,
     profile_query_result,
     render_visualization_planner_prompt,
@@ -784,3 +785,639 @@ def test_run_visualization_planner_builds_backend_histogram_for_distribution_que
 
     assert plan.status == "chart"
     assert plan.chart_type == "histogram"
+
+
+def classifier_settings(*, llm_enabled: bool = False) -> Settings:
+    return Settings(
+        visualization_planner_enabled=True,
+        visualization_planner_llm_enabled=llm_enabled,
+    )
+
+
+def test_classifier_picks_line_for_temporal_and_numeric() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Sipariş sayısını aylara göre göster",
+            sql_summary="Order count by month.",
+            columns=["month", "order_count"],
+            rows=[
+                {"month": "2026-01-01", "order_count": 10},
+                {"month": "2026-02-01", "order_count": 12},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "line"
+    assert plan.encoding["x"].field == "month"
+    assert plan.encoding["x"].type == "temporal"
+    assert plan.encoding["y"].field == "order_count"
+    assert plan.selection_source == "deterministic"
+    assert plan.to_dict()["selection_source"] == "deterministic"
+
+
+def test_classifier_picks_area_for_cumulative_measure_over_time() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show the cumulative revenue over time",
+            sql_summary="Running revenue total by month.",
+            columns=["month", "revenue"],
+            rows=[
+                {"month": "2026-01-01", "revenue": 100},
+                {"month": "2026-02-01", "revenue": 250},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "area"
+    assert plan.selection_source == "deterministic"
+
+
+def test_classifier_picks_area_for_running_total_column_name() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Aylık ciroyu göster",
+            sql_summary="Monthly running revenue.",
+            columns=["month", "running_revenue"],
+            rows=[
+                {"month": "2026-01-01", "running_revenue": 100},
+                {"month": "2026-02-01", "running_revenue": 250},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.chart_type == "area"
+
+
+def test_classifier_picks_metric_for_single_row_single_numeric() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Toplam ciro nedir?",
+            sql_summary="Total revenue.",
+            columns=["total_revenue"],
+            rows=[{"total_revenue": 2500.5}],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "metric"
+    assert plan.encoding["value"].field == "total_revenue"
+    assert plan.selection_source == "deterministic"
+
+
+def test_classifier_prefers_bar_over_donut_without_share_semantics() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show revenue by category",
+            sql_summary="Revenue grouped by category.",
+            columns=["category", "revenue"],
+            rows=[
+                {"category": "A", "revenue": 120},
+                {"category": "B", "revenue": 90},
+                {"category": "C", "revenue": 60},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.chart_type == "bar"
+    assert plan.selection_source == "deterministic"
+    assert plan.sort is not None
+    assert plan.sort.direction == "descending"
+
+
+def test_classifier_picks_donut_for_share_column_name() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Kategorilere göre ciro",
+            sql_summary="Revenue share by category.",
+            columns=["category", "revenue_share"],
+            rows=[
+                {"category": "A", "revenue_share": 60},
+                {"category": "B", "revenue_share": 40},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.chart_type == "donut"
+    assert plan.limits == {"max_categories": 6}
+
+
+def test_classifier_honours_explicit_pie_request() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show the revenue share by category as a pie chart",
+            sql_summary="Revenue share by category.",
+            columns=["category", "revenue"],
+            rows=[
+                {"category": "A", "revenue": 60},
+                {"category": "B", "revenue": 40},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.chart_type == "pie"
+
+
+def test_classifier_keeps_many_category_share_as_bar() -> None:
+    rows = [{"category": f"C{index}", "revenue": 100 - index} for index in range(8)]
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show the revenue share by category",
+            sql_summary="Revenue share by category.",
+            columns=["category", "revenue"],
+            rows=rows,
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.chart_type == "bar"
+
+
+def test_classifier_picks_scatter_for_two_numeric_columns() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Is unit price related to quantity sold?",
+            sql_summary="Unit price and quantity per order line.",
+            columns=["unit_price", "quantity"],
+            rows=[
+                {"unit_price": 10.5, "quantity": 4},
+                {"unit_price": 20.0, "quantity": 2},
+                {"unit_price": 7.25, "quantity": 9},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "scatter"
+    assert plan.encoding["x"].field == "unit_price"
+    assert plan.encoding["x"].type == "quantitative"
+    assert plan.encoding["y"].field == "quantity"
+    assert plan.selection_source == "deterministic"
+
+
+def test_classifier_marks_two_dimension_breakdown_ambiguous() -> None:
+    profile = profile_query_result(
+        columns=["quarter", "region", "revenue"],
+        rows=[
+            {"quarter": "Q1", "region": "TR", "revenue": 120},
+            {"quarter": "Q1", "region": "US", "revenue": 90},
+            {"quarter": "Q2", "region": "TR", "revenue": 140},
+            {"quarter": "Q2", "region": "US", "revenue": 110},
+        ],
+    )
+
+    classification = classify_result_visualization(
+        question="Show revenue by quarter and region",
+        profile=profile,
+    )
+
+    assert classification.decision == "ambiguous"
+    assert classification.shortlist == ("grouped_bar", "stacked_bar")
+    assert classification.chart_type == "grouped_bar"
+    assert classification.confidence == 0.6
+    assert classification.encoding["x"].field == "quarter"
+    assert classification.encoding["series"].field == "region"
+
+
+def test_classifier_defaults_breakdown_to_stacked_for_share_intent() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Bölgelere göre çeyreklik ciro payını göster",
+            sql_summary="Quarterly revenue share by region.",
+            columns=["quarter", "region", "revenue"],
+            rows=[
+                {"quarter": "Q1", "region": "TR", "revenue": 120},
+                {"quarter": "Q1", "region": "US", "revenue": 90},
+                {"quarter": "Q2", "region": "TR", "revenue": 140},
+                {"quarter": "Q2", "region": "US", "revenue": 110},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.chart_type == "stacked_bar"
+    assert plan.selection_source == "deterministic"
+    assert plan.selection_reason is not None
+    assert "tie-breaker disabled" in plan.selection_reason
+
+
+def test_llm_tie_breaker_picks_from_shortlist() -> None:
+    seen_requests: list[LLMChatRequest] = []
+
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        return LLMChatResult(
+            content=json.dumps({"chart_type": "stacked_bar"}),
+            usage=LLMUsageMetadata(input_tokens=10, output_tokens=5, total_tokens=15),
+        )
+
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show revenue by quarter and region",
+            sql_summary="Quarterly revenue by region.",
+            columns=["quarter", "region", "revenue"],
+            rows=[
+                {"quarter": "Q1", "region": "TR", "revenue": 120},
+                {"quarter": "Q1", "region": "US", "revenue": 90},
+                {"quarter": "Q2", "region": "TR", "revenue": 140},
+                {"quarter": "Q2", "region": "US", "revenue": 110},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(llm_enabled=True),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "stacked_bar"
+    assert plan.selection_source == "llm"
+    assert plan.encoding["x"].field == "quarter"
+    assert plan.encoding["series"].field == "region"
+    assert len(seen_requests) == 1
+    assert '"grouped_bar"' in seen_requests[0].messages[1].content
+
+
+def test_llm_tie_breaker_failure_keeps_deterministic_default() -> None:
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        _request: LLMChatRequest,
+    ) -> NoReturn:
+        raise LLMClientError("LLM provider request failed: HTTP 500")
+
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show revenue by quarter and region",
+            sql_summary="Quarterly revenue by region.",
+            columns=["quarter", "region", "revenue"],
+            rows=[
+                {"quarter": "Q1", "region": "TR", "revenue": 120},
+                {"quarter": "Q1", "region": "US", "revenue": 90},
+                {"quarter": "Q2", "region": "TR", "revenue": 140},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(llm_enabled=True),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "grouped_bar"
+    assert plan.selection_source == "fallback"
+
+
+def test_llm_tie_breaker_off_shortlist_answer_keeps_default() -> None:
+    def send_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        _request: LLMChatRequest,
+    ) -> LLMChatResult:
+        return LLMChatResult(content=json.dumps({"chart_type": "pie"}))
+
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show revenue by quarter and region",
+            sql_summary="Quarterly revenue by region.",
+            columns=["quarter", "region", "revenue"],
+            rows=[
+                {"quarter": "Q1", "region": "TR", "revenue": 120},
+                {"quarter": "Q1", "region": "US", "revenue": 90},
+                {"quarter": "Q2", "region": "TR", "revenue": 140},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(llm_enabled=True),
+        send_llm_chat=send_chat,
+    )
+
+    assert plan.chart_type == "grouped_bar"
+    assert plan.selection_source == "fallback"
+    assert plan.provider_error_code == "contract_validation_failed"
+
+
+def test_classifier_notes_top_n_for_high_cardinality_category() -> None:
+    rows = [{"customer": f"Customer {index}", "revenue": 500 - index} for index in range(30)]
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="En çok ciro getiren müşteriler",
+            sql_summary="Revenue per customer.",
+            columns=["customer", "revenue"],
+            rows=rows,
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.chart_type == "bar"
+    assert "top 10" in plan.reason
+    assert plan.limits == {"max_categories": 10}
+
+
+def test_classifier_keeps_extreme_cardinality_as_table() -> None:
+    rows = [{"customer": f"Customer {index}", "revenue": 500 - index} for index in range(80)]
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Müşteri başına ciro",
+            sql_summary="Revenue per customer.",
+            columns=["customer", "revenue"],
+            rows=rows,
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(),
+    )
+
+    assert plan.status == "table_only"
+    assert plan.chart_type == "table"
+    assert plan.selection_source == "deterministic"
+    assert plan.fallback_reason is None
+
+
+def test_classifier_keeps_empty_results_as_table() -> None:
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show revenue by country",
+            sql_summary="Revenue by country.",
+            columns=["country", "revenue"],
+            rows=[],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(llm_enabled=True),
+    )
+
+    assert plan.status == "table_only"
+    assert plan.reason == "Empty or columnless results should stay as a table."
+    assert plan.selection_source == "deterministic"
+
+
+def test_classifier_collapses_id_and_label_into_one_dimension() -> None:
+    profile = profile_query_result(
+        columns=["customerid", "companyname", "totalspend"],
+        rows=[
+            {"customerid": "BSBEV", "companyname": "B's Beverages", "totalspend": 6154115.34},
+            {"customerid": "ALFKI", "companyname": "Alfreds", "totalspend": 3965464.95},
+        ],
+    )
+
+    classification = classify_result_visualization(
+        question="Her müşterinin toplam harcamasını göster",
+        profile=profile,
+    )
+
+    assert classification.decision == "chart"
+    assert classification.chart_type == "bar"
+    assert classification.encoding["x"].field == "companyname"
+
+
+def test_classifier_drops_unreadable_series_dimension_to_bar() -> None:
+    rows = [
+        {"region": f"R{row % 12}", "product": f"P{row % 9}", "revenue": row}
+        for row in range(20)
+    ]
+    profile = profile_query_result(columns=["region", "product", "revenue"], rows=rows)
+
+    classification = classify_result_visualization(
+        question="Show revenue by region and product",
+        profile=profile,
+    )
+
+    assert classification.decision == "chart"
+    assert classification.chart_type == "bar"
+
+
+def scatter_profile() -> VisualizationResultProfile:
+    return profile_query_result(
+        columns=["unit_price", "quantity"],
+        rows=[
+            {"unit_price": 10.5, "quantity": 4},
+            {"unit_price": 20.0, "quantity": 2},
+        ],
+    )
+
+
+def breakdown_profile() -> VisualizationResultProfile:
+    return profile_query_result(
+        columns=["quarter", "region", "revenue"],
+        rows=[
+            {"quarter": "Q1", "region": "TR", "revenue": 120},
+            {"quarter": "Q1", "region": "US", "revenue": 90},
+        ],
+    )
+
+
+def combo_profile() -> VisualizationResultProfile:
+    return profile_query_result(
+        columns=["category", "revenue", "order_count"],
+        rows=[
+            {"category": "A", "revenue": 120, "order_count": 12},
+            {"category": "B", "revenue": 90, "order_count": 8},
+        ],
+    )
+
+
+def test_parse_response_accepts_valid_scatter_spec() -> None:
+    payload = {
+        "status": "chart",
+        "chart_type": "scatter",
+        "confidence": 0.7,
+        "title": "Quantity vs Unit Price",
+        "reason": "Two measures form a correlation.",
+        "encoding": {
+            "x": {"field": "unit_price", "type": "quantitative"},
+            "y": {"field": "quantity", "type": "quantitative"},
+        },
+        "sort": {},
+        "limits": {},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=scatter_profile())
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "scatter"
+    assert plan.fallback_reason is None
+
+
+def test_parse_response_rejects_scatter_with_nominal_x() -> None:
+    payload = {
+        "status": "chart",
+        "chart_type": "scatter",
+        "confidence": 0.7,
+        "title": "Quantity vs Unit Price",
+        "reason": "Two measures form a correlation.",
+        "encoding": {
+            "x": {"field": "unit_price", "type": "nominal"},
+            "y": {"field": "quantity", "type": "quantitative"},
+        },
+        "sort": {},
+        "limits": {},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=scatter_profile())
+
+    assert plan.status == "table_only"
+    assert plan.fallback_reason == "Planner response scatter x encoding must be quantitative."
+
+
+def test_parse_response_rejects_stacked_bar_without_series() -> None:
+    payload = {
+        "status": "chart",
+        "chart_type": "stacked_bar",
+        "confidence": 0.7,
+        "title": "Revenue by quarter and region",
+        "reason": "Two dimensions and a measure.",
+        "encoding": {
+            "x": {"field": "quarter", "type": "nominal"},
+            "y": {"field": "revenue", "type": "quantitative"},
+        },
+        "sort": {},
+        "limits": {},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=breakdown_profile())
+
+    assert plan.status == "table_only"
+    assert plan.fallback_reason == (
+        "Planner response encoding was missing required keys for stacked_bar: series."
+    )
+
+
+def test_parse_response_accepts_valid_grouped_bar_spec() -> None:
+    payload = {
+        "status": "chart",
+        "chart_type": "grouped_bar",
+        "confidence": 0.7,
+        "title": "Revenue by quarter and region",
+        "reason": "Two dimensions and a measure.",
+        "encoding": {
+            "x": {"field": "quarter", "type": "nominal"},
+            "y": {"field": "revenue", "type": "quantitative"},
+            "series": {"field": "region", "type": "nominal"},
+        },
+        "sort": {},
+        "limits": {"max_categories": 10},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=breakdown_profile())
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "grouped_bar"
+    assert plan.encoding["series"].field == "region"
+
+
+def test_parse_response_rejects_combo_without_second_measure() -> None:
+    payload = {
+        "status": "chart",
+        "chart_type": "combo",
+        "confidence": 0.7,
+        "title": "Revenue and orders by category",
+        "reason": "A bar measure with a line overlay.",
+        "encoding": {
+            "x": {"field": "category", "type": "nominal"},
+            "y": {"field": "revenue", "type": "quantitative"},
+        },
+        "sort": {},
+        "limits": {},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=combo_profile())
+
+    assert plan.status == "table_only"
+    assert plan.fallback_reason == (
+        "Planner response encoding was missing required keys for combo: y2."
+    )
+
+
+def test_parse_response_accepts_valid_combo_spec() -> None:
+    payload = {
+        "status": "chart",
+        "chart_type": "combo",
+        "confidence": 0.7,
+        "title": "Revenue and orders by category",
+        "reason": "A bar measure with a line overlay.",
+        "encoding": {
+            "x": {"field": "category", "type": "nominal"},
+            "y": {"field": "revenue", "type": "quantitative"},
+            "y2": {"field": "order_count", "type": "quantitative"},
+        },
+        "sort": {},
+        "limits": {},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=combo_profile())
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "combo"
+    assert plan.encoding["y2"].field == "order_count"
+    assert plan.selection_source == "llm"
+
+
+def test_parse_response_rejects_non_quantitative_second_measure() -> None:
+    payload = {
+        "status": "chart",
+        "chart_type": "combo",
+        "confidence": 0.7,
+        "title": "Revenue and orders by category",
+        "reason": "A bar measure with a line overlay.",
+        "encoding": {
+            "x": {"field": "category", "type": "nominal"},
+            "y": {"field": "revenue", "type": "quantitative"},
+            "y2": {"field": "order_count", "type": "nominal"},
+        },
+        "sort": {},
+        "limits": {},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=combo_profile())
+
+    assert plan.status == "table_only"
+    assert plan.fallback_reason == "Planner response measure encodings must be quantitative."
+
+
+def test_parse_response_accepts_valid_area_spec() -> None:
+    profile = profile_query_result(
+        columns=["month", "revenue"],
+        rows=[
+            {"month": "2026-01-01", "revenue": 100},
+            {"month": "2026-02-01", "revenue": 250},
+        ],
+    )
+    payload = {
+        "status": "chart",
+        "chart_type": "area",
+        "confidence": 0.8,
+        "title": "Revenue over time",
+        "reason": "Cumulative measure over time.",
+        "encoding": {
+            "x": {"field": "month", "type": "temporal"},
+            "y": {"field": "revenue", "type": "quantitative"},
+        },
+        "sort": {},
+        "limits": {},
+    }
+
+    plan = parse_visualization_planner_response(json.dumps(payload), profile=profile)
+
+    assert plan.status == "chart"
+    assert plan.chart_type == "area"

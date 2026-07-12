@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { Area, Bar, Line, Scatter } from "recharts";
+import { isValidElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import {
   canRenderVisualization,
@@ -441,6 +444,202 @@ describe("visualization metadata helpers", () => {
     expect(chartSeriesKeys(rows, "quarter")).toEqual(["TR", "US"]);
   });
 
+  // Walk a chart element tree without executing hook-carrying components: only
+  // hook-free function components (the per-family renderers) are invoked, and
+  // everything else is inspected through props.children.
+  function collectMarkTypes(node: ReactNode, depth = 0): unknown[] {
+    if (depth > 12 || node === null || node === undefined) {
+      return [];
+    }
+    if (Array.isArray(node)) {
+      return node.flatMap((child) => collectMarkTypes(child, depth + 1));
+    }
+    if (!isValidElement(node)) {
+      return [];
+    }
+    const element = node as ReactElement<{ children?: ReactNode }>;
+    const marks: unknown[] = [element.type];
+    return marks.concat(collectMarkTypes(element.props.children, depth + 1));
+  }
+
+  function chartMarkTypes(visualization: {
+    chartType: string;
+    confidence: number;
+    encoding: Record<string, { field: string; type: string }>;
+    limits: Record<string, number>;
+    reason: string;
+    sort: null;
+    title: string;
+  }): unknown[] {
+    const rendered = VisualizationChart({
+      result: {
+        columns: ["quarter", "region", "revenue", "order_count"],
+        durationMs: 12,
+        rowCount: 4,
+        rowLimit: 100,
+        rows: [
+          { quarter: "Q1", region: "TR", revenue: 120, order_count: 12 },
+          { quarter: "Q1", region: "US", revenue: 90, order_count: 8 },
+          { quarter: "Q2", region: "TR", revenue: 140, order_count: 15 },
+          { quarter: "Q2", region: "US", revenue: 110, order_count: 9 },
+        ],
+      },
+      visualization,
+    });
+    if (!isValidElement(rendered) || typeof rendered.type !== "function") {
+      return [];
+    }
+    // The family renderer is hook-free by design; execute it to obtain the
+    // ChartFrame element, then inspect the tree without further execution.
+    const familyRenderer = rendered.type as (props: unknown) => ReactNode;
+    return collectMarkTypes(familyRenderer(rendered.props));
+  }
+
+  it("draws the right marks for every new chart type", () => {
+    const base = {
+      confidence: 0.8,
+      limits: {},
+      reason: "test",
+      sort: null,
+      title: "Test chart",
+    };
+    const breakdownEncoding = {
+      x: { field: "quarter", type: "nominal" },
+      y: { field: "revenue", type: "quantitative" },
+      series: { field: "region", type: "nominal" },
+    };
+
+    const stackedMarks = chartMarkTypes({
+      ...base,
+      chartType: "stacked_bar",
+      encoding: breakdownEncoding,
+    });
+    expect(stackedMarks.filter((mark) => mark === Bar)).toHaveLength(2);
+
+    const groupedMarks = chartMarkTypes({
+      ...base,
+      chartType: "grouped_bar",
+      encoding: breakdownEncoding,
+    });
+    expect(groupedMarks.filter((mark) => mark === Bar)).toHaveLength(2);
+
+    const areaMarks = chartMarkTypes({
+      ...base,
+      chartType: "area",
+      encoding: {
+        x: { field: "quarter", type: "nominal" },
+        y: { field: "revenue", type: "quantitative" },
+      },
+    });
+    expect(areaMarks).toContain(Area);
+
+    const scatterMarks = chartMarkTypes({
+      ...base,
+      chartType: "scatter",
+      encoding: {
+        x: { field: "revenue", type: "quantitative" },
+        y: { field: "order_count", type: "quantitative" },
+      },
+    });
+    expect(scatterMarks).toContain(Scatter);
+
+    const comboMarks = chartMarkTypes({
+      ...base,
+      chartType: "combo",
+      encoding: {
+        x: { field: "quarter", type: "nominal" },
+        y: { field: "revenue", type: "quantitative" },
+        y2: { field: "order_count", type: "quantitative" },
+      },
+    });
+    expect(comboMarks).toContain(Bar);
+    expect(comboMarks).toContain(Line);
+  });
+
+  it("gates the new chart types on their required encodings", () => {
+    const breakdownResult = {
+      columns: ["quarter", "region", "revenue"],
+      durationMs: 12,
+      rowCount: 4,
+      rowLimit: 100,
+      rows: [
+        { quarter: "Q1", region: "TR", revenue: 120 },
+        { quarter: "Q1", region: "US", revenue: 90 },
+      ],
+    };
+    const base = {
+      confidence: 0.8,
+      limits: {},
+      reason: "Two dimensions and a measure.",
+      sort: null,
+      title: "Revenue by quarter and region",
+    };
+
+    const stacked = {
+      ...base,
+      chartType: "stacked_bar",
+      encoding: {
+        x: { field: "quarter", type: "nominal" },
+        y: { field: "revenue", type: "quantitative" },
+        series: { field: "region", type: "nominal" },
+      },
+    };
+    expect(canRenderVisualization(stacked, breakdownResult)).toBe(true);
+    expect(
+      canRenderVisualization(
+        { ...stacked, encoding: { x: stacked.encoding.x, y: stacked.encoding.y } },
+        breakdownResult,
+      ),
+    ).toBe(false);
+
+    const scatter = {
+      ...base,
+      chartType: "scatter",
+      encoding: {
+        x: { field: "revenue", type: "quantitative" },
+        y: { field: "revenue", type: "quantitative" },
+      },
+    };
+    expect(canRenderVisualization(scatter, breakdownResult)).toBe(true);
+    expect(
+      canRenderVisualization(
+        {
+          ...scatter,
+          encoding: {
+            x: { field: "quarter", type: "quantitative" },
+            y: { field: "revenue", type: "quantitative" },
+          },
+        },
+        breakdownResult,
+      ),
+    ).toBe(false);
+
+    const combo = {
+      ...base,
+      chartType: "combo",
+      encoding: {
+        x: { field: "quarter", type: "nominal" },
+        y: { field: "revenue", type: "quantitative" },
+        y2: { field: "missing_measure", type: "quantitative" },
+      },
+    };
+    expect(canRenderVisualization(combo, breakdownResult)).toBe(false);
+
+    const area = {
+      ...base,
+      chartType: "area",
+      encoding: {
+        x: { field: "quarter", type: "nominal" },
+        y: { field: "revenue", type: "quantitative" },
+      },
+    };
+    expect(canRenderVisualization(area, breakdownResult)).toBe(true);
+
+    expect(
+      canRenderVisualization({ ...area, chartType: "treemap" }, breakdownResult),
+    ).toBe(false);
+  });
+
   it("renders histogram charts without a category encoding", () => {
     const chart = VisualizationChart({
       result: {
@@ -470,14 +669,24 @@ describe("visualization metadata helpers", () => {
     expect(chart).not.toBeNull();
   });
 
-  it("formats pie and donut slice callout labels", () => {
+  it("formats pie and donut slice callout labels per locale", () => {
     expect(
       formatPieSliceCalloutLabel({
         name: "Beverages",
         percent: 0.2055,
         value: 92163184.18,
       }),
-    ).toBe("Beverages: 92163184.18 · 21%");
+    ).toBe("Beverages: 92,163,184.18 · 21%");
+    expect(
+      formatPieSliceCalloutLabel(
+        {
+          name: "Beverages",
+          percent: 0.2055,
+          value: 92163184.18,
+        },
+        "tr-TR",
+      ),
+    ).toBe("Beverages: 92.163.184,18 · 21%");
   });
 
   it("parses finite numeric values only", () => {
