@@ -101,6 +101,18 @@ export function useReports(options: UseReportsOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection, selectedWorkspace]);
 
+  function resetForWorkspaceChange(): void {
+    setSavedReports([]);
+    setIsLoadingReports(false);
+    setReportError(null);
+    setReportRun(null);
+    setRunningReportId(null);
+    setDeletingReportIds([]);
+    setReportSchedules([]);
+    setSavingScheduleReportId(null);
+    setBusyScheduleIds([]);
+  }
+
   async function handleRunReport(report: SavedReport): Promise<void> {
     if (selectedWorkspace === null) {
       return;
@@ -304,6 +316,7 @@ export function useReports(options: UseReportsOptions) {
     handleCreateSchedule,
     handleToggleSchedule,
     handleDeleteSchedule,
+    resetForWorkspaceChange,
   };
 }
 

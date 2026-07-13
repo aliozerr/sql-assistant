@@ -30,7 +30,6 @@ import { AuditLogList } from "./AuditLogList";
 import { ChatSessionShell } from "./ChatSessionShell";
 import { DocsSection } from "./DocsSection";
 import { MemoryReviewPanel } from "./MemoryReviewPanel";
-import { MetricsDashboard } from "./MetricsDashboard";
 import { OperationalStatusPanel } from "./OperationalStatusPanel";
 import { SavedReportDashboardsPanel } from "./SavedReportDashboardsPanel";
 import { SavedReportsPanel } from "./SavedReportsPanel";
@@ -67,6 +66,14 @@ import { useWorkspaces } from "./app/useWorkspaces";
 // main bundle; only platform admins/auditors ever fetch this chunk.
 const PlatformSection = lazy(() =>
   import("./app/PlatformSection").then((module) => ({ default: module.PlatformSection })),
+);
+
+// Lazy-loaded for the same reason: MetricsDashboard is the only main-bundle
+// importer of Recharts, so deferring it moves the chart library out of the
+// initial bundle and into its own chunk that only workspace admins fetch when
+// they open the metrics section.
+const MetricsDashboard = lazy(() =>
+  import("./MetricsDashboard").then((module) => ({ default: module.MetricsDashboard })),
 );
 
 const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: number }>> = {
@@ -345,6 +352,7 @@ function Dashboard({
     queryMemory.resetForWorkspaceChange();
     workspaceAccess.resetForWorkspaceChange();
     chat.resetForWorkspaceChange();
+    reports.resetForWorkspaceChange();
   }
 
   return (
@@ -467,7 +475,7 @@ function Dashboard({
           !canManageSelectedWorkspace ? (
             <AccessNotice message="Workspace admin access is required to review workspace metrics." />
           ) : (
-            <>
+            <Suspense fallback={<p className="empty-state">Loading metrics dashboard…</p>}>
               <MetricsDashboard
                 error={metrics.metricsError}
                 isLoading={metrics.isLoadingMetrics}
@@ -480,7 +488,7 @@ function Dashboard({
                 isLoading={metrics.isLoadingOperationalStatus}
                 status={metrics.operationalStatus}
               />
-            </>
+            </Suspense>
           )
         ) : null}
 

@@ -7,8 +7,9 @@ import react from "@vitejs/plugin-react";
 // build time; the dev server needs an inline react-refresh preamble, so dev is
 // left untouched. connect-src/img-src/style-src are intentionally unset so API
 // calls, data: images and runtime inline styles keep working across deploys.
-const productionCsp =
-  "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+// frame-ancestors is ignored inside <meta http-equiv> CSPs — set it as an HTTP
+// response header at deploy time instead.
+const productionCsp = "script-src 'self'; object-src 'none'; base-uri 'self'";
 
 function buildTimeCspMeta(): Plugin {
   return {
