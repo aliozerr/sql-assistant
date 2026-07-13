@@ -24,9 +24,16 @@ from sql_assistant.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 
 class PlatformRole(StrEnum):
-    """Global platform role assigned directly to a user."""
+    """Global platform role assigned directly to a user.
+
+    ``ADMIN`` is the full platform operator (read plus mutate the console).
+    ``PLATFORM_AUDITOR`` is a read-only console role: it can view the platform
+    overview, users, and audit explorer but cannot mutate anything. ``USER`` is
+    an ordinary tenant user with no platform console access at all.
+    """
 
     ADMIN = "admin"
+    PLATFORM_AUDITOR = "platform_auditor"
     USER = "user"
 
 

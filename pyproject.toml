@@ -32,6 +32,7 @@ sql-assistant-cleanup-invitations = "sql_assistant.maintenance.invitations:main"
 sql-assistant-run-scheduled-reports = "sql_assistant.maintenance.scheduled_reports:main"
 sql-assistant-backfill-query-memory = "sql_assistant.maintenance.query_memory:main"
 sql-assistant-recalculate-query-memory = "sql_assistant.maintenance.query_memory:recalculate_main"
+sql-assistant-grant-platform-role = "sql_assistant.maintenance.platform_roles:main"
 
 [build-system]
 requires = ["uv_build>=0.9.4,<0.10.0"]
