@@ -67,6 +67,10 @@ from sql_assistant.platform.models import (
     UsageOperationType,
     User,
 )
+from sql_assistant.platform.observability.product_signal_service import (
+    record_policy_denial,
+    record_repair_pair,
+)
 from sql_assistant.platform.observability.usage_event_service import create_usage_event
 from sql_assistant.platform.query.answer_rendering import (
     DEFAULT_RESPONSE_LANGUAGE,
@@ -334,6 +338,15 @@ def _policy_denied_result(
         error_code="policy_denied",
         request_metadata=sql_generation_request_metadata,
     )
+    if platform_session is not None:
+        record_policy_denial(
+            platform_session,
+            workspace=database_connection.workspace,
+            user=user,
+            surface="chat_pipeline",
+            rule_count=policy_decision.rule_count,
+            violation_count=len(policy_decision.violations),
+        )
     quality_judge = evaluate_deterministic_quality(
         question=question,
         sql=sql,
@@ -1130,6 +1143,16 @@ def run_sql_pipeline_skeleton(
                 serialize_data_access_policy_metadata(policy_decision)
             )
             if policy_decision.is_denied:
+                _record_repair_pair_signal(
+                    platform_session=platform_session,
+                    database_connection=database_connection,
+                    user=user,
+                    failed_sql=validated_sql,
+                    error=error,
+                    repaired_sql=cast(str, draft.sql),
+                    repaired_sql_hash=sql_hash,
+                    succeeded=False,
+                )
                 return _policy_denied_result(
                     policy_decision=policy_decision,
                     base_metadata=base_metadata,
@@ -1156,6 +1179,16 @@ def run_sql_pipeline_skeleton(
                     "status": "succeeded",
                 },
             }
+            _record_repair_pair_signal(
+                platform_session=platform_session,
+                database_connection=database_connection,
+                user=user,
+                failed_sql=validated_sql,
+                error=error,
+                repaired_sql=cast(str, draft.sql),
+                repaired_sql_hash=sql_hash,
+                succeeded=True,
+            )
         else:
             _record_llm_usage_event(
                 platform_session=platform_session,
@@ -1169,6 +1202,16 @@ def run_sql_pipeline_skeleton(
                 usage=llm_result.usage,
                 error_code="execution_failed",
                 request_metadata=sql_generation_request_metadata,
+            )
+            _record_repair_pair_signal(
+                platform_session=platform_session,
+                database_connection=database_connection,
+                user=user,
+                failed_sql=validated_sql,
+                error=error,
+                repaired_sql=None,
+                repaired_sql_hash=None,
+                succeeded=False,
             )
             quality_judge = evaluate_deterministic_quality(
                 question=question,
@@ -1973,6 +2016,38 @@ def _base_metadata(
         "routine_error": routine_error,
         "sql_execution_status": "not_started",
     }
+
+
+def _record_repair_pair_signal(
+    *,
+    platform_session: Session | None,
+    database_connection: DatabaseConnection,
+    user: User | None,
+    failed_sql: str,
+    error: ReadOnlyQueryExecutionError,
+    repaired_sql: str | None,
+    repaired_sql_hash: str | None,
+    succeeded: bool,
+) -> None:
+    """Persist a repair-pair improvement signal when telemetry is available.
+
+    Delegates to :func:`record_repair_pair`, which is itself a no-op when the
+    workspace opt-out is off and never raises into the pipeline.
+    """
+
+    if platform_session is None:
+        return
+    record_repair_pair(
+        platform_session,
+        workspace=database_connection.workspace,
+        user=user,
+        failed_sql=failed_sql,
+        failed_sql_hash=hash_sql(failed_sql),
+        error_class=error.__class__.__name__,
+        repaired_sql=repaired_sql,
+        repaired_sql_hash=repaired_sql_hash,
+        succeeded=succeeded,
+    )
 
 
 def _record_llm_usage_event(

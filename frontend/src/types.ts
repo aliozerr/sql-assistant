@@ -47,6 +47,24 @@ export type Workspace = {
   slug: string;
   role: WorkspaceRole;
   response_language: ResponseLanguage;
+  improvement_telemetry_enabled: boolean;
+};
+
+/** Signal types accepted by the ``/workspaces/{id}/product-signals`` endpoint. */
+export type HttpProductSignalType = "followup_chip_click" | "chart_override";
+
+/** Payload for a follow-up-chip click signal. */
+export type FollowupChipClickContext = {
+  source_message_id: string;
+  suggestion_index: number;
+  suggestion_length: number;
+};
+
+/** Payload for a chart→table override signal. */
+export type ChartOverrideContext = {
+  source_message_id: string;
+  planned_chart_type: string;
+  chosen_view: "chart" | "table";
 };
 
 /** Language the assistant answers in; "auto" mirrors each question's language. */
@@ -519,12 +537,19 @@ export type PlatformOperationCount = {
   count: number;
 };
 
+export type PlatformSignalCount = {
+  signal_type: string;
+  count: number;
+};
+
 export type PlatformOverview = {
   totals: PlatformOverviewTotals;
   usage_window_days: number;
   daily_usage: PlatformDailyUsage[];
   operation_window_days: number;
   operation_breakdown: PlatformOperationCount[];
+  signal_window_days: number;
+  signal_breakdown: PlatformSignalCount[];
 };
 
 export type PlatformUserSummary = {

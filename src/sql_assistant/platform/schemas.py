@@ -36,12 +36,26 @@ class WorkspaceResponse(BaseModel):
     slug: str
     role: WorkspaceRole
     response_language: ResponseLanguage
+    improvement_telemetry_enabled: bool
 
 
 class WorkspaceUpdateRequest(BaseModel):
-    """Payload for updating workspace settings."""
+    """Payload for updating workspace settings.
 
-    response_language: ResponseLanguage
+    Both fields are optional so a caller can update them one at a time; at
+    least one must be present (validated below).
+    """
+
+    response_language: ResponseLanguage | None = None
+    improvement_telemetry_enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def _require_at_least_one_setting(self) -> Self:
+        if self.response_language is None and self.improvement_telemetry_enabled is None:
+            raise ValueError(
+                "Provide response_language or improvement_telemetry_enabled to update."
+            )
+        return self
 
 
 class WorkspaceMemberResponse(BaseModel):

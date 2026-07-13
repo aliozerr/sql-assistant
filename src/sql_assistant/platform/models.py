@@ -159,6 +159,26 @@ class ResponseLanguage(StrEnum):
     EN = "en"
 
 
+class ProductSignalType(StrEnum):
+    """Kind of privacy-safe product-improvement signal recorded for later study.
+
+    Every value is metadata/hash-level (SQL text is permitted for edit and
+    repair pairs because generated SQL is already stored in chat message
+    metadata today, but result rows are never recorded). The backend service
+    is the sole gate that validates each type's payload shape, so the two
+    HTTP-safe types (``followup_chip_click`` and ``chart_override``) accept
+    only whitelisted fields and the four backend-originated types cannot be
+    forged through the ingest endpoint.
+    """
+
+    SQL_EDIT_PAIR = "sql_edit_pair"
+    CLARIFICATION_OUTCOME = "clarification_outcome"
+    FOLLOWUP_CHIP_CLICK = "followup_chip_click"
+    CHART_OVERRIDE = "chart_override"
+    REPAIR_PAIR = "repair_pair"
+    POLICY_DENIAL = "policy_denial"
+
+
 def enum_values(enum_class: type[StrEnum]) -> list[str]:
     """Return enum values for SQLAlchemy enum storage."""
 
@@ -227,6 +247,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     usage_events: Mapped[list[UsageEvent]] = relationship(back_populates="user")
     maintenance_runs: Mapped[list[MaintenanceRun]] = relationship(back_populates="user")
+    product_signals: Mapped[list[ProductSignal]] = relationship(back_populates="user")
 
 
 class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -240,6 +261,12 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Enum(ResponseLanguage, name="response_language", values_callable=enum_values),
         default=ResponseLanguage.AUTO,
         server_default=ResponseLanguage.AUTO.value,
+        nullable=False,
+    )
+    improvement_telemetry_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("true"),
         nullable=False,
     )
 
@@ -301,6 +328,10 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         cascade="all, delete-orphan",
     )
     database_routine_snapshots: Mapped[list[DatabaseRoutineSnapshot]] = relationship(
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+    )
+    product_signals: Mapped[list[ProductSignal]] = relationship(
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
@@ -1248,3 +1279,41 @@ class DashboardItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     dashboard: Mapped[Dashboard] = relationship(back_populates="items")
+
+
+class ProductSignal(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One captured privacy-safe product-improvement signal.
+
+    Rows here are metadata/hash-level only (SQL text is permitted for edit and
+    repair pairs because generated SQL is already persisted in chat message
+    metadata today, but no result rows are ever recorded). The service layer's
+    per-type payload builders are the sole source of ``payload_json`` shapes;
+    the HTTP ingest endpoint only accepts the two frontend-originated types.
+    """
+
+    __tablename__ = "product_signals"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    signal_type: Mapped[ProductSignalType] = mapped_column(
+        Enum(ProductSignalType, name="product_signal_type", values_callable=enum_values),
+        index=True,
+        nullable=False,
+    )
+    payload_json: Mapped[dict[str, object]] = mapped_column(
+        JSON,
+        default=dict,
+        server_default=text("'{}'"),
+        nullable=False,
+    )
+
+    workspace: Mapped[Workspace] = relationship(back_populates="product_signals")
+    user: Mapped[User | None] = relationship(back_populates="product_signals")

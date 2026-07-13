@@ -542,6 +542,7 @@ function Dashboard({
               onChatMessageFeedback={(message, rating) =>
                 void chat.handleChatMessageFeedback(message, rating)
               }
+              onProductSignal={chat.handleRecordProductSignal}
               onRerunSql={chat.handleRerunChatMessageSql}
               onSaveReport={(message) => void reports.handleSaveReport(message)}
               onClearChatMessages={() => void chat.handleClearChatMessages()}

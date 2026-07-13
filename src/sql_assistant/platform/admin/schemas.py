@@ -35,6 +35,13 @@ class PlatformOperationCountResponse(BaseModel):
     count: int
 
 
+class PlatformSignalCountResponse(BaseModel):
+    """Count of one product-improvement signal type in the recent window."""
+
+    signal_type: str
+    count: int
+
+
 class PlatformOverviewResponse(BaseModel):
     """Secretless platform overview returned to the console."""
 
@@ -43,6 +50,8 @@ class PlatformOverviewResponse(BaseModel):
     daily_usage: list[PlatformDailyUsageResponse]
     operation_window_days: int
     operation_breakdown: list[PlatformOperationCountResponse]
+    signal_window_days: int
+    signal_breakdown: list[PlatformSignalCountResponse]
 
 
 class PlatformUserSummaryResponse(BaseModel):

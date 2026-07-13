@@ -9,9 +9,11 @@ import {
   listChatMessages,
   listChatSessions,
   rerunChatMessageSql,
+  sendProductSignal,
   upsertChatMessageFeedback,
 } from "../lib/api";
 import { getChatFeedbackReason } from "../lib/chatFeedback";
+import type { ProductSignalRequestBody } from "../lib/productSignal";
 import type {
   ChatMessage,
   ChatMessageFeedbackRating,
@@ -597,6 +599,20 @@ export function useChatWiring(options: UseChatWiringOptions) {
     }
   }
 
+  // Fire-and-forget product-signal ingest wired to the frontend-safe types.
+  // The call is intentionally silent on failure (network blip, workspace with
+  // telemetry disabled, etc.) so a follow-up click or a chart toggle never
+  // surfaces an error to the user or blocks the next chat turn.
+  function handleRecordProductSignal(body: ProductSignalRequestBody): void {
+    if (selectedWorkspace === null) {
+      return;
+    }
+    const workspaceAtCall = selectedWorkspace;
+    void withAuthenticatedSession((token) =>
+      sendProductSignal(token, workspaceAtCall.id, body),
+    ).catch(() => undefined);
+  }
+
   function resetForWorkspaceChange(): void {
     setChatSessions([]);
     setSelectedChatSession(null);
@@ -644,6 +660,7 @@ export function useChatWiring(options: UseChatWiringOptions) {
     handleCreateChatMessage,
     handleChatMessageFeedback,
     handleRerunChatMessageSql,
+    handleRecordProductSignal,
     resetForWorkspaceChange,
   };
 }

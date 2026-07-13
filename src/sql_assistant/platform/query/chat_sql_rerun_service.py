@@ -39,6 +39,20 @@ class ChatSqlRerunValidationError(ChatSqlRerunError):
     """Raised when edited SQL fails the read-only validation or safety gate."""
 
 
+class ChatSqlRerunPolicyDeniedError(ChatSqlRerunValidationError):
+    """Raised when edited SQL is blocked by the data access policy.
+
+    Subclasses :class:`ChatSqlRerunValidationError` so existing route
+    handlers still catch it and return HTTP 400, but carries the full policy
+    decision so the caller can record improvement telemetry with an accurate
+    rule and violation count without re-evaluating the policy.
+    """
+
+    def __init__(self, message: str, decision: DataAccessPolicyDecision) -> None:
+        super().__init__(message)
+        self.decision = decision
+
+
 class ChatSqlRerunExecutionError(ChatSqlRerunError):
     """Raised when validated edited SQL cannot be executed read-only."""
 
@@ -126,9 +140,10 @@ def rerun_edited_sql(
         schema=schema,
     )
     if data_access_policy.is_denied:
-        raise ChatSqlRerunValidationError(
+        raise ChatSqlRerunPolicyDeniedError(
             " ".join(data_access_policy.violations)
-            or "The edited SQL is blocked by the workspace data access policy."
+            or "The edited SQL is blocked by the workspace data access policy.",
+            data_access_policy,
         )
 
     try:

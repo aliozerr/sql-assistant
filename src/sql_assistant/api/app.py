@@ -19,6 +19,7 @@ from sql_assistant.api.routes.llm_providers import router as llm_providers_route
 from sql_assistant.api.routes.metrics import router as metrics_router
 from sql_assistant.api.routes.operations import router as operations_router
 from sql_assistant.api.routes.platform_admin import router as platform_admin_router
+from sql_assistant.api.routes.product_signals import router as product_signals_router
 from sql_assistant.api.routes.query_memory import router as query_memory_router
 from sql_assistant.api.routes.report_schedules import router as report_schedules_router
 from sql_assistant.api.routes.saved_reports import router as saved_reports_router
@@ -107,6 +108,7 @@ def create_app() -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(operations_router)
     app.include_router(platform_admin_router)
+    app.include_router(product_signals_router)
     app.include_router(query_memory_router)
     app.include_router(saved_reports_router)
     app.include_router(report_schedules_router)

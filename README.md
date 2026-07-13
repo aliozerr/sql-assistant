@@ -358,6 +358,20 @@ user's next message resolves it. The bar is high (it prefers answering with a st
 reasonable default exists) and a clarification is asked at most once per thread — never on the turn
 right after one, so it cannot loop. Set it to `false` to always generate best-effort SQL.
 
+### Product-improvement telemetry (workspace opt-out)
+
+Each workspace carries an `improvement_telemetry_enabled` flag (default on, editable by the workspace
+owner alongside the answer language). While it is on the assistant records a handful of privacy-safe
+signals for later study — edited-SQL diff pairs, clarification outcome pairs, follow-up chip clicks,
+chart→table overrides, execution-repair before/after pairs, and data-access-policy denial counts.
+
+Every signal is metadata- or hash-level. Generated SQL text is retained for edit and repair pairs
+because it is already persisted in chat message metadata today, but result rows are never captured
+and question text lives only in fields that already store it elsewhere. Under KVKK/GDPR each workspace
+owner can turn the flag off from workspace settings; the platform then records no further signals for
+that workspace at all. Aggregate counts (last 30 days) are exposed to platform admins on the console
+overview so they can see whether telemetry is arriving without ever accessing tenant data.
+
 ## API reference
 
 <details>

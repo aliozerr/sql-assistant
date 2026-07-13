@@ -21,6 +21,11 @@ import { MorphingLoader } from "./MorphingLoader";
 import { ResultExportActions } from "./ResultExportActions";
 import { resolveChartLocale } from "./lib/chartFormat";
 import type { ChartLocale } from "./lib/chartFormat";
+import {
+  buildChartOverrideSignal,
+  buildFollowupChipClickSignal,
+} from "./lib/productSignal";
+import type { ProductSignalRequestBody } from "./lib/productSignal";
 import { formatSqlForDisplay } from "./lib/sqlFormat";
 import type {
   ChatMessage,
@@ -190,6 +195,9 @@ type ChatSessionShellProps = {
   messageError: string | null;
   onChatMessageDraftChange: (message: string) => void;
   onChatMessageFeedback: (message: ChatMessage, rating: ChatMessageFeedbackRating) => void;
+  // Fire-and-forget product-signal ingest for follow-up chips and chart→table
+  // overrides. Optional so the shell stays testable without the parent wiring.
+  onProductSignal?: (body: ProductSignalRequestBody) => void;
   // Resolves to null on success or to an error message the editor shows inline.
   onRerunSql: (message: ChatMessage, sql: string) => Promise<string | null>;
   onSaveReport: (message: ChatMessage) => void;
@@ -228,6 +236,7 @@ export function ChatSessionShell({
   messageError,
   onChatMessageDraftChange,
   onChatMessageFeedback,
+  onProductSignal,
   onRerunSql,
   onSaveReport,
   onClearChatMessages,
@@ -281,12 +290,33 @@ export function ChatSessionShell({
     chatMessageFormRef.current?.requestSubmit();
   }, [chatMessageDraft, pendingFollowupSuggestion]);
 
-  function handleFollowupSuggestionSelect(suggestion: string): void {
+  function handleFollowupSuggestionSelect(
+    message: ChatMessage,
+    suggestion: string,
+    suggestionIndex: number,
+  ): void {
     if (isCreatingChatMessage) {
       return;
     }
     onChatMessageDraftChange(suggestion);
     setPendingFollowupSuggestion(suggestion);
+    if (onProductSignal) {
+      onProductSignal(
+        buildFollowupChipClickSignal(message.id, suggestion, suggestionIndex),
+      );
+    }
+  }
+
+  function handleChartViewChange(
+    message: ChatMessage,
+    plannedChartType: string,
+    chosenView: "chart" | "table",
+  ): void {
+    if (onProductSignal) {
+      onProductSignal(
+        buildChartOverrideSignal(message.id, plannedChartType, chosenView),
+      );
+    }
   }
 
   return (
@@ -431,13 +461,23 @@ export function ChatSessionShell({
                         <span>{message.role}</span>
                         <PipelineStatusBadges message={message} />
                         <div className="chat-message-content">
-                          <ChatMessageBody chartLocale={chartLocale} message={message} />
+                          <ChatMessageBody
+                            chartLocale={chartLocale}
+                            message={message}
+                            onChartViewChange={handleChartViewChange}
+                          />
                         </div>
                         {message.role === "assistant" ? (
                           <FollowupSuggestionChips
                             disabled={isCreatingChatMessage}
                             metadata={message.metadata}
-                            onSelect={handleFollowupSuggestionSelect}
+                            onSelect={(suggestion, suggestionIndex) =>
+                              handleFollowupSuggestionSelect(
+                                message,
+                                suggestion,
+                                suggestionIndex,
+                              )
+                            }
                           />
                         ) : null}
                         <QueryTrace message={message} onRerunSql={onRerunSql} />
@@ -605,7 +645,7 @@ function FollowupSuggestionChips({
 }: {
   disabled: boolean;
   metadata: Record<string, unknown>;
-  onSelect: (suggestion: string) => void;
+  onSelect: (suggestion: string, suggestionIndex: number) => void;
 }): ReactNode {
   const suggestions = getFollowupSuggestions(metadata);
   if (suggestions.length === 0) {
@@ -614,12 +654,12 @@ function FollowupSuggestionChips({
 
   return (
     <div className="chat-followup-suggestions" aria-label="Follow-up question suggestions">
-      {suggestions.map((suggestion) => (
+      {suggestions.map((suggestion, index) => (
         <button
           className="chat-followup-chip"
           disabled={disabled}
           key={suggestion}
-          onClick={() => onSelect(suggestion)}
+          onClick={() => onSelect(suggestion, index)}
           type="button"
         >
           <CornerDownRight size={14} />
@@ -1281,16 +1321,28 @@ function getPipelineErrors(metadata: Record<string, unknown>): PipelineBadge[] {
 
 function QueryResultDisplay({
   chartLocale = "en-US",
+  onViewChange,
   result,
   visualization,
 }: {
   chartLocale?: ChartLocale;
+  onViewChange?: (plannedChartType: string, chosenView: "chart" | "table") => void;
   result: QueryResultPreview;
   visualization: VisualizationPlanPreview | null;
 }): ReactNode {
   const canRenderChart = visualization !== null && canRenderVisualization(visualization, result);
   const [activeView, setActiveView] = useState<ChartViewMode>("table");
   const selectedView = canRenderChart ? activeView : "table";
+
+  function handleSelectView(nextView: ChartViewMode): void {
+    if (nextView === activeView) {
+      return;
+    }
+    setActiveView(nextView);
+    if (visualization !== null && onViewChange !== undefined) {
+      onViewChange(visualization.chartType, nextView);
+    }
+  }
 
   return (
     <section className="chat-result-panel">
@@ -1308,7 +1360,7 @@ function QueryResultDisplay({
               <button
                 aria-pressed={selectedView === "chart"}
                 className={selectedView === "chart" ? "active" : ""}
-                onClick={() => setActiveView("chart")}
+                onClick={() => handleSelectView("chart")}
                 type="button"
               >
                 Chart
@@ -1316,7 +1368,7 @@ function QueryResultDisplay({
               <button
                 aria-pressed={selectedView === "table"}
                 className={selectedView === "table" ? "active" : ""}
-                onClick={() => setActiveView("table")}
+                onClick={() => handleSelectView("table")}
                 type="button"
               >
                 Table
@@ -1664,9 +1716,15 @@ function truncateDecimalDisplay(value: string): string {
 function ChatMessageBody({
   chartLocale,
   message,
+  onChartViewChange,
 }: {
   chartLocale: ChartLocale;
   message: ChatMessage;
+  onChartViewChange?: (
+    message: ChatMessage,
+    plannedChartType: string,
+    chosenView: "chart" | "table",
+  ) => void;
 }): ReactNode {
   const clarification =
     message.role === "assistant" ? getClarification(message.metadata) : null;
@@ -1678,7 +1736,7 @@ function ChatMessageBody({
   if (policyDenial !== null) {
     return <PolicyDeniedCallout content={message.content} />;
   }
-  return <>{renderChatMessageContent(message, chartLocale)}</>;
+  return <>{renderChatMessageContent(message, chartLocale, onChartViewChange)}</>;
 }
 
 function ClarificationCallout({
@@ -1717,6 +1775,11 @@ function PolicyDeniedCallout({ content }: { content: string }): ReactNode {
 function renderChatMessageContent(
   message: ChatMessage,
   chartLocale: ChartLocale = "en-US",
+  onChartViewChange?: (
+    message: ChatMessage,
+    plannedChartType: string,
+    chosenView: "chart" | "table",
+  ) => void,
 ): ReactNode[] {
   const execution = getQueryResultPreview(message.metadata);
   if (message.role === "assistant" && execution !== null) {
@@ -1730,6 +1793,12 @@ function renderChatMessageContent(
       <QueryResultDisplay
         chartLocale={chartLocale}
         key="answer-result"
+        onViewChange={
+          onChartViewChange !== undefined
+            ? (plannedChartType, chosenView) =>
+                onChartViewChange(message, plannedChartType, chosenView)
+            : undefined
+        }
         result={execution}
         visualization={visualization}
       />,

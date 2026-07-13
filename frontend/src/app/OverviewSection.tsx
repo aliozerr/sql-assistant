@@ -37,10 +37,12 @@ export function OverviewSection({
     isCreatingWorkspace,
     deletingWorkspaceIds,
     isUpdatingResponseLanguage,
+    isUpdatingImprovementTelemetry,
     workspaceError,
     handleCreateWorkspace,
     handleDeleteWorkspace,
     handleUpdateResponseLanguage,
+    handleUpdateImprovementTelemetryEnabled,
   } = workspacesModel;
 
   return (
@@ -142,6 +144,31 @@ export function OverviewSection({
                 {selectedWorkspace.role === "owner"
                   ? "Language the assistant answers in for this workspace."
                   : "Only the workspace owner can change the answer language."}
+              </small>
+              <label
+                className="workspace-toggle"
+                htmlFor="workspace-improvement-telemetry"
+              >
+                <input
+                  checked={selectedWorkspace.improvement_telemetry_enabled}
+                  disabled={
+                    selectedWorkspace.role !== "owner" || isUpdatingImprovementTelemetry
+                  }
+                  id="workspace-improvement-telemetry"
+                  onChange={(event) =>
+                    void handleUpdateImprovementTelemetryEnabled(
+                      selectedWorkspace,
+                      event.target.checked,
+                    )
+                  }
+                  type="checkbox"
+                />
+                <span>Share improvement telemetry</span>
+              </label>
+              <small>
+                {selectedWorkspace.role === "owner"
+                  ? "Metadata-only signals (edited-SQL diffs, chip clicks, chart overrides, repair pairs). No result rows are ever captured."
+                  : "Only the workspace owner can change the improvement telemetry setting."}
               </small>
             </div>
             <div className="workspace-summary-details">

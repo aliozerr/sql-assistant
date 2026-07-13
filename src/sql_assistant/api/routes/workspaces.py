@@ -28,6 +28,7 @@ from sql_assistant.platform.workspace.service import (
     create_workspace,
     delete_workspace,
     list_user_workspaces,
+    update_workspace_improvement_telemetry_enabled,
     update_workspace_response_language,
 )
 from sql_assistant.platform.workspace.session_service import (
@@ -113,13 +114,23 @@ def update_workspace_endpoint(
             detail="Only workspace owners can update workspace settings.",
         )
 
-    update_workspace_response_language(session, workspace, payload.response_language)
+    audit_metadata: dict[str, object] = {}
+    if payload.response_language is not None:
+        update_workspace_response_language(session, workspace, payload.response_language)
+        audit_metadata["response_language"] = workspace.response_language.value
+    if payload.improvement_telemetry_enabled is not None:
+        update_workspace_improvement_telemetry_enabled(
+            session, workspace, payload.improvement_telemetry_enabled
+        )
+        audit_metadata["improvement_telemetry_enabled"] = (
+            workspace.improvement_telemetry_enabled
+        )
     create_audit_log(
         session,
         event_type="workspace.settings_updated",
         user=current_user,
         workspace=workspace,
-        metadata={"response_language": workspace.response_language.value},
+        metadata=audit_metadata,
     )
     session.commit()
     session.refresh(workspace)
