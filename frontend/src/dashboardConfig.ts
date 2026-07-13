@@ -14,9 +14,32 @@ export const dashboardSections = [
 
 export type DashboardSectionId = (typeof dashboardSections)[number]["id"];
 
+/**
+ * The platform-admin console nav entry. It is not part of `dashboardSections`
+ * (which are workspace-scoped and shown to everyone); it renders only for users
+ * whose platform role grants console access.
+ */
+export const platformNavSection = { id: "platform", label: "Platform" } as const;
+
+/** A dashboard section id, plus the role-gated platform console. */
+export type AppSectionId = DashboardSectionId | typeof platformNavSection.id;
+
 /** Return the dashboard section from the current URL hash when it is known. */
 export function getInitialDashboardSection(): DashboardSectionId {
   const hash = globalThis.location?.hash.replace("#", "");
   const matchedSection = dashboardSections.find((section) => section.id === hash);
   return matchedSection?.id ?? "overview";
+}
+
+/**
+ * Resolve the initial section including the platform console. Access is not
+ * checked here (the hash is role-agnostic); the caller must fall back when the
+ * viewer lacks platform access.
+ */
+export function getInitialAppSection(): AppSectionId {
+  const hash = globalThis.location?.hash.replace("#", "");
+  if (hash === platformNavSection.id) {
+    return platformNavSection.id;
+  }
+  return getInitialDashboardSection();
 }
