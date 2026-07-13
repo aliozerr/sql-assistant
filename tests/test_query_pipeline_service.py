@@ -2306,6 +2306,21 @@ def test_run_sql_pipeline_repairs_execution_error_once(
         {"order_month": "2026-02", "order_count": 1},
     ]
     assert len(calls) == 3
+    # The successful repair is captured as a product-improvement signal so we
+    # can study repair pairs without ever holding onto result rows.
+    from sql_assistant.platform.models import ProductSignal, ProductSignalType
+
+    signals = (
+        session.query(ProductSignal)
+        .filter_by(signal_type=ProductSignalType.REPAIR_PAIR)
+        .all()
+    )
+    assert len(signals) == 1
+    payload = signals[0].payload_json
+    assert payload["succeeded"] is True
+    assert payload["error_class"] == "ReadOnlyQueryExecutionError"
+    assert "DATE_TRUNC" in payload["failed_sql"]
+    assert payload["repaired_sql"].startswith("SELECT substr(created_at, 1, 7)")
 
 
 def test_run_sql_pipeline_does_not_retry_readonly_validation_failure(
@@ -3365,6 +3380,21 @@ def test_pipeline_policy_denies_member_before_execution(
     assert policy_metadata["rule_count"] == 1
     assert any("orders.country" in violation for violation in policy_metadata["violations"])
     assert "data access policy" in result.assistant_content
+    # The policy denial is captured as a product-improvement signal too, so we
+    # can track policy pressure without touching schema names.
+    from sql_assistant.platform.models import ProductSignal, ProductSignalType
+
+    signals = (
+        session.query(ProductSignal)
+        .filter_by(signal_type=ProductSignalType.POLICY_DENIAL)
+        .all()
+    )
+    assert len(signals) == 1
+    assert signals[0].payload_json == {
+        "surface": "chat_pipeline",
+        "rule_count": 1,
+        "violation_count": 1,
+    }
 
 
 def test_pipeline_policy_allows_workspace_owner(

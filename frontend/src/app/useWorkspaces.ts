@@ -5,6 +5,7 @@ import {
   createWorkspace,
   deleteWorkspace,
   listWorkspaces,
+  updateWorkspaceImprovementTelemetryEnabled,
   updateWorkspaceResponseLanguage,
 } from "../lib/api";
 import { getInitialWorkspace } from "../lib/workspace";
@@ -29,12 +30,17 @@ export type WorkspacesModel = {
   isCreatingWorkspace: boolean;
   deletingWorkspaceIds: string[];
   isUpdatingResponseLanguage: boolean;
+  isUpdatingImprovementTelemetry: boolean;
   workspaceError: string | null;
   handleCreateWorkspace: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   handleDeleteWorkspace: (workspace: Workspace) => Promise<void>;
   handleUpdateResponseLanguage: (
     workspace: Workspace,
     responseLanguage: ResponseLanguage,
+  ) => Promise<void>;
+  handleUpdateImprovementTelemetryEnabled: (
+    workspace: Workspace,
+    improvementTelemetryEnabled: boolean,
   ) => Promise<void>;
 };
 
@@ -53,6 +59,7 @@ export function useWorkspaces({
   const [isCreatingWorkspace, setIsCreatingWorkspace] = useState(false);
   const [deletingWorkspaceIds, setDeletingWorkspaceIds] = useState<string[]>([]);
   const [isUpdatingResponseLanguage, setIsUpdatingResponseLanguage] = useState(false);
+  const [isUpdatingImprovementTelemetry, setIsUpdatingImprovementTelemetry] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -201,6 +208,44 @@ export function useWorkspaces({
     }
   }
 
+  async function handleUpdateImprovementTelemetryEnabled(
+    workspace: Workspace,
+    improvementTelemetryEnabled: boolean,
+  ): Promise<void> {
+    if (workspace.improvement_telemetry_enabled === improvementTelemetryEnabled) {
+      return;
+    }
+
+    setWorkspaceError(null);
+    setIsUpdatingImprovementTelemetry(true);
+
+    try {
+      const updatedWorkspace = await withAuthenticatedSession((token) =>
+        updateWorkspaceImprovementTelemetryEnabled(
+          token,
+          workspace.id,
+          improvementTelemetryEnabled,
+        ),
+      );
+      setWorkspaces((currentWorkspaces) =>
+        currentWorkspaces.map((currentWorkspace) =>
+          currentWorkspace.id === updatedWorkspace.id ? updatedWorkspace : currentWorkspace,
+        ),
+      );
+      setSelectedWorkspace((currentWorkspace) =>
+        currentWorkspace?.id === updatedWorkspace.id ? updatedWorkspace : currentWorkspace,
+      );
+    } catch (error) {
+      setWorkspaceError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not update the improvement telemetry setting.",
+      );
+    } finally {
+      setIsUpdatingImprovementTelemetry(false);
+    }
+  }
+
   return {
     workspaces,
     selectedWorkspace,
@@ -211,9 +256,11 @@ export function useWorkspaces({
     isCreatingWorkspace,
     deletingWorkspaceIds,
     isUpdatingResponseLanguage,
+    isUpdatingImprovementTelemetry,
     workspaceError,
     handleCreateWorkspace,
     handleDeleteWorkspace,
     handleUpdateResponseLanguage,
+    handleUpdateImprovementTelemetryEnabled,
   };
 }

@@ -33,6 +33,7 @@ def to_workspace_response(workspace: Workspace, user: User) -> WorkspaceResponse
         slug=workspace.slug,
         role=get_user_workspace_role(workspace, user),
         response_language=workspace.response_language,
+        improvement_telemetry_enabled=workspace.improvement_telemetry_enabled,
     )
 
 

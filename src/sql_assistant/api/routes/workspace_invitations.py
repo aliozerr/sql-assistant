@@ -339,6 +339,7 @@ def accept_workspace_invitation_endpoint(
             slug=invitation.workspace.slug,
             role=membership.role,
             response_language=invitation.workspace.response_language,
+            improvement_telemetry_enabled=invitation.workspace.improvement_telemetry_enabled,
         ),
         invitation=to_workspace_invitation_response(invitation),
     )

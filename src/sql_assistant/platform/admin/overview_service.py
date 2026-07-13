@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from sql_assistant.platform.models import (
     DatabaseConnection,
     LLMProviderConnection,
+    ProductSignal,
+    ProductSignalType,
     UsageEvent,
     UsageEventStatus,
     User,
@@ -17,6 +19,7 @@ from sql_assistant.platform.models import (
 
 DEFAULT_USAGE_WINDOW_DAYS = 30
 DEFAULT_OPERATION_WINDOW_DAYS = 7
+DEFAULT_SIGNAL_WINDOW_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,14 @@ class PlatformOperationCount:
 
 
 @dataclass(frozen=True)
+class PlatformSignalCount:
+    """Count of product-improvement signals for one signal type in the window."""
+
+    signal_type: str
+    count: int
+
+
+@dataclass(frozen=True)
 class PlatformOverview:
     """Secretless platform overview: counts plus recent usage aggregates."""
 
@@ -58,6 +69,8 @@ class PlatformOverview:
     daily_usage: list[PlatformDailyUsage]
     operation_window_days: int
     operation_breakdown: list[PlatformOperationCount]
+    signal_window_days: int
+    signal_breakdown: list[PlatformSignalCount]
 
 
 def get_platform_overview(
@@ -66,6 +79,7 @@ def get_platform_overview(
     now: datetime | None = None,
     usage_window_days: int = DEFAULT_USAGE_WINDOW_DAYS,
     operation_window_days: int = DEFAULT_OPERATION_WINDOW_DAYS,
+    signal_window_days: int = DEFAULT_SIGNAL_WINDOW_DAYS,
 ) -> PlatformOverview:
     """Return counts plus a dense recent usage time series for the platform."""
 
@@ -84,7 +98,46 @@ def get_platform_overview(
             now=resolved_now,
             window_days=operation_window_days,
         ),
+        signal_window_days=signal_window_days,
+        signal_breakdown=_platform_signal_breakdown(
+            session,
+            now=resolved_now,
+            window_days=signal_window_days,
+        ),
     )
+
+
+def _platform_signal_breakdown(
+    session: Session,
+    *,
+    now: datetime,
+    window_days: int,
+) -> list[PlatformSignalCount]:
+    """Return counts of each product-signal type in the recent window.
+
+    Every :class:`~sql_assistant.platform.models.ProductSignalType` value
+    appears exactly once — zero-fill so the console can render a stable set of
+    columns instead of hiding untriggered signal types.
+    """
+
+    cutoff = now - timedelta(days=max(1, window_days))
+    statement = (
+        select(ProductSignal.signal_type, func.count(ProductSignal.id))
+        .where(ProductSignal.created_at >= cutoff)
+        .group_by(ProductSignal.signal_type)
+    )
+    by_type = {
+        _enum_or_string(signal_type): int(count)
+        for signal_type, count in session.execute(statement).all()
+    }
+    counts = [
+        PlatformSignalCount(
+            signal_type=signal_type.value,
+            count=by_type.get(signal_type.value, 0),
+        )
+        for signal_type in ProductSignalType
+    ]
+    return sorted(counts, key=lambda item: (-item.count, item.signal_type))
 
 
 def _platform_totals(session: Session) -> PlatformOverviewTotals:

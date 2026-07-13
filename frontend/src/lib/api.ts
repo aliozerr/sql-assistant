@@ -1,3 +1,4 @@
+import type { ProductSignalRequestBody } from "./productSignal";
 import type {
   AuditLog,
   AuthResponse,
@@ -569,6 +570,40 @@ export function updateWorkspaceResponseLanguage(
     headers: authHeaders(accessToken),
     body: JSON.stringify({ response_language: responseLanguage }),
   });
+}
+
+export function updateWorkspaceImprovementTelemetryEnabled(
+  accessToken: string,
+  workspaceId: string,
+  improvementTelemetryEnabled: boolean,
+): Promise<Workspace> {
+  return request<Workspace>(`/workspaces/${workspaceId}`, {
+    method: "PATCH",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({
+      improvement_telemetry_enabled: improvementTelemetryEnabled,
+    }),
+  });
+}
+
+/**
+ * Fire-and-forget product signal ingest.
+ *
+ * The endpoint returns 202 with a small ``{accepted}`` body; the frontend
+ * discards it. A rejected request (401, 422, 429, 500…) is intentionally
+ * silent — telemetry is best-effort and must never surface an error to the
+ * user or block a subsequent chat turn.
+ */
+export function sendProductSignal(
+  accessToken: string,
+  workspaceId: string,
+  body: ProductSignalRequestBody,
+): Promise<void> {
+  return request<void>(`/workspaces/${workspaceId}/product-signals`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(body),
+  }).catch(() => undefined);
 }
 
 export function listWorkspaceMembers(

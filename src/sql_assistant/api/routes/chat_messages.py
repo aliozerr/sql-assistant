@@ -41,15 +41,24 @@ from sql_assistant.platform.observability.abuse_guard_service import (
     require_text_within_limit,
 )
 from sql_assistant.platform.observability.audit_service import create_audit_log
+from sql_assistant.platform.observability.product_signal_service import (
+    record_clarification_outcome,
+    record_policy_denial,
+    record_sql_edit_pair,
+)
 from sql_assistant.platform.observability.rate_limit_service import enforce_chat_rate_limit
 from sql_assistant.platform.query.chat_sql_rerun_service import (
     ChatSqlRerunExecutionError,
+    ChatSqlRerunPolicyDeniedError,
     ChatSqlRerunResult,
     ChatSqlRerunValidationError,
     rerun_edited_sql,
     resolve_rerun_row_limit,
 )
-from sql_assistant.platform.query.query_pipeline_service import run_sql_pipeline_skeleton
+from sql_assistant.platform.query.query_pipeline_service import (
+    hash_text,
+    run_sql_pipeline_skeleton,
+)
 from sql_assistant.platform.query.query_safety_service import serialize_query_safety_metadata
 from sql_assistant.platform.schemas import (
     ChatMessageCreateRequest,
@@ -284,6 +293,28 @@ def get_message_generated_sql(message: ChatMessage) -> str | None:
     if isinstance(sql, str) and sql.strip():
         return sql
     return None
+
+
+def _source_sql_hash_from_metadata(metadata: dict[str, object]) -> str:
+    """Return the source message's stored SQL hash, or hash its SQL on the fly.
+
+    The improvement telemetry service records the *original* SQL by its hash so
+    the edited-SQL diff pair can be studied later without duplicating the SQL
+    text; the message metadata already carries either ``sql_hash`` or the SQL
+    itself, so we prefer the stored hash and fall back to a live hash of the
+    generated SQL. Returns an empty string only when neither is available (the
+    caller is already guarded against a missing generated SQL).
+    """
+
+    sql_generation = metadata.get("sql_generation")
+    if isinstance(sql_generation, dict):
+        stored_hash = sql_generation.get("sql_hash")
+        if isinstance(stored_hash, str) and stored_hash:
+            return stored_hash
+        sql_text = sql_generation.get("sql")
+        if isinstance(sql_text, str) and sql_text.strip():
+            return hash_text(sql_text)
+    return ""
 
 
 def get_message_database_connection_id(message: ChatMessage) -> UUID | None:
@@ -642,6 +673,7 @@ def ask_chat_question_endpoint(
         payload.question,
         metadata=request_metadata,
     )
+    prior_clarification_question = _previous_clarification_question(conversation_messages)
     pipeline_started_at = perf_counter()
     pipeline_result = run_sql_pipeline_skeleton(
         question=payload.question,
@@ -693,6 +725,15 @@ def ask_chat_question_endpoint(
             ),
         ),
     )
+    if prior_clarification_question is not None:
+        record_clarification_outcome(
+            session,
+            workspace=workspace,
+            user=current_user,
+            asked_question_hash=hash_text(prior_clarification_question),
+            answer_hash=hash_text(payload.question),
+            resulting_status=_pipeline_status_label(pipeline_result.metadata),
+        )
     session.commit()
     session.refresh(user_message)
     session.refresh(assistant_message)
@@ -700,6 +741,40 @@ def ask_chat_question_endpoint(
         user_message=to_chat_message_response(user_message),
         assistant_message=to_chat_message_response(assistant_message),
     )
+
+
+def _previous_clarification_question(
+    conversation_messages: list[ChatMessage],
+) -> str | None:
+    """Return the prior assistant clarifying question when this turn answers one.
+
+    Mirrors the pipeline's one-round guard: the most recent assistant turn is
+    inspected, and its clarification question is returned only when that turn's
+    metadata reports ``needs_clarification``. Any earlier clarifying question is
+    ignored because the guard already forbids a second clarification per thread.
+    """
+
+    for message in reversed(conversation_messages):
+        if message.role is not ChatMessageRole.ASSISTANT:
+            continue
+        if message.metadata_json.get("query_pipeline_status") != "needs_clarification":
+            return None
+        clarification = message.metadata_json.get("clarification")
+        if isinstance(clarification, dict):
+            question = clarification.get("question")
+            if isinstance(question, str) and question.strip():
+                return question
+        return None
+    return None
+
+
+def _pipeline_status_label(pipeline_metadata: dict[str, object]) -> str:
+    """Return the pipeline status label used for clarification outcome signals."""
+
+    status_value = pipeline_metadata.get("query_pipeline_status")
+    if isinstance(status_value, str) and status_value:
+        return status_value
+    return "unknown"
 
 
 @router.post(
@@ -757,6 +832,7 @@ def rerun_chat_message_sql_endpoint(
             detail="Database connection was not found.",
         )
 
+    source_sql_hash = _source_sql_hash_from_metadata(source_message.metadata_json)
     try:
         rerun_result = rerun_edited_sql(
             session,
@@ -767,12 +843,63 @@ def rerun_chat_message_sql_endpoint(
             sql=payload.sql,
             row_limit=resolve_rerun_row_limit(source_message.metadata_json),
         )
+    except ChatSqlRerunPolicyDeniedError as error:
+        # Capture the improvement signal before returning the 400 so a workspace
+        # that is measuring policy pressure sees rerun-time denials too.
+        record_policy_denial(
+            session,
+            workspace=workspace,
+            user=current_user,
+            surface="chat_sql_rerun",
+            rule_count=error.decision.rule_count,
+            violation_count=len(error.decision.violations),
+        )
+        record_sql_edit_pair(
+            session,
+            workspace=workspace,
+            user=current_user,
+            source_message_id=str(source_message.id),
+            source_sql_hash=source_sql_hash,
+            edited_sql_hash=hash_text(payload.sql),
+            edited_sql=payload.sql,
+            validation_passed=True,
+            execution_status="policy_denied",
+        )
+        session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
     except ChatSqlRerunValidationError as error:
+        record_sql_edit_pair(
+            session,
+            workspace=workspace,
+            user=current_user,
+            source_message_id=str(source_message.id),
+            source_sql_hash=source_sql_hash,
+            edited_sql_hash=hash_text(payload.sql),
+            edited_sql=payload.sql,
+            validation_passed=False,
+            execution_status="not_started",
+        )
+        session.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
     except ChatSqlRerunExecutionError as error:
+        record_sql_edit_pair(
+            session,
+            workspace=workspace,
+            user=current_user,
+            source_message_id=str(source_message.id),
+            source_sql_hash=source_sql_hash,
+            edited_sql_hash=hash_text(payload.sql),
+            edited_sql=payload.sql,
+            validation_passed=True,
+            execution_status="failed",
+        )
+        session.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
@@ -805,6 +932,17 @@ def rerun_chat_message_sql_endpoint(
             database_connection_id=database_connection.id,
             rerun_result=rerun_result,
         ),
+    )
+    record_sql_edit_pair(
+        session,
+        workspace=workspace,
+        user=current_user,
+        source_message_id=str(source_message.id),
+        source_sql_hash=source_sql_hash,
+        edited_sql_hash=rerun_result.sql_hash,
+        edited_sql=rerun_result.sql,
+        validation_passed=True,
+        execution_status="succeeded",
     )
     session.commit()
     session.refresh(assistant_message)
@@ -922,6 +1060,9 @@ async def ask_chat_question_stream_endpoint(
                     workspace_obj,
                     chat_session_obj,
                 )
+                prior_clarification_question = _previous_clarification_question(
+                    conversation_messages
+                )
                 request_metadata: dict[str, object] = {
                     "llm_provider_connection_id": str(llm_obj.id),
                     "database_connection_id": str(database_obj.id),
@@ -991,6 +1132,15 @@ async def ask_chat_question_stream_endpoint(
                         ),
                     ),
                 )
+                if prior_clarification_question is not None:
+                    record_clarification_outcome(
+                        worker_session,
+                        workspace=workspace_obj,
+                        user=user_obj,
+                        asked_question_hash=hash_text(prior_clarification_question),
+                        answer_hash=hash_text(question),
+                        resulting_status=_pipeline_status_label(pipeline_result.metadata),
+                    )
                 worker_session.commit()
                 worker_session.refresh(user_message)
                 worker_session.refresh(assistant_message)

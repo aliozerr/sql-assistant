@@ -35,6 +35,7 @@ from sql_assistant.platform.admin.schemas import (
     PlatformOperationCountResponse,
     PlatformOverviewResponse,
     PlatformOverviewTotalsResponse,
+    PlatformSignalCountResponse,
     PlatformUserDetailResponse,
     PlatformUserListResponse,
     PlatformUserMembershipResponse,
@@ -82,6 +83,14 @@ def _to_overview_response(overview: PlatformOverview) -> PlatformOverviewRespons
                 count=item.count,
             )
             for item in overview.operation_breakdown
+        ],
+        signal_window_days=overview.signal_window_days,
+        signal_breakdown=[
+            PlatformSignalCountResponse(
+                signal_type=item.signal_type,
+                count=item.count,
+            )
+            for item in overview.signal_breakdown
         ],
     )
 

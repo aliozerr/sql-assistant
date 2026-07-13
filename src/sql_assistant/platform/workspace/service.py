@@ -104,6 +104,18 @@ def update_workspace_response_language(
     return workspace
 
 
+def update_workspace_improvement_telemetry_enabled(
+    session: Session,
+    workspace: Workspace,
+    improvement_telemetry_enabled: bool,
+) -> Workspace:
+    """Toggle the workspace-level opt-out for improvement telemetry."""
+
+    workspace.improvement_telemetry_enabled = improvement_telemetry_enabled
+    session.flush()
+    return workspace
+
+
 def delete_workspace(session: Session, workspace: Workspace) -> None:
     """Delete a workspace and its owned workspace-scoped records."""
 
