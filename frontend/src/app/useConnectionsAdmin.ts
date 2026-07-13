@@ -719,11 +719,19 @@ export function useConnectionsAdmin(options: UseConnectionsAdminOptions) {
         setDatabaseConnections((currentConnections) =>
           currentConnections.filter((connection) => connection.id !== connectionId),
         );
-        setMetadataConnectionId((currentConnectionId) =>
-          currentConnectionId === connectionId ? "" : currentConnectionId,
-        );
-        setDatabaseSchema(null);
-        setDatabaseRoutines(null);
+        // Only clear the shared metadata snapshot when the deleted connection
+        // is the one currently inspected — otherwise deleting an unrelated
+        // connection would wipe another connection's metadata/ER view. Route
+        // the check through setMetadataConnectionId's functional updater so we
+        // read the current id from React's state, not a stale closure.
+        setMetadataConnectionId((currentConnectionId) => {
+          if (currentConnectionId === connectionId) {
+            setDatabaseSchema(null);
+            setDatabaseRoutines(null);
+            return "";
+          }
+          return currentConnectionId;
+        });
         if (accessEditorConnectionId === connectionId) {
           closeConnectionAccessEditor();
         }
