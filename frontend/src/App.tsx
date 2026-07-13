@@ -12,15 +12,18 @@ import {
   MessageSquare,
   Moon,
   ScrollText,
+  ShieldCheck,
   Sun,
   Users,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
 
 import { AuthScreen } from "./AuthScreen";
 import {
   dashboardSections,
-  getInitialDashboardSection,
+  getInitialAppSection,
+  platformNavSection,
+  type AppSectionId,
   type DashboardSectionId,
 } from "./dashboardConfig";
 import { AuditLogList } from "./AuditLogList";
@@ -33,6 +36,7 @@ import { SavedReportDashboardsPanel } from "./SavedReportDashboardsPanel";
 import { SavedReportsPanel } from "./SavedReportsPanel";
 import { WorkspaceAccessPanel } from "./WorkspaceAccessPanel";
 import { canManageWorkspace, getWorkspaceInitials } from "./lib/workspace";
+import { canAccessPlatformConsole } from "./lib/platformAdmin";
 import { normalizeEmail } from "./lib/invitationLinks";
 import { useConfirm, usePrompt } from "./ConfirmDialog";
 import type {
@@ -58,6 +62,12 @@ import { useQueryMemory } from "./app/useQueryMemory";
 import { useReports } from "./app/useReports";
 import { useWorkspaceAccess } from "./app/useWorkspaceAccess";
 import { useWorkspaces } from "./app/useWorkspaces";
+
+// Lazy-loaded so the platform console (Recharts + its panels) stays out of the
+// main bundle; only platform admins/auditors ever fetch this chunk.
+const PlatformSection = lazy(() =>
+  import("./app/PlatformSection").then((module) => ({ default: module.PlatformSection })),
+);
 
 const dashboardSectionIcons: Record<DashboardSectionId, ComponentType<{ size?: number }>> = {
   overview: LayoutDashboard,
@@ -161,6 +171,7 @@ function Dashboard({
   const selectedWorkspaceIdRef = useRef<string | null>(null);
   const confirm = useConfirm();
   const promptDialog = usePrompt();
+  const hasPlatformAccess = canAccessPlatformConsole(authState.user.platform_role);
 
   const { withAuthenticatedSession } = useDashboardSession({
     authState,
@@ -186,9 +197,15 @@ function Dashboard({
   const [metadataConnectionId, setMetadataConnectionId] = useState("");
   const [databaseSchema, setDatabaseSchema] = useState<DatabaseSchemaMetadata | null>(null);
   const [databaseRoutines, setDatabaseRoutines] = useState<DatabaseRoutinesMetadata | null>(null);
-  const [activeSection, setActiveSection] = useState<DashboardSectionId>(
-    getInitialDashboardSection,
-  );
+  const [activeSection, setActiveSection] = useState<AppSectionId>(() => {
+    const initialSection = getInitialAppSection();
+    // A viewer without platform access must never land on the platform console,
+    // even via a #platform deep link.
+    if (initialSection === platformNavSection.id && !hasPlatformAccess) {
+      return "overview";
+    }
+    return initialSection;
+  });
 
   function isCurrentWorkspace(workspaceId: string): boolean {
     return selectedWorkspaceIdRef.current === workspaceId;
@@ -358,6 +375,19 @@ function Dashboard({
               </a>
             );
           })}
+          {hasPlatformAccess ? (
+            <a
+              className={`platform-nav-entry ${
+                activeSection === platformNavSection.id ? "active" : ""
+              }`}
+              href={`#${platformNavSection.id}`}
+              onClick={() => setActiveSection(platformNavSection.id)}
+            >
+              <ShieldCheck size={17} />
+              <span>{platformNavSection.label}</span>
+              <small>PA</small>
+            </a>
+          ) : null}
         </nav>
         <div className="sidebar-account">
           <div className="sidebar-account-tools">
@@ -592,6 +622,20 @@ function Dashboard({
               workspace={selectedWorkspace}
             />
           )
+        ) : null}
+
+        {activeSection === platformNavSection.id && hasPlatformAccess ? (
+          <Suspense fallback={<p className="empty-state">Loading platform console…</p>}>
+            <PlatformSection
+              accessToken={authState.accessToken}
+              activeSection={activeSection}
+              confirm={confirm}
+              currentUserId={authState.user.id}
+              hasPlatformAccess={hasPlatformAccess}
+              platformRole={authState.user.platform_role}
+              withAuthenticatedSession={withAuthenticatedSession}
+            />
+          </Suspense>
         ) : null}
       </section>
     </main>

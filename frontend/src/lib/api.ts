@@ -13,6 +13,14 @@ import type {
   DashboardUpdatePayload,
   DataAccessPolicyRules,
   DataAccessPolicyRuleType,
+  PlatformAuditEventList,
+  PlatformAuditFilters,
+  PlatformMembershipRemoved,
+  PlatformOverview,
+  PlatformUserDetail,
+  PlatformUserList,
+  PlatformUserListFilters,
+  PlatformUserSummary,
   DatabaseConnection,
   DatabaseConnectionAccess,
   DatabaseProviderType,
@@ -1089,4 +1097,94 @@ export function deleteDashboard(
     method: "DELETE",
     headers: authHeaders(accessToken),
   });
+}
+
+// --- Platform admin console (all under /platform; read = admin|auditor,
+// mutate = admin only). Query strings are built by lib/platformAdmin helpers. ---
+
+export function getPlatformOverview(accessToken: string): Promise<PlatformOverview> {
+  return request<PlatformOverview>("/platform/overview", {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listPlatformUsers(
+  accessToken: string,
+  queryString = "",
+): Promise<PlatformUserList> {
+  return request<PlatformUserList>(`/platform/users${queryString}`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function getPlatformUser(
+  accessToken: string,
+  userId: string,
+): Promise<PlatformUserDetail> {
+  return request<PlatformUserDetail>(`/platform/users/${userId}`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listPlatformAuditEvents(
+  accessToken: string,
+  queryString = "",
+): Promise<PlatformAuditEventList> {
+  return request<PlatformAuditEventList>(`/platform/audit-events${queryString}`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function deactivatePlatformUser(
+  accessToken: string,
+  userId: string,
+): Promise<PlatformUserSummary> {
+  return request<PlatformUserSummary>(`/platform/users/${userId}/deactivate`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function reactivatePlatformUser(
+  accessToken: string,
+  userId: string,
+): Promise<PlatformUserSummary> {
+  return request<PlatformUserSummary>(`/platform/users/${userId}/reactivate`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function grantPlatformAuditor(
+  accessToken: string,
+  userId: string,
+): Promise<PlatformUserSummary> {
+  return request<PlatformUserSummary>(`/platform/users/${userId}/auditor-role`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function revokePlatformAuditor(
+  accessToken: string,
+  userId: string,
+): Promise<PlatformUserSummary> {
+  return request<PlatformUserSummary>(`/platform/users/${userId}/auditor-role`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function removePlatformWorkspaceMember(
+  accessToken: string,
+  workspaceId: string,
+  userId: string,
+): Promise<PlatformMembershipRemoved> {
+  return request<PlatformMembershipRemoved>(
+    `/platform/workspaces/${workspaceId}/members/${userId}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(accessToken),
+    },
+  );
 }

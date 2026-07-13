@@ -1,10 +1,17 @@
 export type AuthMode = "login" | "register";
 
+/**
+ * Global platform role assigned directly to a user. `admin` can read and mutate
+ * the platform console; `platform_auditor` is read-only; `user` has no console
+ * access. Mirrors `PlatformRole` in the backend `platform.models`.
+ */
+export type PlatformRole = "admin" | "platform_auditor" | "user";
+
 export type User = {
   id: string;
   email: string;
   full_name: string | null;
-  platform_role: "admin" | "user";
+  platform_role: PlatformRole;
   is_active: boolean;
   email_verified_at: string | null;
 };
@@ -487,4 +494,123 @@ export type DashboardCreatePayload = {
 export type DashboardUpdatePayload = {
   name?: string;
   saved_report_ids?: string[];
+};
+
+// --- Platform admin console (mirrors platform/admin/schemas.py) ---
+
+export type PlatformOverviewTotals = {
+  user_count: number;
+  active_user_count: number;
+  workspace_count: number;
+  database_connection_count: number;
+  llm_connection_count: number;
+};
+
+export type PlatformDailyUsage = {
+  date: string;
+  call_count: number;
+  input_tokens: number;
+  output_tokens: number;
+  error_count: number;
+};
+
+export type PlatformOperationCount = {
+  operation_type: string;
+  count: number;
+};
+
+export type PlatformOverview = {
+  totals: PlatformOverviewTotals;
+  usage_window_days: number;
+  daily_usage: PlatformDailyUsage[];
+  operation_window_days: number;
+  operation_breakdown: PlatformOperationCount[];
+};
+
+export type PlatformUserSummary = {
+  id: string;
+  email: string;
+  platform_role: PlatformRole;
+  is_active: boolean;
+  created_at: string;
+  last_activity_at: string | null;
+  workspace_count: number;
+};
+
+export type PlatformUserList = {
+  users: PlatformUserSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type PlatformUserMembership = {
+  workspace_id: string;
+  workspace_name: string;
+  role: WorkspaceRole;
+};
+
+export type PlatformUserUsageTotals = {
+  window_days: number;
+  call_count: number;
+  input_tokens: number;
+  output_tokens: number;
+  error_count: number;
+};
+
+export type PlatformUserDetail = {
+  id: string;
+  email: string;
+  full_name: string | null;
+  platform_role: PlatformRole;
+  is_active: boolean;
+  created_at: string;
+  last_activity_at: string | null;
+  memberships: PlatformUserMembership[];
+  workspace_count: number;
+  chat_session_count: number;
+  database_connections_used: number;
+  usage: PlatformUserUsageTotals;
+};
+
+export type PlatformAuditEvent = {
+  id: string;
+  event_type: string;
+  user_id: string | null;
+  workspace_id: string | null;
+  created_at: string;
+  metadata_summary: Record<string, unknown>;
+};
+
+export type PlatformAuditEventList = {
+  events: PlatformAuditEvent[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type PlatformMembershipRemoved = {
+  workspace_id: string;
+  user_id: string;
+  role: WorkspaceRole;
+  removed: boolean;
+};
+
+/** Client-side filters for the platform user list. */
+export type PlatformUserListFilters = {
+  email?: string;
+  is_active?: boolean | null;
+  limit?: number;
+  offset?: number;
+};
+
+/** Client-side filters for the platform audit explorer. */
+export type PlatformAuditFilters = {
+  user_id?: string;
+  workspace_id?: string;
+  event_type_prefix?: string;
+  start?: string;
+  end?: string;
+  limit?: number;
+  offset?: number;
 };

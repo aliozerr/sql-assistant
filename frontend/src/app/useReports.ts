@@ -1,4 +1,4 @@
-import { Dispatch, SetStateAction, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   ApiError,
@@ -27,7 +27,9 @@ type UseReportsOptions = {
   withAuthenticatedSession: WithAuthenticatedSession;
   selectedWorkspace: Workspace | null;
   activeSection: string;
-  setActiveSection: Dispatch<SetStateAction<DashboardSectionId>>;
+  // Only ever navigates to a workspace section ("reports"); a plain setter keeps
+  // it compatible with App's wider section union (which also includes platform).
+  setActiveSection: (section: DashboardSectionId) => void;
   confirm: ConfirmFn;
   promptDialog: PromptFn;
   // "Save as report" is launched from a chat answer, so it reads the chat's
