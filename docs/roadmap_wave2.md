@@ -5,24 +5,42 @@
 > causes, batch briefs, model contract, status, and the Wave-3 backlog.
 > Updated by the orchestrator at every batch boundary.
 
-## Status
+## Status — WAVE 2 COMPLETE
 
-| Batch | Branch | Assignee | Status |
-|---|---|---|---|
-| Step 0 | `docs/wave2-roadmap` | Fable | **PR open** |
-| F1 platform/ reorg | `refactor/platform-packages` | Opus 4.7 xhigh (fb: 4.8 mid) | pending |
-| F2 App.tsx domain hooks | `refactor/app-domain-hooks` | Opus 4.8 xhigh | pending |
-| A1 Turkish grounded answers | `feature/turkish-grounded-answers` | Opus 4.8 xhigh | pending |
-| A2 eval dataset framework | `feature/eval-dataset-framework` | Opus 4.7 xhigh (fb: 4.8 mid) | pending |
-| B1 follow-up schema grounding | `feature/followup-schema-grounding` | Opus 4.7 xhigh (fb: 4.8 mid) | pending |
-| B2 chart overhaul | `feature/chart-overhaul` | Opus 4.8 xhigh | pending |
-| C1 platform-admin API | `feature/platform-admin-api` | Opus 4.8 xhigh | pending |
-| C2 platform-admin UI | `feature/platform-admin-ui` | Opus 4.8 xhigh | pending |
-| D improvement telemetry | `feature/improvement-telemetry` | Opus 4.7 xhigh (fb: 4.8 mid) | pending |
-| E closing pass (+S6 if capacity) | — | Fable | pending |
+| Batch | PR | Status |
+|---|---|---|
+| Step 0 roadmap + AGENTS.md rules | #53 | **merged** |
+| F1 platform/ reorg (49 modules → 7 subpackages) | #54 | **merged** |
+| F2 App.tsx → domain hooks (4295 → 599 lines) | #55 | **merged** |
+| A1 Turkish grounded answers (`response_language`, value-bearing fast path, `result_preview`) | #56 | **merged** |
+| A2 eval dataset framework (linter, objective tiers, 30-case Pagila golden set) | #57 | **merged** |
+| B1 follow-up schema grounding + hallucination filter | #58 | **merged** |
+| B2 chart overhaul (hybrid selection, 5 new types, tr-TR formatting) | #59 | **merged** |
+| C1 platform-admin API (metadata-only console, auditor role, suspension) | #60 | **merged** |
+| C2 platform-admin UI (lazy Platform section) | #61 | **merged** |
+| D improvement telemetry (`product_signals`, 6 signal types, opt-out) | #62 | **merged** |
+| E closing pass: fixes PR `fix/wave2-closing-frontend` + this doc update | — | in flight |
 
-Wave 1 shipped PRs #46–51 + the saved-report policy fix; main was last green
-at 752 backend / 152 frontend tests, alembic head `0035_data_access_policies`.
+End state: 957 backend + 209 frontend tests green on merged main; alembic head
+`0038_product_signals`; migrations added this wave: 0036 (response_language),
+0037 (platform_auditor), 0038 (product_signals + telemetry flag).
+
+### Closing-review findings (Batch E)
+- Fixed in `fix/wave2-closing-frontend`: (1) deleting a connection blanked the
+  metadata/ER view even for unrelated connections; (2) ignored
+  `frame-ancestors` directive in the CSP meta tag (belongs in HTTP headers at
+  deploy); (3) stale saved-reports flash after workspace switch; (4)
+  MetricsDashboard kept Recharts in the main bundle — now lazy.
+- Resolved earlier without action: feedback-closure race (fixed during F2);
+  dead `askChatQuestion` import (removed during F2; the api helper stays, it
+  is tested and is the documented non-streaming variant).
+- **S6 (JWT → httpOnly cookie) re-deferred to Wave 3, explicitly:** it is an
+  auth-architecture change (cookie transport + CSRF strategy + refresh-flow
+  rework) that must be its own focused PR with dedicated review, not a
+  wave-tail rider. Risk unchanged since the original deferral; Wave 3's SaaS
+  hardening scope (S2b, retention, Redis, quotas) is its natural home.
+
+Wave 1 shipped PRs #46–51 + the saved-report policy fix.
 
 ## Model contract
 
@@ -230,13 +248,26 @@ line chart with tr-TR ticks; C1 — suspended user's token rejected;
 D — flag off ⇒ no signals stored. Migration numbers: 0036 (A1), 0037 (C1),
 0038 (D) — renumbered at merge time if order shifts; single head always.
 
-## Wave 3 backlog (documented, not in this wave)
+## Wave 3 backlog (updated at wave close)
 Redis-backed rate limiting + real job queue for schedules; workspace
 quotas/billing (Stripe later); answer caching (normalized question, short
 TTL); query cancellation UI; UI i18n via react-i18next (tr/en); user-facing
 error dictionary (technical → friendly localized messages); onboarding flow
 (demo Pagila connection + first-question tour); S2b register enumeration;
-S6 JWT cookie migration if not closed in Batch E; data retention policies;
-backups/DR; Slack/Teams, Google Sheets, Stripe integrations; SaaS robustness
-suite (hypothesis property tests on validator/policy engine, adversarial
-schema fixtures, LLM fault injection, k6/locust load tests).
+**S6 JWT → httpOnly cookie migration (re-deferred from Batch E — see
+closing-review findings above for reasoning; treat as an early Wave-3 item)**;
+data retention policies; backups/DR; Slack/Teams, Google Sheets, Stripe
+integrations; SaaS robustness suite (hypothesis property tests on
+validator/policy engine, adversarial schema fixtures, LLM fault injection,
+k6/locust load tests).
+
+Carried over from this wave's agent reports:
+- Migrate the legacy 150-case northwind/pagila eval datasets under the linter
+  gate (add schema_hash, reconcile hand-assigned tiers with computed ones).
+- Consider per-user telemetry opt-out (current flag is workspace-level).
+- Set `frame-ancestors` (and friends) via HTTP response headers at deploy —
+  the CSP meta tag cannot carry it (removed in the closing-fixes PR).
+- Combo chart type is renderable/validated but not classifier-emitted;
+  revisit once telemetry shows real demand.
+- A few throwaway smoke users remain in the dev database (no self-delete
+  endpoint); clean manually or via the platform console.
