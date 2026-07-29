@@ -304,8 +304,9 @@ when you standardize on fast providers.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `QUERY_PIPELINE_TIMEOUT_SECONDS` | `90` | Total budget for one chat request |
-| `SQL_GENERATION_TIMEOUT_SECONDS` | `40` | Cap for the SQL-generation LLM call |
+| `QUERY_PIPELINE_TIMEOUT_SECONDS` | `90` | Total budget for one chat request (cloud providers) |
+| `LOCAL_LLM_TIMEOUT_SECONDS` | `150` | Budget for `local` provider chat generation (pipeline + stage cap). Local models load and generate slower than cloud APIs, so they get their own generous, tunable budget; cloud providers are unaffected. Raise for large models on slow hardware. |
+| `SQL_GENERATION_TIMEOUT_SECONDS` | `40` | Cap for the SQL-generation LLM call (cloud providers) |
 | `ANSWER_SYNTHESIS_TIMEOUT_SECONDS` | `35` | Cap for the answer step (when LLM answers are enabled) |
 | `QUERY_EXECUTION_TIMEOUT_SECONDS` | `15` | Statement timeout on the user database |
 | `SQL_GENERATION_MAX_TOKENS` | `3000` | Token budget (headroom for reasoning models) |

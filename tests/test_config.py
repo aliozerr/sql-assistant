@@ -22,6 +22,7 @@ def test_settings_default_visualization_planner_limits_are_bounded() -> None:
     assert Settings.model_fields["visualization_planner_timeout_seconds"].default == 30.0
     assert Settings.model_fields["openai_compatible_json_mode_enabled"].default is False
     assert Settings.model_fields["query_pipeline_timeout_seconds"].default == 90.0
+    assert Settings.model_fields["local_llm_timeout_seconds"].default == 150.0
     assert Settings.model_fields["sql_generation_max_tokens"].default == 3000
     assert Settings.model_fields["sql_generation_timeout_seconds"].default == 40.0
     assert Settings.model_fields["sql_generation_include_routine_context"].default is False

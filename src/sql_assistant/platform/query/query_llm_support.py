@@ -12,7 +12,7 @@ from typing import cast
 
 from sql_assistant.core.config import Settings
 from sql_assistant.llm.client import LLMClientError, supports_json_response_format
-from sql_assistant.platform.models import LLMProviderConnection
+from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 from sql_assistant.platform.query.llm_judge_service import LLMJudgeChatSender
 
 LLMChatSender = LLMJudgeChatSender
@@ -23,6 +23,39 @@ def _safe_llm_error_detail(error: LLMClientError) -> str:
 
     detail = str(error).strip()
     return detail or error.__class__.__name__
+
+
+def resolve_pipeline_timeout_seconds(
+    settings: Settings,
+    provider_type: LLMProviderType,
+) -> float:
+    """Return the total pipeline time budget for a provider.
+
+    ``local`` servers cold-load and generate far slower than cloud APIs, so they
+    use a single generous budget; every other provider keeps the cloud-tuned
+    ``query_pipeline_timeout_seconds`` unchanged.
+    """
+
+    if provider_type == LLMProviderType.LOCAL:
+        return settings.local_llm_timeout_seconds
+    return settings.query_pipeline_timeout_seconds
+
+
+def resolve_llm_stage_timeout_seconds(
+    settings: Settings,
+    provider_type: LLMProviderType,
+    cloud_stage_timeout_seconds: float,
+) -> float:
+    """Return the per-stage LLM timeout cap for a provider.
+
+    For ``local`` providers the generous local budget replaces the cloud-tuned
+    stage cap so slow local generation is not aborted mid-request; cloud providers
+    keep ``cloud_stage_timeout_seconds`` and stay byte-identical.
+    """
+
+    if provider_type == LLMProviderType.LOCAL:
+        return settings.local_llm_timeout_seconds
+    return cloud_stage_timeout_seconds
 
 
 def _json_response_format_for_connection(

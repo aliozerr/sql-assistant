@@ -89,6 +89,14 @@ class Settings(BaseSettings):
     chat_rate_limit_window_seconds: int = Field(default=60, ge=1)
     openai_compatible_json_mode_enabled: bool = False
     query_pipeline_timeout_seconds: float = Field(default=90.0, gt=0, le=300)
+    # Local model servers (Ollama, LM Studio, llama.cpp) load the model on the
+    # first request and generate far slower than a cloud API, so the cloud-tuned
+    # pipeline/stage budgets routinely time out chat generation even though the
+    # lightweight `GET /models` connection test passes instantly. For `local`
+    # provider connections this single, generous budget replaces both the pipeline
+    # budget and the SQL-generation / answer-synthesis stage caps; cloud providers
+    # are unaffected. Raise it for large models on slow hardware.
+    local_llm_timeout_seconds: float = Field(default=150.0, gt=0, le=600)
     sql_generation_max_tokens: int = Field(default=3000, gt=0, le=8000)
     sql_generation_timeout_seconds: float = Field(default=40.0, gt=0, le=180)
     sql_generation_include_routine_context: bool = False
