@@ -309,6 +309,92 @@ def test_run_sql_pipeline_skeleton_answers_deterministically_without_second_llm_
     assert result.metadata["query_pipeline_status"] == "answered"
 
 
+def test_run_sql_pipeline_skeleton_grants_local_providers_a_larger_llm_timeout(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    """`local` providers get the generous local budget; cloud stays cloud-tuned.
+
+    Regression guard for the reported divergence: local model servers generate
+    far slower than the cloud-tuned ``sql_generation_timeout_seconds`` (40s), so
+    the SQL-generation call must receive the larger ``local_llm_timeout_seconds``
+    budget rather than the cloud cap that made chat time out.
+    """
+
+    settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
+    target_database_path = tmp_path / "target.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO orders (country) VALUES ('TR'), ('US')"))
+
+    user = create_user(session, email="timeout@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Timeout Analytics")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    local_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Local LM Studio",
+        provider_type=LLMProviderType.LOCAL,
+        base_url="http://127.0.0.1:1234/v1",
+        default_model="local-model",
+    )
+    cloud_connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="sk-test-secret",
+        default_model="gpt-test",
+    )
+
+    def run_and_capture(llm_connection: LLMProviderConnection) -> float:
+        captured: list[float | None] = []
+
+        def fake_send_chat(
+            _connection: LLMProviderConnection,
+            _settings: Settings,
+            request: LLMChatRequest,
+        ) -> LLMChatResult:
+            captured.append(request.timeout_seconds)
+            return LLMChatResult(
+                content=(
+                    '{"sql":"SELECT country FROM orders ORDER BY country",'
+                    '"confidence":0.9,"explanation":"Lists countries."}'
+                )
+            )
+
+        run_sql_pipeline_skeleton(
+            question="List countries",
+            llm_connection=llm_connection,
+            database_connection=database_connection,
+            settings=settings,
+            send_llm_chat=fake_send_chat,
+        )
+        assert captured and captured[0] is not None
+        return captured[0]
+
+    local_timeout = run_and_capture(local_connection)
+    cloud_timeout = run_and_capture(cloud_connection)
+
+    # Cloud stays capped at the cloud-tuned stage budget; local is granted the
+    # far larger local budget, which exceeds the entire cloud pipeline budget.
+    assert cloud_timeout <= settings.sql_generation_timeout_seconds
+    assert local_timeout > settings.query_pipeline_timeout_seconds
+    assert local_timeout <= settings.local_llm_timeout_seconds
+
+
 def _build_clarification_pipeline_env(
     session: Session,
     tmp_path: Path,

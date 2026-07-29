@@ -117,6 +117,8 @@ from sql_assistant.platform.query.query_llm_support import (
     _json_response_format_for_connection,
     _optional_float,
     _safe_llm_error_detail,
+    resolve_llm_stage_timeout_seconds,
+    resolve_pipeline_timeout_seconds,
 )
 from sql_assistant.platform.query.query_safety_service import (
     QuerySafetyCheckResult,
@@ -564,8 +566,14 @@ def run_sql_pipeline_skeleton(
     )
     sql_generation_timeout = _remaining_pipeline_timeout_seconds(
         pipeline_started_at,
-        settings,
-        stage_cap_seconds=settings.sql_generation_timeout_seconds,
+        pipeline_timeout_seconds=resolve_pipeline_timeout_seconds(
+            settings, llm_connection.provider_type
+        ),
+        stage_cap_seconds=resolve_llm_stage_timeout_seconds(
+            settings,
+            llm_connection.provider_type,
+            settings.sql_generation_timeout_seconds,
+        ),
         reserve_seconds=1.0,
     )
     if sql_generation_timeout is None:
@@ -827,8 +835,14 @@ def run_sql_pipeline_skeleton(
         )
         sql_generation_timeout = _remaining_pipeline_timeout_seconds(
             pipeline_started_at,
-            settings,
-            stage_cap_seconds=settings.sql_generation_timeout_seconds,
+            pipeline_timeout_seconds=resolve_pipeline_timeout_seconds(
+                settings, llm_connection.provider_type
+            ),
+            stage_cap_seconds=resolve_llm_stage_timeout_seconds(
+                settings,
+                llm_connection.provider_type,
+                settings.sql_generation_timeout_seconds,
+            ),
             reserve_seconds=1.0,
         )
         if sql_generation_timeout is None:
@@ -1291,8 +1305,14 @@ def run_sql_pipeline_skeleton(
     )
     answer_timeout = _remaining_pipeline_timeout_seconds(
         pipeline_started_at,
-        settings,
-        stage_cap_seconds=settings.answer_synthesis_timeout_seconds,
+        pipeline_timeout_seconds=resolve_pipeline_timeout_seconds(
+            settings, llm_connection.provider_type
+        ),
+        stage_cap_seconds=resolve_llm_stage_timeout_seconds(
+            settings,
+            llm_connection.provider_type,
+            settings.answer_synthesis_timeout_seconds,
+        ),
         reserve_seconds=0.05,
     )
     if answer_timeout is None or not settings.answer_synthesis_llm_enabled:
@@ -2174,17 +2194,19 @@ def _run_followup_suggestions_stage(
 
 def _remaining_pipeline_timeout_seconds(
     pipeline_started_at: float,
-    settings: Settings,
     *,
+    pipeline_timeout_seconds: float,
     stage_cap_seconds: float,
     reserve_seconds: float = 0.0,
 ) -> float | None:
-    """Return a bounded stage timeout from the remaining pipeline budget."""
+    """Return a bounded stage timeout from the remaining pipeline budget.
+
+    ``pipeline_timeout_seconds`` is the total budget for this run, which is
+    provider-aware (``local`` connections get a larger budget than cloud APIs).
+    """
 
     elapsed_seconds = perf_counter() - pipeline_started_at
-    remaining_seconds = (
-        settings.query_pipeline_timeout_seconds - elapsed_seconds - reserve_seconds
-    )
+    remaining_seconds = pipeline_timeout_seconds - elapsed_seconds - reserve_seconds
     if remaining_seconds < MIN_LLM_STAGE_TIMEOUT_SECONDS:
         return None
     return round(min(stage_cap_seconds, remaining_seconds), 3)

@@ -80,6 +80,13 @@ def send_chat_request(
         raise LLMClientError(
             f"LLM provider request failed: HTTP {error.response.status_code}"
         ) from error
+    except httpx.ReadTimeout as error:
+        # The connection succeeded but the model did not finish generating within
+        # the read budget — the common local-server failure mode (slow model load
+        # and generation), distinct from an unreachable provider.
+        raise LLMClientError(
+            _read_timeout_error_message(connection.provider_type, timeout_seconds)
+        ) from error
     except httpx.RequestError as error:
         raise LLMClientError(
             f"LLM provider request failed: {error.__class__.__name__}"
@@ -99,6 +106,21 @@ def send_chat_request(
         usage=_extract_usage_metadata(connection.provider_type, response_json),
         raw_response=cast(dict[str, object], response_json),
     )
+
+
+def _read_timeout_error_message(
+    provider_type: LLMProviderType,
+    timeout_seconds: float,
+) -> str:
+    """Return an actionable read-timeout message, with a tuning hint for local servers."""
+
+    message = f"LLM provider request timed out after {timeout_seconds:g}s"
+    if provider_type == LLMProviderType.LOCAL:
+        return (
+            f"{message}. Local models can be slow to load and generate; raise "
+            "LOCAL_LLM_TIMEOUT_SECONDS or use a smaller/faster model."
+        )
+    return f"{message}."
 
 
 def _post_with_retries(
