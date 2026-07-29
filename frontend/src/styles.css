@@ -6124,7 +6124,10 @@ h3 {
 
 .platform-user-email {
   max-width: 320px;
+  padding: 0;
   overflow: hidden;
+  border: 0;
+  background: transparent;
   color: var(--sql-preview-text);
   font-weight: 750;
   text-align: left;
@@ -6316,6 +6319,7 @@ h3 {
 }
 
 .platform-audit-list {
+  flex: 0 0 auto;
   overflow: visible;
 }
 
