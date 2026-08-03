@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     user_db_pool_timeout_seconds: int = Field(default=30, ge=1)
     user_db_pool_recycle_seconds: int = Field(default=900, ge=1)
     user_db_engine_cache_size: int = Field(default=32, ge=1)
+    # A hosted `sqlite` connection names a file on the API host, so without a
+    # confinement root a workspace admin could point one at any server-readable
+    # file. When set, every file-backed SQLite connection must resolve inside
+    # this directory. Leave blank only in local/test environments: any other
+    # APP_ENV rejects file-backed SQLite connections until it is configured.
+    sqlite_data_directory: str | None = None
     jwt_secret_key: str = "change-me-before-use"
     fernet_key: str = "change-me-before-use"
     # Retired Fernet keys retained only so secrets encrypted under them can still

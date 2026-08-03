@@ -7,7 +7,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from sql_assistant.core.config import Settings
 from sql_assistant.core.crypto import SecretDecryptionError
-from sql_assistant.platform.metadata.database_connection_service import decrypt_database_password
+from sql_assistant.platform.metadata.database_connection_service import (
+    decrypt_database_password,
+    resolve_sqlite_database_path,
+)
 from sql_assistant.platform.models import DatabaseConnection, DatabaseProviderType
 
 
@@ -20,7 +23,16 @@ class DatabaseConnectionTestResult:
 
 
 def build_sqlalchemy_url(connection: DatabaseConnection, settings: Settings) -> URL:
-    """Build a SQLAlchemy URL for a stored database connection."""
+    """Build a SQLAlchemy URL for a stored database connection.
+
+    SQLite paths are re-confined here as well as at create/update time, so a row
+    written before the data directory was configured (or edited around the API)
+    still cannot open a file outside it.
+
+    Raises:
+        SQLiteDatabasePathError: when a SQLite path escapes the data directory.
+        ValueError: when the provider has no driver mapping.
+    """
 
     password = decrypt_database_password(connection, settings)
 
@@ -45,7 +57,10 @@ def build_sqlalchemy_url(connection: DatabaseConnection, settings: Settings) -> 
         )
 
     if connection.provider_type == DatabaseProviderType.SQLITE:
-        return URL.create("sqlite", database=connection.database_name)
+        return URL.create(
+            "sqlite",
+            database=resolve_sqlite_database_path(connection.database_name, settings),
+        )
 
     raise ValueError(f"Unsupported database provider: {connection.provider_type.value}")
 

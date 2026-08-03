@@ -268,6 +268,7 @@ rest). The deeper LLM/pipeline tuning knobs are documented in the sub-sections a
 | `DATABASE_URL` | `postgresql+psycopg://postgres:postgres@localhost:5433/sql_assistant` | Connection string. Matches the Docker Compose Postgres out of the box. |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `10` / `20` | Connection pool. Keep `replicas × (pool + overflow)` under Postgres `max_connections`. |
 | `USER_DB_POOL_SIZE` / `USER_DB_MAX_OVERFLOW` / `USER_DB_ENGINE_CACHE_SIZE` | `5` / `5` / `32` | Pools for the **user** databases (many can be cached at once, so keep each small). |
+| `SQLITE_DATA_DIRECTORY` | _(blank)_ | Confinement root for file-backed `sqlite` user connections; every SQLite path must resolve inside it (`:memory:` is always allowed). Blank is accepted only for local/development/test `APP_ENV` — any other environment rejects file-backed SQLite connections until it is set. |
 
 **Auth & sessions**
 
