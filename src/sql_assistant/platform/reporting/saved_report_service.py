@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -78,6 +79,25 @@ def list_saved_reports(session: Session, workspace: Workspace) -> list[SavedRepo
         select(SavedReport)
         .where(SavedReport.workspace_id == workspace.id)
         .order_by(SavedReport.created_at.desc())
+    )
+    return list(session.scalars(statement).all())
+
+
+def list_saved_reports_by_ids(
+    session: Session, workspace: Workspace, report_ids: Iterable[UUID]
+) -> list[SavedReport]:
+    """Return the workspace's saved reports for the given ids, in id order.
+
+    Ids that do not exist in this workspace are simply absent, so callers that
+    map ids to their connection fail closed on anything they cannot resolve.
+    """
+
+    candidate_ids = set(report_ids)
+    if not candidate_ids:
+        return []
+    statement = select(SavedReport).where(
+        SavedReport.workspace_id == workspace.id,
+        SavedReport.id.in_(candidate_ids),
     )
     return list(session.scalars(statement).all())
 
