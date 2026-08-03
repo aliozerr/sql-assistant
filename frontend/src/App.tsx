@@ -516,6 +516,7 @@ function Dashboard({
 
         {activeSection === "dashboards" && selectedWorkspace ? (
           <SavedReportDashboardsPanel
+            isCurrentWorkspace={isCurrentWorkspace}
             responseLanguage={selectedWorkspace.response_language}
             withAuthenticatedSession={withAuthenticatedSession}
             workspaceId={selectedWorkspace.id}

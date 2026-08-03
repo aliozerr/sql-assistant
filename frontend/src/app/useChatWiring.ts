@@ -312,25 +312,36 @@ export function useChatWiring(options: UseChatWiringOptions) {
     if (selectedWorkspace === null) {
       return;
     }
+    const workspaceAtSubmit = selectedWorkspace;
 
     setChatSessionError(null);
     setIsCreatingChatSession(true);
 
     try {
       const session = await withAuthenticatedSession((token) =>
-        createChatSession(token, selectedWorkspace.id, chatSessionTitle.trim() || null),
+        createChatSession(token, workspaceAtSubmit.id, chatSessionTitle.trim() || null),
       );
+      // A slow create from a workspace the user has since left must not seed its
+      // session into (and select it within) the newly selected workspace.
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
       setChatSessions((currentSessions) => [session, ...currentSessions]);
       setSelectedChatSession(session);
       setChatMessages([]);
       setChatSessionTitle("");
-      await refreshAuditLogs(selectedWorkspace);
+      await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
       setChatSessionError(
         error instanceof ApiError ? error.message : "Could not create chat session.",
       );
     } finally {
-      setIsCreatingChatSession(false);
+      if (isCurrentWorkspace(workspaceAtSubmit.id)) {
+        setIsCreatingChatSession(false);
+      }
     }
   }
 
@@ -348,14 +359,20 @@ export function useChatWiring(options: UseChatWiringOptions) {
     if (!confirmed) {
       return;
     }
+    const workspaceAtSubmit = selectedWorkspace;
 
     setChatSessionError(null);
     setDeletingChatSessionIds((currentIds) => [...currentIds, chatSession.id]);
 
     try {
       await withAuthenticatedSession((token) =>
-        deleteChatSession(token, selectedWorkspace.id, chatSession.id),
+        deleteChatSession(token, workspaceAtSubmit.id, chatSession.id),
       );
+      // If the user switched workspace while the delete was in flight, applying
+      // this session-list edit would corrupt the new workspace's list.
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
       setChatSessions((currentSessions) => {
         const nextSessions = currentSessions.filter((session) => session.id !== chatSession.id);
         setSelectedChatSession((currentSession) =>
@@ -381,8 +398,11 @@ export function useChatWiring(options: UseChatWiringOptions) {
         delete next[chatSession.id];
         return next;
       });
-      await refreshAuditLogs(selectedWorkspace);
+      await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
       setChatSessionError(
         error instanceof ApiError ? error.message : "Could not delete chat session.",
       );
@@ -407,23 +427,35 @@ export function useChatWiring(options: UseChatWiringOptions) {
     if (!confirmed) {
       return;
     }
+    const workspaceAtSubmit = selectedWorkspace;
+    const chatSessionAtSubmit = selectedChatSession;
 
     setChatMessageError(null);
     setIsClearingChatMessages(true);
 
     try {
       await withAuthenticatedSession((token) =>
-        clearChatMessages(token, selectedWorkspace.id, selectedChatSession.id),
+        clearChatMessages(token, workspaceAtSubmit.id, chatSessionAtSubmit.id),
       );
+      // Only clear the view if the same chat is still open; otherwise a slow
+      // clear would wipe whatever chat the user has since switched to.
+      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        return;
+      }
       setChatMessages([]);
       setChatMessageDraft("");
-      await refreshAuditLogs(selectedWorkspace);
+      await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
+      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        return;
+      }
       setChatMessageError(
         error instanceof ApiError ? error.message : "Could not clear chat messages.",
       );
     } finally {
-      setIsClearingChatMessages(false);
+      if (isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        setIsClearingChatMessages(false);
+      }
     }
   }
 
@@ -619,11 +651,13 @@ export function useChatWiring(options: UseChatWiringOptions) {
     setChatSessionTitle("");
     setChatSessionError(null);
     setIsLoadingChatSessions(false);
+    setIsCreatingChatSession(false);
     setDeletingChatSessionIds([]);
     setChatMessages([]);
     setChatMessageDraft("");
     setChatMessageError(null);
     setIsLoadingChatMessages(false);
+    setIsClearingChatMessages(false);
     setFeedbackingChatMessageIds([]);
     setChatConnectionSelectionBySession({});
   }

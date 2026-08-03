@@ -21,6 +21,7 @@ const LazyVisualizationChart = lazy(() =>
 );
 
 type DashboardsPanelProps = {
+  isCurrentWorkspace: (workspaceId: string) => boolean;
   responseLanguage?: ResponseLanguage;
   withAuthenticatedSession: WithAuthenticatedSession;
   workspaceId: string;
@@ -182,6 +183,7 @@ function formatCell(value: unknown): string {
 }
 
 export function SavedReportDashboardsPanel({
+  isCurrentWorkspace,
   responseLanguage,
   withAuthenticatedSession,
   workspaceId,
@@ -190,13 +192,16 @@ export function SavedReportDashboardsPanel({
     responseLanguage,
     typeof navigator !== "undefined" ? navigator.language : null,
   );
-  // withAuthenticatedSession is a fresh closure every render; hold it in a ref so
-  // the memoized callbacks below stay stable (no effect re-runs) while always
-  // reaching through the latest session — the wrapper refreshes the access token
-  // on a 401, so a dashboard opened with an expired token now recovers instead
-  // of failing.
+  // withAuthenticatedSession and isCurrentWorkspace are fresh closures every
+  // render; hold them in refs so the memoized callbacks below stay stable (no
+  // effect re-runs) while always reaching through the latest values. The wrapper
+  // refreshes the access token on a 401, so a dashboard opened with an expired
+  // token now recovers instead of failing; the workspace check lets a slow
+  // response from a workspace the user has left be discarded.
   const withAuthenticatedSessionRef = useRef(withAuthenticatedSession);
   withAuthenticatedSessionRef.current = withAuthenticatedSession;
+  const isCurrentWorkspaceRef = useRef(isCurrentWorkspace);
+  isCurrentWorkspaceRef.current = isCurrentWorkspace;
 
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
@@ -226,12 +231,23 @@ export function SavedReportDashboardsPanel({
       const [loadedDashboards, loadedReports] = await withAuthenticatedSessionRef.current((token) =>
         Promise.all([listDashboards(token, workspaceId), listSavedReports(token, workspaceId)]),
       );
+      // The panel stays mounted across a workspace switch (only its prop
+      // changes), so a slow load from the previous workspace could otherwise
+      // overwrite the newly selected workspace's dashboards and reports.
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setDashboards(loadedDashboards);
       setSavedReports(loadedReports);
     } catch (caught) {
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setError(errorMessage(caught));
     } finally {
-      setIsLoading(false);
+      if (isCurrentWorkspaceRef.current(workspaceId)) {
+        setIsLoading(false);
+      }
     }
   }, [workspaceId]);
 
@@ -263,14 +279,22 @@ export function SavedReportDashboardsPanel({
           saved_report_ids: selectedReportIds,
         }),
       );
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setShowCreate(false);
       setNewName("");
       setSelectedReportIds([]);
       await load();
     } catch (caught) {
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setError(errorMessage(caught));
     } finally {
-      setIsSaving(false);
+      if (isCurrentWorkspaceRef.current(workspaceId)) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -281,11 +305,17 @@ export function SavedReportDashboardsPanel({
       await withAuthenticatedSessionRef.current((token) =>
         deleteDashboard(token, workspaceId, dashboard.id),
       );
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       if (selectedId === dashboard.id) {
         setSelectedId(null);
       }
       await load();
     } catch (caught) {
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setError(errorMessage(caught));
     } finally {
       setDeletingIds((current) => current.filter((id) => id !== dashboard.id));
