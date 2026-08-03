@@ -29,11 +29,23 @@ def get_sqlglot_dialect(provider_type: DatabaseProviderType) -> str:
 
 
 def _referenced_table_names(sql: str, dialect: str) -> set[str]:
+    """Return each referenced table as the statement addresses it.
+
+    A schema-qualified reference keeps its qualifier (``sales.customer``) so two
+    same-named tables in different schemas stay distinct; an unqualified
+    reference stays bare. Callers match these against schema metadata through
+    ``build_table_lookup``, which accepts either form.
+    """
+
     try:
         expression = sqlglot.parse_one(sql, read=dialect)
     except ParseError:
         return set()
-    return {str(table.name) for table in expression.find_all(exp.Table) if table.name}
+    return {
+        f"{table.db}.{table.name}" if table.db else str(table.name)
+        for table in expression.find_all(exp.Table)
+        if table.name
+    }
 
 
 def _referenced_column_names(sql: str, dialect: str) -> set[str]:

@@ -128,12 +128,23 @@ def deserialize_database_schema_metadata(
 
 
 def serialize_database_schema_metadata(schema: DatabaseSchemaMetadata) -> dict[str, object]:
-    """Convert schema metadata dataclasses into stable JSON."""
+    """Convert schema metadata dataclasses into stable JSON.
+
+    ``schema_name`` and ``referred_schema`` are **omitted** when they are
+    ``None`` (the connection's default schema). That omission is a hard
+    compatibility contract, not a size optimization: it keeps snapshots written
+    before multi-schema support byte-identical to snapshots written after it for
+    a single-schema database, so ``hash_schema_json`` does not drift and pinned
+    evaluation schema hashes plus stored query-memory compatibility keys stay
+    valid. Only a database that really has tables outside its default schema
+    gets new keys — and therefore a new hash.
+    """
 
     return {
         "tables": [
             {
                 "name": table.name,
+                **({"schema_name": table.schema_name} if table.schema_name else {}),
                 "columns": [
                     {
                         "name": column.name,
@@ -150,6 +161,11 @@ def serialize_database_schema_metadata(schema: DatabaseSchemaMetadata) -> dict[s
                         "constrained_columns": foreign_key.constrained_columns,
                         "referred_table": foreign_key.referred_table,
                         "referred_columns": foreign_key.referred_columns,
+                        **(
+                            {"referred_schema": foreign_key.referred_schema}
+                            if foreign_key.referred_schema
+                            else {}
+                        ),
                     }
                     for foreign_key in table.foreign_keys
                 ],
@@ -174,6 +190,12 @@ def hash_schema_json(schema_json: dict[str, object]) -> str:
     Sampled example values are data, not identity — they change as rows change —
     so they are stripped before hashing to keep query-memory schema compatibility
     stable across re-snapshots.
+
+    Schema qualification participates in the hash only when it exists: because
+    ``serialize_database_schema_metadata`` omits default-schema qualifiers, a
+    single-schema database hashes exactly as it did before multi-schema support,
+    while moving a table into a second schema is real structural drift and
+    changes the hash.
     """
 
     return sha256(
@@ -208,6 +230,9 @@ def _structural_schema_json(schema_json: dict[str, object]) -> dict[str, object]
 def _deserialize_table_metadata(payload: dict[str, object]) -> DatabaseTableMetadata:
     return DatabaseTableMetadata(
         name=_string_value(payload.get("name")),
+        # Absent on snapshots written before multi-schema support, which is
+        # exactly the "default schema" meaning the field carries.
+        schema_name=_optional_string(payload.get("schema_name")),
         columns=[
             _deserialize_column_metadata(column_payload)
             for column_payload in _list_of_dicts(payload.get("columns"))
@@ -241,6 +266,7 @@ def _deserialize_foreign_key_metadata(
         constrained_columns=_list_of_strings(payload.get("constrained_columns")),
         referred_table=_optional_string(payload.get("referred_table")),
         referred_columns=_list_of_strings(payload.get("referred_columns")),
+        referred_schema=_optional_string(payload.get("referred_schema")),
     )
 
 

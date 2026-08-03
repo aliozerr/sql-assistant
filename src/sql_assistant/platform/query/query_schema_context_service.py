@@ -23,6 +23,9 @@ from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseRoutinesMetadata,
     DatabaseSchemaMetadata,
     DatabaseTableMetadata,
+    build_table_lookup,
+    qualified_foreign_key_target,
+    qualified_table_name,
 )
 from sql_assistant.platform.models import DatabaseConnection, LLMProviderConnection
 from sql_assistant.platform.query.prompt_context import sanitize_prompt_value
@@ -79,7 +82,7 @@ def serialize_schema_hash_context(schema: DatabaseSchemaMetadata) -> str:
         {
             "tables": [
                 {
-                    "name": table.name,
+                    "name": qualified_table_name(table),
                     "columns": [
                         {
                             "name": column.name,
@@ -92,7 +95,7 @@ def serialize_schema_hash_context(schema: DatabaseSchemaMetadata) -> str:
                     "foreign_keys": [
                         {
                             "columns": list(foreign_key.constrained_columns),
-                            "referred_table": foreign_key.referred_table,
+                            "referred_table": qualified_foreign_key_target(foreign_key),
                             "referred_columns": list(foreign_key.referred_columns),
                         }
                         for foreign_key in table.foreign_keys
@@ -220,7 +223,7 @@ def parse_schema_context_selector_response(
 
     table_names = _selector_name_list(payload.get("table_names"), "table_names")
     routine_names = _selector_name_list(payload.get("routine_names"), "routine_names")
-    known_table_names = {table.name for table in schema.tables}
+    known_table_names = {qualified_table_name(table) for table in schema.tables}
     unknown_table_names = sorted(set(table_names) - known_table_names)
     if unknown_table_names:
         raise ValueError(
@@ -269,7 +272,7 @@ def serialize_schema_catalog(
         {
             "tables": [
                 {
-                    "name": _sanitize_prompt_text(table.name),
+                    "name": _sanitize_prompt_text(qualified_table_name(table)),
                     "column_count": len(table.columns),
                     "columns": [
                         _sanitize_prompt_text(column.name)
@@ -278,13 +281,7 @@ def serialize_schema_catalog(
                     "primary_key_columns": _sanitize_prompt_text_list(
                         table.primary_key_columns
                     ),
-                    "foreign_key_tables": sorted(
-                        {
-                            _sanitize_prompt_text(foreign_key.referred_table)
-                            for foreign_key in table.foreign_keys
-                            if foreign_key.referred_table
-                        }
-                    ),
+                    "foreign_key_tables": _foreign_key_target_names(table),
                 }
                 for table in schema.tables
             ],
@@ -338,7 +335,7 @@ def build_schema_prompt_context(
     )
     tables = [
         {
-            "name": _sanitize_prompt_text(table.name),
+            "name": _sanitize_prompt_text(qualified_table_name(table)),
             "columns": [
                 {
                     "name": _sanitize_prompt_text(column.name),
@@ -359,7 +356,7 @@ def build_schema_prompt_context(
                 {
                     "columns": _sanitize_prompt_text_list(foreign_key.constrained_columns),
                     "referred_table": _sanitize_prompt_text_or_none(
-                        foreign_key.referred_table
+                        qualified_foreign_key_target(foreign_key)
                     ),
                     "referred_columns": _sanitize_prompt_text_list(
                         foreign_key.referred_columns
@@ -370,7 +367,7 @@ def build_schema_prompt_context(
         }
         for table in selected_tables
     ]
-    selected_table_names = [table.name for table in selected_tables]
+    selected_table_names = [qualified_table_name(table) for table in selected_tables]
     omitted_table_count = max(len(schema.tables) - len(selected_tables), 0)
     selection_sources = ["question"] if mode != "full" else ["full_schema"]
     if selector_used:
@@ -392,17 +389,11 @@ def build_schema_prompt_context(
         "selection": selection,
         "available_tables": [
             {
-                "name": _sanitize_prompt_text(table.name),
+                "name": _sanitize_prompt_text(qualified_table_name(table)),
                 "column_count": len(table.columns),
                 "columns": _compact_available_columns(table),
                 "primary_key_columns": _sanitize_prompt_text_list(table.primary_key_columns),
-                "foreign_key_tables": sorted(
-                    {
-                        _sanitize_prompt_text(foreign_key.referred_table)
-                        for foreign_key in table.foreign_keys
-                        if foreign_key.referred_table
-                    }
-                ),
+                "foreign_key_tables": _foreign_key_target_names(table),
             }
             for table in schema.tables
         ],
@@ -479,6 +470,18 @@ def _sanitize_prompt_text_list(values: Sequence[str]) -> list[str]:
     return [_sanitize_prompt_text(value) for value in values]
 
 
+def _foreign_key_target_names(table: DatabaseTableMetadata) -> list[str]:
+    """Return the addressable names of a table's foreign key targets."""
+
+    return sorted(
+        {
+            _sanitize_prompt_text(target)
+            for foreign_key in table.foreign_keys
+            if (target := qualified_foreign_key_target(foreign_key)) is not None
+        }
+    )
+
+
 def _compact_available_columns(table: DatabaseTableMetadata) -> list[str]:
     """Return compact column catalog entries for global schema awareness."""
 
@@ -522,37 +525,42 @@ def _include_required_schema_tables(
     if not required_table_sources:
         return selected_tables, []
 
-    schema_table_names = {table.name for table in schema.tables}
-    required_names = {
-        table_name
-        for table_name in required_table_sources
-        if table_name in schema_table_names
-    }
+    # Conversation and memory sources name tables the way their SQL did, which
+    # may or may not include the schema; resolve each through the lookup so both
+    # forms land on the table's addressable name.
+    table_lookup = build_table_lookup(schema.tables)
+    schema_table_names = {qualified_table_name(table) for table in schema.tables}
+    required_sources_by_name: dict[str, set[str]] = {}
+    for table_name, sources in required_table_sources.items():
+        table = table_lookup.get(table_name.casefold())
+        if table is None:
+            continue
+        required_sources_by_name.setdefault(qualified_table_name(table), set()).update(sources)
+    required_names = set(required_sources_by_name)
     if not required_names:
         return selected_tables, []
 
-    selected_names = {table.name for table in selected_tables}
+    selected_names = {qualified_table_name(table) for table in selected_tables}
     selected_names.update(required_names)
     neighbor_names: set[str] = set()
     added_sources = {
-        source
-        for table_name in required_names
-        for source in required_table_sources.get(table_name, ())
+        source for sources in required_sources_by_name.values() for source in sources
     }
     for table in schema.tables:
-        if table.name in required_names:
-            for foreign_key in table.foreign_keys:
-                if foreign_key.referred_table in schema_table_names:
-                    neighbor_name = foreign_key.referred_table
-                    selected_names.add(neighbor_name)
-                    neighbor_names.add(neighbor_name)
-                    added_sources.add("fk_neighbor")
-        if any(
-            foreign_key.referred_table in required_names
+        table_name = qualified_table_name(table)
+        foreign_key_targets = {
+            target
             for foreign_key in table.foreign_keys
-        ):
-            selected_names.add(table.name)
-            neighbor_names.add(table.name)
+            if (target := qualified_foreign_key_target(foreign_key)) is not None
+        }
+        if table_name in required_names:
+            for neighbor_name in foreign_key_targets & schema_table_names:
+                selected_names.add(neighbor_name)
+                neighbor_names.add(neighbor_name)
+                added_sources.add("fk_neighbor")
+        if foreign_key_targets & required_names:
+            selected_names.add(table_name)
+            neighbor_names.add(table_name)
             added_sources.add("fk_neighbor")
 
     ordered_tables: list[DatabaseTableMetadata] = []
@@ -560,15 +568,20 @@ def _include_required_schema_tables(
     priority_groups = (
         required_names,
         neighbor_names,
-        {table.name for table in selected_tables if table.name in selected_names},
+        {
+            qualified_table_name(table)
+            for table in selected_tables
+            if qualified_table_name(table) in selected_names
+        },
         selected_names,
     )
     for priority_names in priority_groups:
         for table in schema.tables:
-            if table.name not in priority_names or table.name in existing_names:
+            table_name = qualified_table_name(table)
+            if table_name not in priority_names or table_name in existing_names:
                 continue
             ordered_tables.append(table)
-            existing_names.add(table.name)
+            existing_names.add(table_name)
             if len(ordered_tables) >= table_limit:
                 return ordered_tables, sorted(added_sources)
     return ordered_tables[:table_limit], sorted(added_sources)
@@ -581,17 +594,19 @@ def _select_schema_tables_by_names(
     requested_table_names = set(selected_table_names)
     selected_table_names_with_neighbors = set(requested_table_names)
     for table in schema.tables:
-        if table.name in requested_table_names:
-            for foreign_key in table.foreign_keys:
-                if foreign_key.referred_table:
-                    selected_table_names_with_neighbors.add(foreign_key.referred_table)
-        if any(
-            foreign_key.referred_table in requested_table_names
+        foreign_key_targets = {
+            target
             for foreign_key in table.foreign_keys
-        ):
-            selected_table_names_with_neighbors.add(table.name)
+            if (target := qualified_foreign_key_target(foreign_key)) is not None
+        }
+        if qualified_table_name(table) in requested_table_names:
+            selected_table_names_with_neighbors.update(foreign_key_targets)
+        if foreign_key_targets & requested_table_names:
+            selected_table_names_with_neighbors.add(qualified_table_name(table))
     selected_tables = [
-        table for table in schema.tables if table.name in selected_table_names_with_neighbors
+        table
+        for table in schema.tables
+        if qualified_table_name(table) in selected_table_names_with_neighbors
     ][:MAX_SQL_GENERATION_SCHEMA_TABLES]
     if not selected_tables:
         return _select_schema_tables_for_prompt_with_limit(
@@ -618,7 +633,7 @@ def _select_schema_tables_for_prompt_with_limit(
         return schema.tables[:table_limit], mode, 0.0
 
     table_scores = {
-        table.name: _table_prompt_score(table, question_terms)
+        qualified_table_name(table): _table_prompt_score(table, question_terms)
         for table in schema.tables
     }
     matched_table_names = {
@@ -629,32 +644,34 @@ def _select_schema_tables_for_prompt_with_limit(
 
     selected_table_names = set(matched_table_names)
     for table in schema.tables:
-        if table.name in matched_table_names:
-            for foreign_key in table.foreign_keys:
-                if foreign_key.referred_table:
-                    selected_table_names.add(foreign_key.referred_table)
-        if any(
-            foreign_key.referred_table in matched_table_names
+        foreign_key_targets = {
+            target
             for foreign_key in table.foreign_keys
-        ):
-            selected_table_names.add(table.name)
+            if (target := qualified_foreign_key_target(foreign_key)) is not None
+        }
+        if qualified_table_name(table) in matched_table_names:
+            selected_table_names.update(foreign_key_targets)
+        if foreign_key_targets & matched_table_names:
+            selected_table_names.add(qualified_table_name(table))
 
     ranked_tables = sorted(
         schema.tables,
         key=lambda table: (
-            table.name not in selected_table_names,
-            -table_scores.get(table.name, 0),
-            table.name,
+            qualified_table_name(table) not in selected_table_names,
+            -table_scores.get(qualified_table_name(table), 0),
+            qualified_table_name(table),
         ),
     )
     selected_tables = [
-        table for table in ranked_tables if table.name in selected_table_names
+        table
+        for table in ranked_tables
+        if qualified_table_name(table) in selected_table_names
     ][:table_limit]
     if not selected_tables:
         return schema.tables[:table_limit], mode, 0.0
     confidence = min(
         1.0,
-        max(table_scores.get(table.name, 0) for table in selected_tables) / 3,
+        max(table_scores.get(qualified_table_name(table), 0) for table in selected_tables) / 3,
     )
     return selected_tables, mode, round(confidence, 4)
 
@@ -721,6 +738,11 @@ def _table_prompt_score(
     question_terms: set[str],
 ) -> int:
     score = _identifier_prompt_score(table.name, question_terms) * 3
+    if table.schema_name:
+        # A schema name is a weak subject-area hint ("sales figures" should
+        # prefer sales.* over the same table name elsewhere), so it scores like
+        # a column rather than like the table name itself.
+        score += _identifier_prompt_score(table.schema_name, question_terms)
     for column in table.columns:
         score += _identifier_prompt_score(column.name, question_terms)
     return score

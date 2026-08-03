@@ -1,3 +1,14 @@
+"""Target-database introspection: tables, columns, keys, indexes, and routines.
+
+Discovery is **multi-schema**: every non-system schema the connection can see is
+introspected, and a table outside the connection's default schema carries its
+``schema_name`` so downstream layers (prompt context, safety, policy, ER views)
+can address it as ``schema.table``. Tables in the default schema keep
+``schema_name = None`` and stay unqualified everywhere, which is what keeps
+single-schema databases byte-identical to the pre-multi-schema behavior — see
+``schema_snapshot_service`` for the hash-stability contract that depends on it.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -5,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from sqlalchemy import Engine, RowMapping, create_engine, inspect, text
+from sqlalchemy.engine import Inspector
 from sqlalchemy.exc import SQLAlchemyError
 
 from sql_assistant.core.config import Settings
@@ -85,11 +97,17 @@ def _is_sensitive_column_name(name: str) -> bool:
 
 @dataclass(frozen=True)
 class DatabaseForeignKeyMetadata:
-    """Foreign key metadata discovered from a target database table."""
+    """Foreign key metadata discovered from a target database table.
+
+    ``referred_schema`` follows the same convention as ``schema_name`` on a
+    table: ``None`` means the connection's default schema, so a single-schema
+    database serializes exactly as it did before multi-schema support.
+    """
 
     constrained_columns: list[str]
     referred_table: str | None
     referred_columns: list[str]
+    referred_schema: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,9 +121,16 @@ class DatabaseIndexMetadata:
 
 @dataclass(frozen=True)
 class DatabaseTableMetadata:
-    """Table metadata discovered from a target database."""
+    """Table metadata discovered from a target database.
+
+    ``schema_name`` is ``None`` for tables in the connection's default schema
+    (``public`` on PostgreSQL, the connected database on MySQL, ``main`` on
+    SQLite); those stay unqualified everywhere downstream. Any other schema is
+    stored verbatim and the table is addressed as ``schema.table``.
+    """
 
     name: str
+    schema_name: str | None = None
     columns: list[DatabaseColumnMetadata] = field(default_factory=list)
     primary_key_columns: list[str] = field(default_factory=list)
     foreign_keys: list[DatabaseForeignKeyMetadata] = field(default_factory=list)
@@ -117,6 +142,53 @@ class DatabaseSchemaMetadata:
     """Schema metadata discovered from a target database connection."""
 
     tables: list[DatabaseTableMetadata]
+
+
+def qualify_table_name(schema_name: str | None, table_name: str) -> str:
+    """Return ``schema.table`` for a named schema and the bare name otherwise."""
+
+    return f"{schema_name}.{table_name}" if schema_name else table_name
+
+
+def qualified_table_name(table: DatabaseTableMetadata) -> str:
+    """Return the addressable name of a table (qualified only when needed)."""
+
+    return qualify_table_name(table.schema_name, table.name)
+
+
+def qualified_foreign_key_target(
+    foreign_key: DatabaseForeignKeyMetadata,
+) -> str | None:
+    """Return the addressable name of a foreign key's referred table, if any."""
+
+    if foreign_key.referred_table is None:
+        return None
+    return qualify_table_name(foreign_key.referred_schema, foreign_key.referred_table)
+
+
+def build_table_lookup(
+    tables: Iterable[DatabaseTableMetadata],
+) -> dict[str, DatabaseTableMetadata]:
+    """Index tables for case-insensitive lookup by however a statement names them.
+
+    Every table is reachable by its qualified name (``sales.customer``), and
+    also by its bare name when exactly one schema owns that name — SQL may leave
+    a table unqualified whenever that is unambiguous. A default-schema table
+    always keeps the bare name (that *is* its qualified name, and it is what an
+    unqualified reference resolves to); a bare name owned by several non-default
+    schemas is intentionally absent, so callers see a miss instead of an
+    arbitrary winner.
+    """
+
+    lookup: dict[str, DatabaseTableMetadata] = {}
+    tables_by_bare_name: dict[str, list[DatabaseTableMetadata]] = {}
+    for table in tables:
+        lookup.setdefault(qualified_table_name(table).casefold(), table)
+        tables_by_bare_name.setdefault(table.name.casefold(), []).append(table)
+    for bare_name, candidates in tables_by_bare_name.items():
+        if bare_name not in lookup and len(candidates) == 1:
+            lookup[bare_name] = candidates[0]
+    return lookup
 
 
 @dataclass(frozen=True)
@@ -167,32 +239,123 @@ def _optional_int(value: object) -> int | None:
     return value if isinstance(value, int) else None
 
 
+# Schemas that hold engine internals rather than user data. Matched
+# case-insensitively; the prefix lists cover the generated families (PostgreSQL
+# ``pg_toast*``/``pg_temp*``, SQL Server's ``db_*`` fixed database roles).
+_SYSTEM_SCHEMA_NAMES: dict[str, frozenset[str]] = {
+    "postgresql": frozenset({"pg_catalog", "information_schema"}),
+    "mysql": frozenset({"mysql", "sys", "performance_schema", "information_schema"}),
+    "mssql": frozenset({"sys", "information_schema"}),
+}
+_SYSTEM_SCHEMA_PREFIXES: dict[str, tuple[str, ...]] = {
+    "postgresql": ("pg_",),
+    "mssql": ("db_",),
+}
+# Every supported engine keeps its SQL standard catalog here, so an unrecognized
+# dialect still skips it rather than introspecting the catalog as user data.
+_COMMON_SYSTEM_SCHEMA_NAMES = frozenset({"information_schema"})
+
+
+def is_system_schema_name(schema_name: str, dialect_name: str) -> bool:
+    """Return whether a schema belongs to the engine rather than to the user."""
+
+    normalized = schema_name.casefold()
+    system_names = _SYSTEM_SCHEMA_NAMES.get(dialect_name, _COMMON_SYSTEM_SCHEMA_NAMES)
+    if normalized in system_names:
+        return True
+    return normalized.startswith(_SYSTEM_SCHEMA_PREFIXES.get(dialect_name, ()))
+
+
+def _discoverable_schema_names(inspector: Inspector, dialect_name: str) -> list[str | None]:
+    """Return the schemas to introspect, with the engine's own schemas removed.
+
+    SQLite has no real schema namespace (``main`` plus optional ATTACHed
+    databases), so it keeps the historical single-namespace behavior of asking
+    the inspector for the default schema only. Any listing failure degrades to
+    the same single-namespace behavior instead of breaking discovery.
+    """
+
+    if dialect_name == "sqlite":
+        return [None]
+    try:
+        schema_names = inspector.get_schema_names()
+    except (SQLAlchemyError, NotImplementedError):
+        return [None]
+    discoverable: list[str | None] = [
+        schema_name
+        for schema_name in schema_names
+        if not is_system_schema_name(schema_name, dialect_name)
+    ]
+    return discoverable or [None]
+
+
+def _stored_schema_name(schema_name: str | None, default_schema_name: str | None) -> str | None:
+    """Return the schema name to store: ``None`` for the default schema."""
+
+    if schema_name is None or schema_name == default_schema_name:
+        return None
+    return schema_name
+
+
 def discover_database_schema(
     connection: DatabaseConnection,
     settings: Settings,
 ) -> DatabaseSchemaMetadata:
-    """Discover tables, columns, keys, and indexes from a target database."""
+    """Discover tables, columns, keys, and indexes from a target database.
+
+    Every non-system schema is introspected. Tables in the connection's default
+    schema are stored unqualified (``schema_name = None``); tables in any other
+    schema carry their schema so downstream layers can qualify them.
+    """
 
     url = build_sqlalchemy_url(connection, settings)
     engine: Engine | None = None
     try:
         engine = create_engine(url, pool_pre_ping=True)
-        inspector = inspect(engine)
-        tables = [
-            _discover_table_metadata(
-                engine, table_name, sample_values=settings.schema_value_sampling_enabled
-            )
-            for table_name in inspector.get_table_names()
-        ]
+        return discover_schema_metadata_from_engine(
+            engine, sample_values=settings.schema_value_sampling_enabled
+        )
     finally:
         if engine is not None:
             engine.dispose()
 
+
+def discover_schema_metadata_from_engine(
+    engine: Engine,
+    *,
+    sample_values: bool = True,
+) -> DatabaseSchemaMetadata:
+    """Introspect an already-open engine, schema by schema.
+
+    Shared by connection discovery and by the evaluation dataset linter, so both
+    produce the same metadata (and therefore the same schema hash) for the same
+    database.
+    """
+
+    inspector = inspect(engine)
+    default_schema_name = inspector.default_schema_name
+    tables = [
+        _discover_table_metadata(
+            engine,
+            inspector,
+            table_name,
+            schema_name=schema_name,
+            default_schema_name=default_schema_name,
+            sample_values=sample_values,
+        )
+        for schema_name in _discoverable_schema_names(inspector, engine.dialect.name)
+        for table_name in inspector.get_table_names(schema=schema_name)
+    ]
     return DatabaseSchemaMetadata(tables=tables)
 
 
 def _sample_distinct_values(
-    engine: Engine, table_name: str, column_name: str, data_type: str
+    engine: Engine,
+    table_name: str,
+    column_name: str,
+    data_type: str,
+    *,
+    schema_name: str | None = None,
 ) -> list[str]:
     """Return up to N distinct values for a low-cardinality column, else empty.
 
@@ -207,7 +370,12 @@ def _sample_distinct_values(
         return []
     preparer = engine.dialect.identifier_preparer
     qualified_column = preparer.quote(column_name)
+    # Dialect-quoted identifiers: the schema/table/column names come from the
+    # inspector, never from user input, and are still quoted so odd identifiers
+    # (mixed case, reserved words) address the intended object.
     qualified_table = preparer.quote(table_name)
+    if schema_name:
+        qualified_table = f"{preparer.quote_schema(schema_name)}.{qualified_table}"
     sql = (
         f"SELECT DISTINCT {qualified_column} AS sample_value FROM "
         f"(SELECT {qualified_column} FROM {qualified_table} "
@@ -226,14 +394,22 @@ def _sample_distinct_values(
 
 
 def _discover_table_metadata(
-    engine: Engine, table_name: str, *, sample_values: bool = True
+    engine: Engine,
+    inspector: Inspector,
+    table_name: str,
+    *,
+    schema_name: str | None = None,
+    default_schema_name: str | None = None,
+    sample_values: bool = True,
 ) -> DatabaseTableMetadata:
     """Discover metadata for a single target database table."""
 
-    inspector = inspect(engine)
-    raw_columns = cast(list[dict[str, Any]], inspector.get_columns(table_name))
-    primary_key = cast(dict[str, Any], inspector.get_pk_constraint(table_name))
-    indexes_raw = cast(list[dict[str, Any]], inspector.get_indexes(table_name))
+    raw_columns = cast(list[dict[str, Any]], inspector.get_columns(table_name, schema=schema_name))
+    primary_key = cast(
+        dict[str, Any], inspector.get_pk_constraint(table_name, schema=schema_name)
+    )
+    indexes_raw = cast(list[dict[str, Any]], inspector.get_indexes(table_name, schema=schema_name))
+    stored_schema_name = _stored_schema_name(schema_name, default_schema_name)
 
     # High-cardinality by construction: skip primary-key and unique-index columns
     # (ids) so we neither waste probes nor leak per-row identifiers.
@@ -252,7 +428,11 @@ def _discover_table_metadata(
                 []
                 if not sample_values or str(column["name"]) in skip_columns
                 else _sample_distinct_values(
-                    engine, table_name, str(column["name"]), str(column["type"])
+                    engine,
+                    table_name,
+                    str(column["name"]),
+                    str(column["type"]),
+                    schema_name=stored_schema_name,
                 )
             ),
         )
@@ -264,8 +444,17 @@ def _discover_table_metadata(
             constrained_columns=_string_list(foreign_key.get("constrained_columns")),
             referred_table=_optional_string(foreign_key.get("referred_table")),
             referred_columns=_string_list(foreign_key.get("referred_columns")),
+            # Same-schema foreign keys often omit the referred schema; falling
+            # back to the constraining table's schema keeps the target
+            # addressable with the same qualified name as the table itself.
+            referred_schema=_stored_schema_name(
+                _optional_string(foreign_key.get("referred_schema")) or schema_name,
+                default_schema_name,
+            ),
         )
-        for foreign_key in cast(list[dict[str, Any]], inspector.get_foreign_keys(table_name))
+        for foreign_key in cast(
+            list[dict[str, Any]], inspector.get_foreign_keys(table_name, schema=schema_name)
+        )
     ]
     indexes = [
         DatabaseIndexMetadata(
@@ -278,6 +467,7 @@ def _discover_table_metadata(
 
     return DatabaseTableMetadata(
         name=table_name,
+        schema_name=stored_schema_name,
         columns=columns,
         primary_key_columns=_string_list(primary_key.get("constrained_columns")),
         foreign_keys=foreign_keys,
@@ -301,7 +491,14 @@ def discover_database_routines(
     connection: DatabaseConnection,
     settings: Settings,
 ) -> DatabaseRoutinesMetadata:
-    """Discover stored procedures and functions from a target database."""
+    """Discover stored procedures and functions from a target database.
+
+    SQLAlchemy's inspector has no routine reflection, so routines are read from
+    ``information_schema`` directly. The PostgreSQL query is already
+    multi-schema (it excludes the system catalogs and keeps ``routine_schema``
+    on every row); MySQL scopes routines to the connected database because a
+    MySQL schema *is* a database; SQLite has no routines at all.
+    """
 
     url = build_sqlalchemy_url(connection, settings)
     engine: Engine | None = None

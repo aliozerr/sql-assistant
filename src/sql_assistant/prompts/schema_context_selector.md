@@ -26,3 +26,4 @@ Rules:
 - If unsure, include more relevant tables rather than guessing later.
 - If no catalog table can answer the question, return empty arrays with low confidence.
 - Never return names that are not present in the catalog.
+- Copy each name exactly as the catalog spells it, keeping any `schema.table` qualifier; a name that differs from the catalog is rejected.

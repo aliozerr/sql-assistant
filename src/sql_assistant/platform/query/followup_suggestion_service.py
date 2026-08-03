@@ -26,6 +26,8 @@ from sql_assistant.llm.providers import (
 from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseColumnMetadata,
     DatabaseSchemaMetadata,
+    build_table_lookup,
+    qualified_table_name,
 )
 from sql_assistant.platform.models import LLMProviderConnection
 from sql_assistant.platform.query.query_sql_analysis import _referenced_table_names
@@ -344,16 +346,25 @@ def build_followup_schema_tables(
     tables_by_casefold: dict[str, tuple[str, list[str]]] = {}
     order: list[str] = []
     for table in schema.tables:
-        casefolded = table.name.casefold()
+        # Keyed by the addressable name, so two same-named tables in different
+        # schemas are grounded as the two distinct tables they are.
+        casefolded = qualified_table_name(table).casefold()
         if not casefolded or casefolded in tables_by_casefold:
             continue
         tables_by_casefold[casefolded] = (
-            table.name,
+            qualified_table_name(table),
             _bounded_schema_columns(table.columns),
         )
         order.append(casefolded)
 
-    referenced = {name.casefold() for name in _referenced_table_names(sql, dialect)}
+    # A statement may address a table with or without its schema; resolve each
+    # reference through the schema lookup before matching.
+    table_lookup = build_table_lookup(schema.tables)
+    referenced = {
+        qualified_table_name(matched_table).casefold()
+        for name in _referenced_table_names(sql, dialect)
+        if (matched_table := table_lookup.get(name.casefold())) is not None
+    }
     matched_order = [casefolded for casefolded in order if casefolded in referenced]
     selected_order = matched_order or order
 
@@ -446,7 +457,11 @@ def _known_identifier_forms(
         squashed.add(folded.replace("_", ""))
 
     for table in schema_tables:
+        # A schema-qualified table is known both whole and by its parts, so a
+        # suggestion may name it "sales.customer" or just "customer".
         _add(table.name)
+        for part in table.name.split("."):
+            _add(part)
         for column in table.columns:
             _add(column)
     for column in result_columns:

@@ -2008,7 +2008,14 @@ def _warning_referenced_table_names(warnings: list[str]) -> set[str]:
             if not warning.startswith(prefix):
                 continue
             value = warning.removeprefix(prefix).strip()
-            table_name = value.split(".", 1)[0].strip()
+            # Table warnings already name the table (qualified as
+            # ``schema.table`` when it is outside the default schema); column
+            # warnings append the column, so only that last part is dropped.
+            table_name = (
+                value.rsplit(".", 1)[0].strip()
+                if prefix.endswith("for column:")
+                else value
+            )
             if table_name:
                 table_names.add(table_name)
     return table_names
