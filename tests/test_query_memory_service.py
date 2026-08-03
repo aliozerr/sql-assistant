@@ -414,6 +414,7 @@ def test_ensure_query_memory_embedding_preserves_existing_embedding_on_refresh_f
     settings = Settings(fernet_key="test-fernet-key")
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.query_memory_embedding_sharing_enabled = True
     chat_session = create_chat_session(session, user, workspace, "Revenue")
     database_connection = create_database_connection(
         session,

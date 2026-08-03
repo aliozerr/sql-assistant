@@ -340,6 +340,15 @@ def accept_workspace_invitation_endpoint(
             role=membership.role,
             response_language=invitation.workspace.response_language,
             improvement_telemetry_enabled=invitation.workspace.improvement_telemetry_enabled,
+            llm_schema_sample_sharing_enabled=(
+                invitation.workspace.llm_schema_sample_sharing_enabled
+            ),
+            llm_result_sharing_enabled=(
+                invitation.workspace.llm_result_sharing_enabled
+            ),
+            query_memory_embedding_sharing_enabled=(
+                invitation.workspace.query_memory_embedding_sharing_enabled
+            ),
         ),
         invitation=to_workspace_invitation_response(invitation),
     )

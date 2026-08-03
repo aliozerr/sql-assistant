@@ -34,6 +34,13 @@ def to_workspace_response(workspace: Workspace, user: User) -> WorkspaceResponse
         role=get_user_workspace_role(workspace, user),
         response_language=workspace.response_language,
         improvement_telemetry_enabled=workspace.improvement_telemetry_enabled,
+        llm_schema_sample_sharing_enabled=(
+            workspace.llm_schema_sample_sharing_enabled
+        ),
+        llm_result_sharing_enabled=workspace.llm_result_sharing_enabled,
+        query_memory_embedding_sharing_enabled=(
+            workspace.query_memory_embedding_sharing_enabled
+        ),
     )
 
 

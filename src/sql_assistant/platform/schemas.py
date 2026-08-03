@@ -37,23 +37,38 @@ class WorkspaceResponse(BaseModel):
     role: WorkspaceRole
     response_language: ResponseLanguage
     improvement_telemetry_enabled: bool
+    llm_schema_sample_sharing_enabled: bool
+    llm_result_sharing_enabled: bool
+    query_memory_embedding_sharing_enabled: bool
 
 
 class WorkspaceUpdateRequest(BaseModel):
     """Payload for updating workspace settings.
 
-    Both fields are optional so a caller can update them one at a time; at
+    Every setting is optional so callers can update them independently; at
     least one must be present (validated below).
     """
 
     response_language: ResponseLanguage | None = None
     improvement_telemetry_enabled: bool | None = None
+    llm_schema_sample_sharing_enabled: bool | None = None
+    llm_result_sharing_enabled: bool | None = None
+    query_memory_embedding_sharing_enabled: bool | None = None
 
     @model_validator(mode="after")
     def _require_at_least_one_setting(self) -> Self:
-        if self.response_language is None and self.improvement_telemetry_enabled is None:
+        if all(
+            value is None
+            for value in (
+                self.response_language,
+                self.improvement_telemetry_enabled,
+                self.llm_schema_sample_sharing_enabled,
+                self.llm_result_sharing_enabled,
+                self.query_memory_embedding_sharing_enabled,
+            )
+        ):
             raise ValueError(
-                "Provide response_language or improvement_telemetry_enabled to update."
+                "Provide at least one workspace setting to update."
             )
         return self
 

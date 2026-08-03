@@ -269,6 +269,24 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         server_default=text("true"),
         nullable=False,
     )
+    llm_schema_sample_sharing_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
+    llm_result_sharing_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
+    query_memory_embedding_sharing_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
 
     members: Mapped[list[WorkspaceMember]] = relationship(
         back_populates="workspace",

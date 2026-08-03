@@ -382,6 +382,20 @@ owner can turn the flag off from workspace settings; the platform then records n
 that workspace at all. Aggregate counts (last 30 days) are exposed to platform admins on the console
 overview so they can see whether telemetry is arriving without ever accessing tenant data.
 
+### Workspace LLM data sharing (default off)
+
+Each workspace has three owner-controlled LLM data-sharing switches, all defaulting to `false`:
+
+- **Schema sample values** permits sampled database cell values in schema prompts. Schema, table, and
+  column metadata still reaches the SQL-generation model because it is required to write SQL.
+- **Query result rows** permits bounded current result rows and prior-result context in answer, judge,
+  and visualization model stages.
+- **Query-memory embeddings** permits prior questions, approved SQL, and explanations to be sent to
+  embedding providers and the selected LLM provider for retrieval and prompt context.
+
+Members and admins can see the current settings and disclosures, but only the workspace owner can
+change them.
+
 ## API reference
 
 <details>

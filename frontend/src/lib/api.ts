@@ -43,6 +43,7 @@ import type {
   SavedReportRunResult,
   User,
   Workspace,
+  WorkspaceLlmDataSharingSettings,
   WorkspaceMember,
   WorkspaceMetricsResetResponse,
   WorkspaceMetricsSummary,
@@ -583,6 +584,18 @@ export function updateWorkspaceImprovementTelemetryEnabled(
     body: JSON.stringify({
       improvement_telemetry_enabled: improvementTelemetryEnabled,
     }),
+  });
+}
+
+export function updateWorkspaceLlmDataSharing(
+  accessToken: string,
+  workspaceId: string,
+  dataSharing: WorkspaceLlmDataSharingSettings,
+): Promise<Workspace> {
+  return request<Workspace>(`/workspaces/${workspaceId}`, {
+    method: "PATCH",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(dataSharing),
   });
 }
 

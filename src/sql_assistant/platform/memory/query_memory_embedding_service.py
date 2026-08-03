@@ -11,6 +11,7 @@ from sql_assistant.core.config import Settings
 from sql_assistant.platform.memory.embedding_service import (
     EmbeddingProviderError,
     create_embedding,
+    embedding_provider_uses_network,
 )
 from sql_assistant.platform.models import (
     QueryMemoryCandidate,
@@ -81,6 +82,11 @@ def ensure_query_memory_embedding(
     """Create or update an embedding record for an approved query memory."""
 
     if candidate.status != QueryMemoryCandidateStatus.APPROVED:
+        return None
+    if (
+        embedding_provider_uses_network(settings)
+        and not candidate.workspace.query_memory_embedding_sharing_enabled
+    ):
         return None
 
     embedding_text = build_query_memory_embedding_text(candidate)

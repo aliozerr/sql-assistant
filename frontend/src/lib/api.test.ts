@@ -40,6 +40,7 @@ import {
   updateDatabaseConnection,
   updateLlmProviderConnection,
   updateWorkspaceMemberRole,
+  updateWorkspaceLlmDataSharing,
   upsertChatMessageFeedback,
   verifyEmail,
 } from "./api";
@@ -212,6 +213,35 @@ describe("workspace and connection requests", () => {
         "Content-Type": "application/json",
         Authorization: "Bearer token-123",
       },
+    });
+  });
+
+  it("updates all LLM data-sharing settings with bearer auth", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "workspace-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateWorkspaceLlmDataSharing("token-123", "workspace-1", {
+      llm_schema_sample_sharing_enabled: true,
+      llm_result_sharing_enabled: false,
+      query_memory_embedding_sharing_enabled: true,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8000/workspaces/workspace-1", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token-123",
+      },
+      body: JSON.stringify({
+        llm_schema_sample_sharing_enabled: true,
+        llm_result_sharing_enabled: false,
+        query_memory_embedding_sharing_enabled: true,
+      }),
     });
   });
 

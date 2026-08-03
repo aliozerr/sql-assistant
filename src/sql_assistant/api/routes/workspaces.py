@@ -29,6 +29,7 @@ from sql_assistant.platform.workspace.service import (
     delete_workspace,
     list_user_workspaces,
     update_workspace_improvement_telemetry_enabled,
+    update_workspace_llm_data_sharing,
     update_workspace_response_language,
 )
 from sql_assistant.platform.workspace.session_service import (
@@ -97,7 +98,7 @@ def update_workspace_endpoint(
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(get_db_session)],
 ) -> WorkspaceResponse:
-    """Update workspace settings (response language) as a workspace owner."""
+    """Update owner-controlled workspace behavior and data-sharing settings."""
 
     workspace = get_workspace_for_member_or_404(session, workspace_id, current_user)
     try:
@@ -124,6 +125,34 @@ def update_workspace_endpoint(
         )
         audit_metadata["improvement_telemetry_enabled"] = (
             workspace.improvement_telemetry_enabled
+        )
+    if any(
+        value is not None
+        for value in (
+            payload.llm_schema_sample_sharing_enabled,
+            payload.llm_result_sharing_enabled,
+            payload.query_memory_embedding_sharing_enabled,
+        )
+    ):
+        update_workspace_llm_data_sharing(
+            session,
+            workspace,
+            schema_samples=payload.llm_schema_sample_sharing_enabled,
+            query_results=payload.llm_result_sharing_enabled,
+            query_memory_embeddings=(
+                payload.query_memory_embedding_sharing_enabled
+            ),
+        )
+        audit_metadata.update(
+            {
+                "llm_schema_sample_sharing_enabled": (
+                    workspace.llm_schema_sample_sharing_enabled
+                ),
+                "llm_result_sharing_enabled": workspace.llm_result_sharing_enabled,
+                "query_memory_embedding_sharing_enabled": (
+                    workspace.query_memory_embedding_sharing_enabled
+                ),
+            }
         )
     create_audit_log(
         session,

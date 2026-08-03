@@ -6,10 +6,15 @@ import {
   deleteWorkspace,
   listWorkspaces,
   updateWorkspaceImprovementTelemetryEnabled,
+  updateWorkspaceLlmDataSharing,
   updateWorkspaceResponseLanguage,
 } from "../lib/api";
 import { getInitialWorkspace } from "../lib/workspace";
-import type { ResponseLanguage, Workspace } from "../types";
+import type {
+  ResponseLanguage,
+  Workspace,
+  WorkspaceLlmDataSharingSetting,
+} from "../types";
 import type { ConfirmFn, WithAuthenticatedSession } from "./deps";
 
 type UseWorkspacesOptions = {
@@ -31,6 +36,7 @@ export type WorkspacesModel = {
   deletingWorkspaceIds: string[];
   isUpdatingResponseLanguage: boolean;
   isUpdatingImprovementTelemetry: boolean;
+  isUpdatingLlmDataSharing: boolean;
   workspaceError: string | null;
   handleCreateWorkspace: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   handleDeleteWorkspace: (workspace: Workspace) => Promise<void>;
@@ -41,6 +47,11 @@ export type WorkspacesModel = {
   handleUpdateImprovementTelemetryEnabled: (
     workspace: Workspace,
     improvementTelemetryEnabled: boolean,
+  ) => Promise<void>;
+  handleUpdateLlmDataSharing: (
+    workspace: Workspace,
+    setting: WorkspaceLlmDataSharingSetting,
+    enabled: boolean,
   ) => Promise<void>;
 };
 
@@ -60,6 +71,7 @@ export function useWorkspaces({
   const [deletingWorkspaceIds, setDeletingWorkspaceIds] = useState<string[]>([]);
   const [isUpdatingResponseLanguage, setIsUpdatingResponseLanguage] = useState(false);
   const [isUpdatingImprovementTelemetry, setIsUpdatingImprovementTelemetry] = useState(false);
+  const [isUpdatingLlmDataSharing, setIsUpdatingLlmDataSharing] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -246,6 +258,47 @@ export function useWorkspaces({
     }
   }
 
+  async function handleUpdateLlmDataSharing(
+    workspace: Workspace,
+    setting: WorkspaceLlmDataSharingSetting,
+    enabled: boolean,
+  ): Promise<void> {
+    if (workspace.role !== "owner" || workspace[setting] === enabled) {
+      return;
+    }
+
+    setWorkspaceError(null);
+    setIsUpdatingLlmDataSharing(true);
+
+    try {
+      const updatedWorkspace = await withAuthenticatedSession((token) =>
+        updateWorkspaceLlmDataSharing(token, workspace.id, {
+          llm_schema_sample_sharing_enabled: workspace.llm_schema_sample_sharing_enabled,
+          llm_result_sharing_enabled: workspace.llm_result_sharing_enabled,
+          query_memory_embedding_sharing_enabled:
+            workspace.query_memory_embedding_sharing_enabled,
+          [setting]: enabled,
+        }),
+      );
+      setWorkspaces((currentWorkspaces) =>
+        currentWorkspaces.map((currentWorkspace) =>
+          currentWorkspace.id === updatedWorkspace.id ? updatedWorkspace : currentWorkspace,
+        ),
+      );
+      setSelectedWorkspace((currentWorkspace) =>
+        currentWorkspace?.id === updatedWorkspace.id ? updatedWorkspace : currentWorkspace,
+      );
+    } catch (error) {
+      setWorkspaceError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not update the LLM data-sharing setting.",
+      );
+    } finally {
+      setIsUpdatingLlmDataSharing(false);
+    }
+  }
+
   return {
     workspaces,
     selectedWorkspace,
@@ -257,10 +310,12 @@ export function useWorkspaces({
     deletingWorkspaceIds,
     isUpdatingResponseLanguage,
     isUpdatingImprovementTelemetry,
+    isUpdatingLlmDataSharing,
     workspaceError,
     handleCreateWorkspace,
     handleDeleteWorkspace,
     handleUpdateResponseLanguage,
     handleUpdateImprovementTelemetryEnabled,
+    handleUpdateLlmDataSharing,
   };
 }
