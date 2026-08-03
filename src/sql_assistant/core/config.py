@@ -132,6 +132,7 @@ class Settings(BaseSettings):
     llm_retry_backoff_seconds: float = Field(default=0.4, ge=0, le=10)
     schema_context_selector_llm_enabled: bool = False
     schema_context_selector_max_tokens: int = Field(default=300, gt=0)
+    schema_context_selector_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
     # During schema discovery, sample a few example values for low-cardinality
     # columns so the model knows real domains (a flag is 0/1, not 'yes'). Turn off
     # for databases where even categorical column values must not reach the model.
@@ -139,6 +140,7 @@ class Settings(BaseSettings):
     llm_judge_enabled: bool = False
     llm_judge_max_result_rows: int = Field(default=10, ge=0)
     llm_judge_max_tokens: int = Field(default=700, gt=0)
+    llm_judge_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
     visualization_planner_enabled: bool = False
     visualization_planner_llm_enabled: bool = True
     visualization_planner_max_result_rows: int = Field(default=5, ge=0)

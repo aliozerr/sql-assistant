@@ -30,11 +30,12 @@ from sql_assistant.platform.metadata.database_metadata_service import (
     qualified_table_name,
 )
 from sql_assistant.platform.models import LLMProviderConnection
+from sql_assistant.platform.query.prompt_security import harden_system_prompt
 from sql_assistant.platform.query.query_sql_analysis import _referenced_table_names
 from sql_assistant.prompts import PromptName, render_prompt
 
 ALLOWED_FOLLOWUP_SUGGESTION_STATUSES = {"ok", "skipped", "error"}
-FOLLOWUP_SUGGESTION_SYSTEM_PROMPT = (
+FOLLOWUP_SUGGESTION_SYSTEM_PROMPT = harden_system_prompt(
     "You are a strict JSON follow-up question suggester. Return exactly one JSON object."
 )
 MIN_FOLLOWUP_SUGGESTIONS = 2
@@ -114,6 +115,7 @@ def run_followup_suggestions(
     context: FollowupSuggestionContext,
     llm_connection: LLMProviderConnection,
     settings: Settings,
+    timeout_seconds: float | None = None,
     send_llm_chat: FollowupSuggestionChatSender = send_chat_request,
 ) -> FollowupSuggestionResult:
     """Run the optional follow-up suggester without ever failing the pipeline."""
@@ -122,6 +124,16 @@ def run_followup_suggestions(
         return FollowupSuggestionResult(
             status="skipped",
             reason="Follow-up suggestions are disabled.",
+        )
+    resolved_timeout_seconds = (
+        settings.followup_suggestions_timeout_seconds
+        if timeout_seconds is None
+        else timeout_seconds
+    )
+    if resolved_timeout_seconds <= 0:
+        return FollowupSuggestionResult(
+            status="skipped",
+            reason="Follow-up suggestions skipped because their time budget expired.",
         )
 
     prompt = render_followup_suggestions_prompt(context)
@@ -138,7 +150,7 @@ def run_followup_suggestions(
                 temperature=0,
                 response_format="json",
                 max_tokens=settings.followup_suggestions_max_tokens,
-                timeout_seconds=settings.followup_suggestions_timeout_seconds,
+                timeout_seconds=resolved_timeout_seconds,
                 seed=settings.llm_request_seed,
                 top_p=settings.llm_request_top_p,
             ),

@@ -1048,6 +1048,7 @@ def test_llm_tie_breaker_picks_from_shortlist() -> None:
         ),
         llm_connection=llm_connection(),
         settings=classifier_settings(llm_enabled=True),
+        timeout_seconds=2.5,
         send_llm_chat=send_chat,
     )
 
@@ -1057,7 +1058,67 @@ def test_llm_tie_breaker_picks_from_shortlist() -> None:
     assert plan.encoding["x"].field == "quarter"
     assert plan.encoding["series"].field == "region"
     assert len(seen_requests) == 1
+    assert seen_requests[0].timeout_seconds is not None
+    assert 0 < seen_requests[0].timeout_seconds <= 2.5
     assert '"grouped_bar"' in seen_requests[0].messages[1].content
+
+
+def test_llm_tie_breaker_skips_provider_when_pipeline_budget_is_exhausted() -> None:
+    seen_requests: list[LLMChatRequest] = []
+
+    plan = run_visualization_planner(
+        context=VisualizationPlannerContext(
+            question="Show revenue by quarter and region",
+            sql_summary="Quarterly revenue by region.",
+            columns=["quarter", "region", "revenue"],
+            rows=[
+                {"quarter": "Q1", "region": "TR", "revenue": 120},
+                {"quarter": "Q1", "region": "US", "revenue": 90},
+                {"quarter": "Q2", "region": "TR", "revenue": 140},
+                {"quarter": "Q2", "region": "US", "revenue": 110},
+            ],
+        ),
+        llm_connection=llm_connection(),
+        settings=classifier_settings(llm_enabled=True),
+        timeout_seconds=0,
+        send_llm_chat=lambda _connection, _settings, request: (
+            seen_requests.append(request) or LLMChatResult(content="{}")
+        ),
+    )
+
+    assert plan.selection_source == "deterministic"
+    assert "time budget expired" in (plan.selection_reason or "").lower()
+    assert seen_requests == []
+
+
+def test_llm_tie_breaker_skips_provider_when_result_sharing_is_disabled() -> None:
+    seen_requests: list[LLMChatRequest] = []
+    context = VisualizationPlannerContext(
+        question="Show revenue by quarter and region",
+        sql_summary="Quarterly revenue by region.",
+        columns=["quarter", "region", "revenue"],
+        rows=[
+            {"quarter": "Q1", "region": "TR", "revenue": 120},
+            {"quarter": "Q1", "region": "US", "revenue": 90},
+            {"quarter": "Q2", "region": "TR", "revenue": 140},
+            {"quarter": "Q2", "region": "US", "revenue": 110},
+        ],
+    )
+
+    plan = run_visualization_planner(
+        context=context,
+        llm_connection=llm_connection(),
+        settings=classifier_settings(llm_enabled=True),
+        allow_llm_result_data=False,
+        send_llm_chat=lambda _connection, _settings, request: (
+            seen_requests.append(request) or LLMChatResult(content="{}")
+        ),
+    )
+
+    assert plan.status == "chart"
+    assert plan.selection_source == "deterministic"
+    assert "result sharing is disabled" in (plan.selection_reason or "")
+    assert seen_requests == []
 
 
 def test_llm_tie_breaker_failure_keeps_deterministic_default() -> None:

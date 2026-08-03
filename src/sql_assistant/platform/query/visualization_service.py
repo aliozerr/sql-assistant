@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from math import isfinite
+from time import perf_counter
 from typing import Literal
 
 from sql_assistant.core.config import Settings
@@ -18,6 +19,7 @@ from sql_assistant.llm.providers import (
     LLMUsageMetadata,
 )
 from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
+from sql_assistant.platform.query.prompt_security import harden_system_prompt
 from sql_assistant.prompts import PromptName, render_prompt
 
 VisualizationColumnType = Literal["quantitative", "temporal", "nominal", "boolean", "unknown"]
@@ -137,7 +139,7 @@ DEFAULT_ALLOWED_VISUALIZATION_CHART_TYPES = [
     "grouped_bar",
     "combo",
 ]
-VISUALIZATION_PLANNER_SYSTEM_PROMPT = (
+VISUALIZATION_PLANNER_SYSTEM_PROMPT = harden_system_prompt(
     "You are a strict JSON visualization planner. Return exactly one JSON object."
 )
 
@@ -354,6 +356,8 @@ def run_visualization_planner(
     context: VisualizationPlannerContext,
     llm_connection: LLMProviderConnection,
     settings: Settings,
+    allow_llm_result_data: bool = True,
+    timeout_seconds: float | None = None,
     send_llm_chat: VisualizationPlannerChatSender = send_chat_request,
 ) -> VisualizationPlan:
     """Select a visualization deterministically first, with the LLM as tie-breaker.
@@ -394,14 +398,30 @@ def run_visualization_planner(
 
     # Ambiguous: the shortlisted chart types share one encoding, so the LLM only
     # breaks the tie on chart_type; the backend still owns the validated encoding.
-    if not settings.visualization_planner_llm_enabled:
+    resolved_timeout_seconds = (
+        settings.visualization_planner_timeout_seconds
+        if timeout_seconds is None
+        else timeout_seconds
+    )
+    if (
+        not settings.visualization_planner_llm_enabled
+        or not allow_llm_result_data
+        or resolved_timeout_seconds <= 0
+    ):
+        disabled_reason = (
+            "LLM result sharing is disabled."
+            if not allow_llm_result_data
+            else "Pipeline time budget expired."
+            if resolved_timeout_seconds <= 0
+            else "LLM tie-breaker disabled."
+        )
         return _plan_from_classification(
             classification,
             selection_source="deterministic",
             selection_reason=(
                 f"Ambiguous {'/'.join(classification.shortlist)} shape; used the "
                 f"deterministic default '{classification.chart_type}' "
-                "(LLM tie-breaker disabled)."
+                f"({disabled_reason})"
             ),
         )
     return _resolve_ambiguous_with_llm(
@@ -410,6 +430,7 @@ def run_visualization_planner(
         profile=profile,
         llm_connection=llm_connection,
         settings=settings,
+        timeout_seconds=resolved_timeout_seconds,
         send_llm_chat=send_llm_chat,
     )
 
@@ -421,6 +442,7 @@ def _resolve_ambiguous_with_llm(
     profile: VisualizationResultProfile,
     llm_connection: LLMProviderConnection,
     settings: Settings,
+    timeout_seconds: float,
     send_llm_chat: VisualizationPlannerChatSender,
 ) -> VisualizationPlan:
     """Ask the LLM to break the tie on chart type; keep the backend encoding."""
@@ -437,6 +459,7 @@ def _resolve_ambiguous_with_llm(
             llm_connection=llm_connection,
             settings=settings,
             prompt=prompt,
+            timeout_seconds=timeout_seconds,
             send_llm_chat=send_llm_chat,
         )
     except LLMClientError as error:
@@ -971,6 +994,7 @@ def _send_visualization_planner_request(
     llm_connection: LLMProviderConnection,
     settings: Settings,
     prompt: str,
+    timeout_seconds: float,
     send_llm_chat: VisualizationPlannerChatSender,
 ) -> VisualizationPlannerProviderResponse | None:
     """Send planner requests with JSON mode first, then text-mode fallback."""
@@ -984,7 +1008,11 @@ def _send_visualization_planner_request(
         MAX_VISUALIZATION_PLANNER_RESPONSE_TOKENS,
     )
     last_error: LLMClientError | None = None
+    started_at = perf_counter()
     for response_format in _visualization_response_formats(llm_connection, settings):
+        remaining_timeout_seconds = timeout_seconds - (perf_counter() - started_at)
+        if remaining_timeout_seconds <= 0:
+            break
         try:
             result = send_llm_chat(
                 llm_connection,
@@ -995,7 +1023,7 @@ def _send_visualization_planner_request(
                     temperature=0,
                     response_format=response_format,
                     max_tokens=max_tokens,
-                    timeout_seconds=settings.visualization_planner_timeout_seconds,
+                    timeout_seconds=remaining_timeout_seconds,
                     seed=settings.llm_request_seed,
                     top_p=settings.llm_request_top_p,
                 ),
