@@ -19,6 +19,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { MorphingLoader } from "./MorphingLoader";
 import { ResultExportActions } from "./ResultExportActions";
+import { ScrollableRegion } from "./ScrollableRegion";
 import { resolveChartLocale } from "./lib/chartFormat";
 import type { ChartLocale } from "./lib/chartFormat";
 import {
@@ -1404,7 +1405,7 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
 
   if (result.rows.length === 1 && result.columns.length > 4) {
     return (
-      <div className="chat-table-scroll">
+      <ScrollableRegion className="chat-table-scroll" label="Query result (column and value)">
         <table className="chat-result-table">
           <thead>
             <tr>
@@ -1421,12 +1422,12 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollableRegion>
     );
   }
 
   return (
-    <div className="chat-table-scroll">
+    <ScrollableRegion className="chat-table-scroll" label="Query result table">
       <table className="chat-result-table">
         <thead>
           <tr>
@@ -1451,7 +1452,7 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
           )}
         </tbody>
       </table>
-    </div>
+    </ScrollableRegion>
   );
 }
 
@@ -1941,7 +1942,7 @@ function renderMarkdownTable(lines: string[], key: string): ReactNode {
   const rows = lines.slice(2).map(parseMarkdownTableRow);
 
   return (
-    <div className="chat-table-scroll" key={key}>
+    <ScrollableRegion className="chat-table-scroll" label="Result table" key={key}>
       <table className="chat-result-table">
         <thead>
           <tr>
@@ -1960,6 +1961,6 @@ function renderMarkdownTable(lines: string[], key: string): ReactNode {
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollableRegion>
   );
 }

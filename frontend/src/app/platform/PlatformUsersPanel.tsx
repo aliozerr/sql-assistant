@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 
+import { ScrollableRegion } from "../../ScrollableRegion";
 import {
   describePlatformRange,
   platformHasNextPage,
@@ -133,7 +134,7 @@ export function PlatformUsersPanel({
 
       {userError ? <p className="form-error">{userError}</p> : null}
 
-      <div className="platform-table-scroll">
+      <ScrollableRegion className="platform-table-scroll" label="Platform users table">
         <table className="platform-user-table">
           <thead>
             <tr>
@@ -177,7 +178,7 @@ export function PlatformUsersPanel({
             {isLoadingUsers ? "Loading users…" : "No users match these filters."}
           </p>
         ) : null}
-      </div>
+      </ScrollableRegion>
 
       <div className="platform-pagination">
         <span>{describePlatformRange(total, PLATFORM_USER_PAGE_LIMIT, offset)}</span>

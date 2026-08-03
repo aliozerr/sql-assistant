@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CalendarClock, Pause, Play, Plus, Trash2 } from "lucide-react";
 
 import { ResultExportActions } from "./ResultExportActions";
+import { ScrollableRegion } from "./ScrollableRegion";
 
 import type {
   DatabaseConnection,
@@ -85,7 +86,7 @@ function ResultTable({ result, name }: { result: SavedReportRunResult; name: str
         </p>
         <ResultExportActions name={name} columns={result.columns} rows={result.rows} />
       </div>
-      <div className="saved-report-table-scroll">
+      <ScrollableRegion className="saved-report-table-scroll" label="Saved report result table">
         <table className="saved-report-table">
           <thead>
             <tr>
@@ -104,7 +105,7 @@ function ResultTable({ result, name }: { result: SavedReportRunResult; name: str
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollableRegion>
     </div>
   );
 }
