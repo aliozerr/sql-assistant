@@ -36,7 +36,7 @@ Multi-schema semantics (over-denying is acceptable, under-denying never is):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import cast
 from uuid import UUID
 
@@ -49,6 +49,8 @@ from sqlglot.optimizer.qualify import qualify
 
 from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseSchemaMetadata,
+    qualified_foreign_key_target,
+    qualified_table_name,
     qualify_table_name,
 )
 from sql_assistant.platform.models import (
@@ -86,6 +88,18 @@ class DataAccessPolicyDecision:
     @property
     def is_denied(self) -> bool:
         return self.status == POLICY_STATUS_DENIED
+
+
+@dataclass(frozen=True)
+class DataAccessPromptProjection:
+    """Schema and context restrictions safe to expose to an LLM provider."""
+
+    schema: DatabaseSchemaMetadata
+    status: str
+    rule_count: int
+    removed_table_count: int = 0
+    removed_column_count: int = 0
+    restrict_related_context: bool = False
 
 
 class DataAccessPolicyRuleError(ValueError):
@@ -297,6 +311,145 @@ def serialize_data_access_policy_metadata(
     if decision.bypass_reason is not None:
         metadata["bypass_reason"] = decision.bypass_reason
     return metadata
+
+
+def project_schema_for_data_access_policy(
+    session: Session,
+    *,
+    user: User | None,
+    workspace: Workspace,
+    database_connection: DatabaseConnection,
+    schema: DatabaseSchemaMetadata,
+) -> DataAccessPromptProjection:
+    """Remove policy-denied schema details before any LLM prompt is built.
+
+    Managers retain the complete schema because they bypass deny rules. For a
+    member, denied tables and columns are removed together with keys, indexes,
+    foreign-key hints, and sample values attached to those objects. Related
+    memory/conversation/routine context must also be withheld because it may
+    describe values or SQL captured before the current policy was installed.
+    """
+
+    rules = list_data_access_policy_rules(session, database_connection)
+    if not rules:
+        return DataAccessPromptProjection(
+            schema=schema,
+            status=POLICY_STATUS_NOT_APPLICABLE,
+            rule_count=0,
+        )
+    if user is not None and _is_workspace_manager(session, workspace, user):
+        return DataAccessPromptProjection(
+            schema=schema,
+            status="bypassed",
+            rule_count=len(rules),
+        )
+    if user is None:
+        return DataAccessPromptProjection(
+            schema=DatabaseSchemaMetadata(tables=[]),
+            status=POLICY_STATUS_DENIED,
+            rule_count=len(rules),
+            removed_table_count=len(schema.tables),
+            removed_column_count=sum(len(table.columns) for table in schema.tables),
+            restrict_related_context=True,
+        )
+
+    denied_tables = {
+        normalize_policy_identifier(rule.table_name)
+        for rule in rules
+        if rule.rule_type == DataAccessPolicyRuleType.DENY_TABLE
+    }
+    denied_columns = {
+        (
+            normalize_policy_identifier(rule.table_name),
+            normalize_policy_identifier(rule.column_name),
+        )
+        for rule in rules
+        if rule.rule_type == DataAccessPolicyRuleType.DENY_COLUMN
+    }
+    projected_tables = []
+    removed_table_count = 0
+    removed_column_count = 0
+    for table in schema.tables:
+        table_reference = normalize_policy_identifier(qualified_table_name(table))
+        if _is_denied_table(table_reference, denied_tables):
+            removed_table_count += 1
+            removed_column_count += len(table.columns)
+            continue
+
+        allowed_columns = [
+            column
+            for column in table.columns
+            if not _is_denied_column(
+                table_reference,
+                normalize_policy_identifier(column.name),
+                denied_columns,
+            )
+        ]
+        allowed_column_names = {column.name for column in allowed_columns}
+        removed_column_count += len(table.columns) - len(allowed_columns)
+        allowed_foreign_keys = []
+        for foreign_key in table.foreign_keys:
+            target = normalize_policy_identifier(
+                qualified_foreign_key_target(foreign_key) or ""
+            )
+            if any(
+                column not in allowed_column_names
+                for column in foreign_key.constrained_columns
+            ):
+                continue
+            if target and _is_denied_table(target, denied_tables):
+                continue
+            if target and any(
+                _is_denied_column(
+                    target,
+                    normalize_policy_identifier(column),
+                    denied_columns,
+                )
+                for column in foreign_key.referred_columns
+            ):
+                continue
+            allowed_foreign_keys.append(foreign_key)
+
+        projected_tables.append(
+            replace(
+                table,
+                columns=allowed_columns,
+                primary_key_columns=[
+                    column
+                    for column in table.primary_key_columns
+                    if column in allowed_column_names
+                ],
+                foreign_keys=allowed_foreign_keys,
+                indexes=[
+                    index
+                    for index in table.indexes
+                    if all(column in allowed_column_names for column in index.column_names)
+                ],
+            )
+        )
+
+    return DataAccessPromptProjection(
+        schema=DatabaseSchemaMetadata(tables=projected_tables),
+        status="filtered",
+        rule_count=len(rules),
+        removed_table_count=removed_table_count,
+        removed_column_count=removed_column_count,
+        restrict_related_context=True,
+    )
+
+
+def serialize_data_access_prompt_projection(
+    projection: DataAccessPromptProjection,
+) -> dict[str, object]:
+    """Return counts and status only; never expose denied object names."""
+
+    return {
+        "status": projection.status,
+        "rule_count": projection.rule_count,
+        "removed_table_count": projection.removed_table_count,
+        "removed_column_count": projection.removed_column_count,
+        "related_context_restricted": projection.restrict_related_context,
+    }
 
 
 def _is_workspace_manager(
