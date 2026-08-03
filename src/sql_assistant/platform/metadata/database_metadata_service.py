@@ -266,8 +266,22 @@ def is_system_schema_name(schema_name: str, dialect_name: str) -> bool:
     return normalized.startswith(_SYSTEM_SCHEMA_PREFIXES.get(dialect_name, ()))
 
 
-def _discoverable_schema_names(inspector: Inspector, dialect_name: str) -> list[str | None]:
+def _discoverable_schema_names(
+    inspector: Inspector,
+    dialect_name: str,
+    default_schema_name: str | None,
+) -> list[str | None]:
     """Return the schemas to introspect, with the engine's own schemas removed.
+
+    The connection's default schema is returned as ``None``, which makes every
+    inspector call for it identical to the single-schema code this replaced.
+    That is load-bearing, not cosmetic: reflection results differ when a schema
+    is named explicitly. PostgreSQL renders a serial column's default as
+    ``nextval('category_category_id_seq'::regclass)`` with no schema argument
+    but as ``nextval('"public".category_category_id_seq'::regclass)`` with
+    ``schema="public"`` (it cannot assume the reader's ``search_path``), so
+    naming the default schema would change every stored column default — and
+    therefore every single-schema database's ``schema_hash``.
 
     SQLite has no real schema namespace (``main`` plus optional ATTACHed
     databases), so it keeps the historical single-namespace behavior of asking
@@ -282,7 +296,7 @@ def _discoverable_schema_names(inspector: Inspector, dialect_name: str) -> list[
     except (SQLAlchemyError, NotImplementedError):
         return [None]
     discoverable: list[str | None] = [
-        schema_name
+        None if schema_name == default_schema_name else schema_name
         for schema_name in schema_names
         if not is_system_schema_name(schema_name, dialect_name)
     ]
@@ -329,7 +343,9 @@ def discover_schema_metadata_from_engine(
 
     Shared by connection discovery and by the evaluation dataset linter, so both
     produce the same metadata (and therefore the same schema hash) for the same
-    database.
+    database. The default schema is always introspected with ``schema=None`` —
+    see :func:`_discoverable_schema_names` for why naming it explicitly would
+    change the reflected column defaults.
     """
 
     inspector = inspect(engine)
@@ -343,7 +359,9 @@ def discover_schema_metadata_from_engine(
             default_schema_name=default_schema_name,
             sample_values=sample_values,
         )
-        for schema_name in _discoverable_schema_names(inspector, engine.dialect.name)
+        for schema_name in _discoverable_schema_names(
+            inspector, engine.dialect.name, default_schema_name
+        )
         for table_name in inspector.get_table_names(schema=schema_name)
     ]
     return DatabaseSchemaMetadata(tables=tables)
@@ -402,14 +420,20 @@ def _discover_table_metadata(
     default_schema_name: str | None = None,
     sample_values: bool = True,
 ) -> DatabaseTableMetadata:
-    """Discover metadata for a single target database table."""
+    """Discover metadata for a single target database table.
+
+    ``schema_name`` is already in stored form: ``None`` for the connection's
+    default schema, which is also exactly what every inspector call receives for
+    it, so a default-schema table reflects identically to the single-schema code
+    this replaced. ``default_schema_name`` is needed only to recognize a foreign
+    key that names the default schema explicitly and store it as ``None``.
+    """
 
     raw_columns = cast(list[dict[str, Any]], inspector.get_columns(table_name, schema=schema_name))
     primary_key = cast(
         dict[str, Any], inspector.get_pk_constraint(table_name, schema=schema_name)
     )
     indexes_raw = cast(list[dict[str, Any]], inspector.get_indexes(table_name, schema=schema_name))
-    stored_schema_name = _stored_schema_name(schema_name, default_schema_name)
 
     # High-cardinality by construction: skip primary-key and unique-index columns
     # (ids) so we neither waste probes nor leak per-row identifiers.
@@ -432,7 +456,7 @@ def _discover_table_metadata(
                     table_name,
                     str(column["name"]),
                     str(column["type"]),
-                    schema_name=stored_schema_name,
+                    schema_name=schema_name,
                 )
             ),
         )
@@ -467,7 +491,7 @@ def _discover_table_metadata(
 
     return DatabaseTableMetadata(
         name=table_name,
-        schema_name=stored_schema_name,
+        schema_name=schema_name,
         columns=columns,
         primary_key_columns=_string_list(primary_key.get("constrained_columns")),
         foreign_keys=foreign_keys,

@@ -339,7 +339,13 @@ class _FakeEngine:
 
 
 class _FakeInspector:
-    """Inspector stand-in driven by an explicit ``{schema: {table: columns}}`` map."""
+    """Inspector stand-in driven by an explicit ``{schema: {table: columns}}`` map.
+
+    Every reflection call records the schema it was asked for, so tests can
+    assert *how* the inspector was addressed and not merely what came back —
+    reflection output genuinely differs between ``schema=None`` and naming the
+    default schema explicitly.
+    """
 
     def __init__(
         self,
@@ -355,6 +361,8 @@ class _FakeInspector:
         self._tables_by_schema = tables_by_schema
         self._foreign_keys = foreign_keys or {}
         self._schema_names_error = schema_names_error
+        # (method name, table name or None, schema argument) per reflection call.
+        self.calls: list[tuple[str, str | None, str | None]] = []
 
     def get_schema_names(self) -> list[str]:
         if self._schema_names_error is not None:
@@ -362,22 +370,34 @@ class _FakeInspector:
         return list(self._schema_names)
 
     def get_table_names(self, schema: str | None = None) -> list[str]:
+        self.calls.append(("get_table_names", None, schema))
         return list(self._tables_by_schema.get(schema, {}))
 
     def get_columns(self, table_name: str, schema: str | None = None) -> list[dict[str, Any]]:
+        self.calls.append(("get_columns", table_name, schema))
         return [
             {"name": column, "type": "TEXT", "nullable": True, "default": None}
             for column in self._tables_by_schema.get(schema, {}).get(table_name, [])
         ]
 
     def get_pk_constraint(self, table_name: str, schema: str | None = None) -> dict[str, Any]:
+        self.calls.append(("get_pk_constraint", table_name, schema))
         return {"constrained_columns": []}
 
     def get_indexes(self, table_name: str, schema: str | None = None) -> list[dict[str, Any]]:
+        self.calls.append(("get_indexes", table_name, schema))
         return []
 
     def get_foreign_keys(self, table_name: str, schema: str | None = None) -> list[dict[str, Any]]:
+        self.calls.append(("get_foreign_keys", table_name, schema))
         return self._foreign_keys.get((schema, table_name), [])
+
+    def schemas_asked_for(self, table_name: str | None) -> set[str | None]:
+        """Return every schema argument the inspector saw for one table."""
+
+        return {
+            schema for _method, called_table, schema in self.calls if called_table == table_name
+        }
 
 
 def _install_fake_inspection(
@@ -425,7 +445,8 @@ def test_discover_database_schema_iterates_every_non_system_schema(
         ],
         tables_by_schema={
             "person": {"customer": ["businessentityid"]},
-            "public": {"migrations": ["version"]},
+            # The default schema is reached with schema=None, never by name.
+            None: {"migrations": ["version"]},
             "sales": {"customer": ["customerid"], "salesorderheader": ["salesorderid"]},
             "pg_catalog": {"pg_class": ["oid"]},
             "information_schema": {"tables": ["table_name"]},
@@ -444,6 +465,58 @@ def test_discover_database_schema_iterates_every_non_system_schema(
         "sales.salesorderheader",
     ]
     assert [table.schema_name for table in schema.tables] == ["person", None, "sales", "sales"]
+    # The engine's own schemas are never introspected at all.
+    assert inspector.schemas_asked_for(None) == {None, "person", "sales"}
+
+
+def test_default_schema_is_never_introspected_by_name(
+    session: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: naming the default schema changes what reflection returns.
+
+    PostgreSQL renders a serial column's default as
+    ``nextval('t_id_seq'::regclass)`` when no schema is given but as
+    ``nextval('"public".t_id_seq'::regclass)`` when the schema is named, because
+    it cannot assume the reader's search_path. Passing ``schema="public"`` for
+    the default schema therefore rewrites every stored column default and
+    changes the snapshot's schema_hash for *single-schema* databases — which the
+    pinned evaluation dataset hash and stored query-memory keys depend on. Every
+    reflection call for a default-schema table must use ``schema=None``.
+    """
+
+    inspector = _FakeInspector(
+        default_schema_name="public",
+        schema_names=["public", "sales"],
+        tables_by_schema={
+            None: {"migrations": ["version"]},
+            "sales": {"orders": ["id"]},
+        },
+    )
+    _install_fake_inspection(monkeypatch, inspector, postgresql.dialect())
+    connection = _postgres_connection(session, settings)
+
+    discover_database_schema(connection, settings)
+
+    reflection_calls = {
+        (method, table_name, schema)
+        for method, table_name, schema in inspector.calls
+        if table_name is not None
+    }
+    assert reflection_calls == {
+        ("get_columns", "migrations", None),
+        ("get_pk_constraint", "migrations", None),
+        ("get_indexes", "migrations", None),
+        ("get_foreign_keys", "migrations", None),
+        ("get_columns", "orders", "sales"),
+        ("get_pk_constraint", "orders", "sales"),
+        ("get_indexes", "orders", "sales"),
+        ("get_foreign_keys", "orders", "sales"),
+    }
+    # ...and the table listing itself, which is where the schema loop starts.
+    assert ("get_table_names", None, "public") not in inspector.calls
+    assert ("get_table_names", None, None) in inspector.calls
 
 
 def test_discover_database_schema_qualifies_sample_value_queries(
@@ -455,7 +528,7 @@ def test_discover_database_schema_qualifies_sample_value_queries(
         default_schema_name="public",
         schema_names=["public", "sales"],
         tables_by_schema={
-            "public": {"audit": ["status"]},
+            None: {"audit": ["status"]},
             "sales": {"order status": ["status"]},
         },
     )
@@ -484,7 +557,7 @@ def test_discover_database_schema_qualifies_cross_schema_foreign_keys(
         default_schema_name="public",
         schema_names=["public", "sales"],
         tables_by_schema={
-            "public": {"regions": ["id"]},
+            None: {"regions": ["id"]},
             "sales": {"orders": ["id", "region_id", "customer_id"]},
         },
         foreign_keys={
