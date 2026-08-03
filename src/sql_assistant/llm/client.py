@@ -15,7 +15,11 @@ from sql_assistant.llm.providers import (
     LLMUsageMetadata,
     create_llm_provider_adapter,
 )
-from sql_assistant.platform.metadata.llm_provider_service import decrypt_llm_provider_api_key
+from sql_assistant.platform.metadata.llm_provider_service import (
+    UnsupportedLLMProviderBaseURLError,
+    decrypt_llm_provider_api_key,
+    normalize_provider_base_url,
+)
 from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 
 OPENAI_BASE_URL = "https://api.openai.com/v1"
@@ -57,7 +61,7 @@ def send_chat_request(
     adapter = create_llm_provider_adapter(connection.provider_type)
     api_key = decrypt_llm_provider_api_key(connection, settings)
     payload = adapter.build_chat_payload(resolved_request, api_key)
-    url = _join_base_url(_resolve_base_url(connection), payload.path)
+    url = _join_base_url(_resolve_base_url(connection, settings), payload.path)
 
     owns_client = client is None
     timeout_seconds = resolved_request.timeout_seconds or 30
@@ -203,11 +207,23 @@ def _resolve_request_format(
     return request
 
 
-def _resolve_base_url(connection: LLMProviderConnection) -> str:
+def _resolve_base_url(connection: LLMProviderConnection, settings: Settings) -> str:
     """Return the base URL used for provider chat calls."""
 
-    if connection.base_url:
-        return connection.base_url
+    if connection.provider_type in (LLMProviderType.OPENAI_COMPATIBLE, LLMProviderType.LOCAL):
+        try:
+            resolved_url = normalize_provider_base_url(
+                connection.provider_type,
+                connection.base_url,
+                settings,
+            )
+        except UnsupportedLLMProviderBaseURLError as error:
+            raise LLMClientError(str(error)) from error
+        if resolved_url is None:
+            raise LLMClientError(
+                "Base URL is required for OpenAI-compatible and local providers."
+            )
+        return resolved_url
     if connection.provider_type == LLMProviderType.OPENAI:
         return OPENAI_BASE_URL
     if connection.provider_type == LLMProviderType.ANTHROPIC:
@@ -216,8 +232,6 @@ def _resolve_base_url(connection: LLMProviderConnection) -> str:
         return GOOGLE_BASE_URL
     if connection.provider_type == LLMProviderType.GROQ:
         return GROQ_BASE_URL
-    if connection.provider_type in (LLMProviderType.OPENAI_COMPATIBLE, LLMProviderType.LOCAL):
-        raise LLMClientError("Base URL is required for OpenAI-compatible and local providers.")
     raise LLMClientError(f"Unsupported LLM provider type: {connection.provider_type.value}")
 
 

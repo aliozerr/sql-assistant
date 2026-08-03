@@ -11,12 +11,15 @@ from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.platform.metadata.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
+    LLMProviderCredentialReplacementRequiredError,
     UnsupportedLLMProviderBaseURLError,
     create_llm_provider_connection,
     decrypt_llm_provider_api_key,
     get_llm_provider_connection_by_name,
     list_llm_provider_connections,
     normalize_connection_name,
+    normalize_provider_base_url,
+    update_llm_provider_connection,
 )
 from sql_assistant.platform.models import LLMProviderType
 from sql_assistant.platform.workspace.service import create_workspace
@@ -103,6 +106,157 @@ def test_create_llm_provider_connection_normalizes_openai_compatible_base_url(
     )
 
     assert connection.base_url == "https://proxy.example.test/v1"
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "file:///etc/passwd",
+        "https://user:password@proxy.example.test/v1",
+        "https://proxy.example.test/v1?token=secret",
+        "https://proxy.example.test/v1#fragment",
+    ],
+)
+def test_normalize_provider_base_url_rejects_unsafe_url_shapes(
+    settings: Settings,
+    base_url: str,
+) -> None:
+    with pytest.raises(UnsupportedLLMProviderBaseURLError):
+        normalize_provider_base_url(
+            LLMProviderType.OPENAI_COMPATIBLE,
+            base_url,
+            settings,
+        )
+
+
+def test_normalize_provider_base_url_requires_production_allowlist() -> None:
+    settings = Settings(
+        app_env="production",
+        jwt_secret_key="j" * 32,
+        fernet_key="f" * 32,
+        reload=False,
+        enable_docs=False,
+        frontend_base_url="https://app.example.test",
+        cors_allowed_origins=["https://app.example.test"],
+        cors_allowed_origin_regex=None,
+        database_url="postgresql+psycopg://sql:secret@db.example.test/platform",
+    )
+
+    with pytest.raises(UnsupportedLLMProviderBaseURLError, match="ALLOWED_HOSTS"):
+        normalize_provider_base_url(
+            LLMProviderType.OPENAI_COMPATIBLE,
+            "https://proxy.example.test/v1",
+            settings,
+        )
+
+
+def test_normalize_provider_base_url_allows_production_allowlisted_https_host() -> None:
+    settings = Settings(
+        app_env="production",
+        jwt_secret_key="j" * 32,
+        fernet_key="f" * 32,
+        reload=False,
+        enable_docs=False,
+        frontend_base_url="https://app.example.test",
+        cors_allowed_origins=["https://app.example.test"],
+        cors_allowed_origin_regex=None,
+        database_url="postgresql+psycopg://sql:secret@db.example.test/platform",
+        llm_provider_allowed_hosts=["proxy.example.test"],
+    )
+
+    assert (
+        normalize_provider_base_url(
+            LLMProviderType.OPENAI_COMPATIBLE,
+            "https://proxy.example.test/v1",
+            settings,
+        )
+        == "https://proxy.example.test/v1"
+    )
+
+
+def test_normalize_provider_base_url_rejects_private_production_host_by_default() -> None:
+    settings = Settings(
+        app_env="production",
+        jwt_secret_key="j" * 32,
+        fernet_key="f" * 32,
+        reload=False,
+        enable_docs=False,
+        frontend_base_url="https://app.example.test",
+        cors_allowed_origins=["https://app.example.test"],
+        cors_allowed_origin_regex=None,
+        database_url="postgresql+psycopg://sql:secret@db.example.test/platform",
+        llm_provider_allowed_hosts=["127.0.0.1"],
+    )
+
+    with pytest.raises(UnsupportedLLMProviderBaseURLError, match="Private-network"):
+        normalize_provider_base_url(
+            LLMProviderType.LOCAL,
+            "http://127.0.0.1:11434/v1",
+            settings,
+        )
+
+
+def test_update_provider_endpoint_requires_replacement_api_key(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="old-secret",
+    )
+
+    with pytest.raises(LLMProviderCredentialReplacementRequiredError):
+        update_llm_provider_connection(
+            session,
+            connection=connection,
+            workspace=workspace,
+            settings=settings,
+            name="Compatible",
+            provider_type=LLMProviderType.OPENAI_COMPATIBLE,
+            api_key=None,
+            base_url="https://attacker.example.test/v1",
+            default_model="custom-model",
+        )
+
+    assert connection.provider_type == LLMProviderType.OPENAI
+    assert connection.base_url is None
+    assert decrypt_llm_provider_api_key(connection, settings) == "old-secret"
+
+
+def test_update_to_new_local_endpoint_clears_existing_api_key(
+    session: Session,
+    settings: Settings,
+) -> None:
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="OpenAI",
+        provider_type=LLMProviderType.OPENAI,
+        api_key="old-secret",
+    )
+
+    update_llm_provider_connection(
+        session,
+        connection=connection,
+        workspace=workspace,
+        settings=settings,
+        name="Local",
+        provider_type=LLMProviderType.LOCAL,
+        api_key=None,
+        base_url="http://localhost:11434/v1",
+        default_model="local-model",
+    )
+
+    assert decrypt_llm_provider_api_key(connection, settings) == ""
 
 
 def test_create_llm_provider_connection_rejects_duplicate_name(

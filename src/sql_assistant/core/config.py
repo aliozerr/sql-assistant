@@ -116,6 +116,13 @@ class Settings(BaseSettings):
     # (long) read budget so a provider that won't even connect fails fast
     # instead of pinning a worker for the whole read timeout.
     llm_connect_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Custom provider endpoints are unrestricted in local/test environments. In
+    # production, every custom hostname must be explicitly allowlisted so a
+    # workspace owner cannot turn the API into an internal-network proxy.
+    llm_provider_allowed_hosts: list[str] = []
+    # Private/loopback custom provider targets are disabled in production unless
+    # the operator explicitly opts in (for example, to reach an internal Ollama).
+    llm_provider_allow_private_networks: bool = False
     # Transient LLM transport failures (ConnectError, connect timeout, 5xx, 429)
     # are retried with exponential backoff so a brief provider/network blip does
     # not surface as a failed answer. 0 disables retries. Read timeouts (a slow

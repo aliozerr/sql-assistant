@@ -332,6 +332,8 @@ when you standardize on fast providers.
 | `LLM_REQUEST_SEED` | `7` | Reproducible generation for providers that honor `seed` |
 | `LLM_REQUEST_TOP_P` | `1.0` | Sampling nucleus (with `temperature=0`) |
 | `OPENAI_COMPATIBLE_JSON_MODE_ENABLED` | `false` | Send `response_format=json` to OpenAI-compatible providers (some reject it) |
+| `LLM_PROVIDER_ALLOWED_HOSTS` | `[]` | Exact custom-provider hostnames allowed outside local/test. Production custom endpoints fail closed until listed. |
+| `LLM_PROVIDER_ALLOW_PRIVATE_NETWORKS` | `false` | Permit an allowlisted private/loopback custom provider in production. Keep disabled unless the deployment intentionally reaches an internal model server. |
 
 ### Embeddings & retrieval (query memory)
 

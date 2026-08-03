@@ -6,7 +6,10 @@ from urllib.parse import urlencode
 import httpx
 
 from sql_assistant.core.config import Settings
-from sql_assistant.platform.metadata.llm_provider_service import decrypt_llm_provider_api_key
+from sql_assistant.platform.metadata.llm_provider_service import (
+    decrypt_llm_provider_api_key,
+    normalize_provider_base_url,
+)
 from sql_assistant.platform.models import LLMProviderConnection, LLMProviderType
 
 OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
@@ -49,11 +52,16 @@ def build_llm_provider_test_request(
         LLMProviderType.OPENAI_COMPATIBLE,
         LLMProviderType.LOCAL,
     ):
-        if connection.base_url is None:
+        base_url = normalize_provider_base_url(
+            connection.provider_type,
+            connection.base_url,
+            settings,
+        )
+        if base_url is None:
             raise ValueError("Base URL is required for OpenAI-compatible and local providers.")
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         return LLMProviderTestRequest(
-            url=_join_models_url(connection.base_url),
+            url=_join_models_url(base_url),
             headers=headers,
         )
 
