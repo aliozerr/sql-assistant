@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowLeft, LayoutDashboard, Plus, RefreshCw, Trash2 } from "lucide-react";
 
@@ -14,7 +14,15 @@ import {
 } from "./lib/api";
 import { resolveChartLocale } from "./lib/chartFormat";
 import type { ChartLocale } from "./lib/chartFormat";
+import { createConcurrencyLimiter } from "./lib/concurrency";
+import type { ConcurrencyLimiter } from "./lib/concurrency";
 import type { Dashboard, ResponseLanguage, SavedReport, SavedReportRunResult } from "./types";
+
+// Cap how many saved-report runs a single dashboard fires at the customer's
+// database at once; the rest queue and start as slots free up. Opening a
+// dashboard with dozens of reports must not launch dozens of simultaneous
+// queries.
+const DASHBOARD_RUN_CONCURRENCY = 5;
 
 const LazyVisualizationChart = lazy(() =>
   import("./ChatVisualizationChart").then((module) => ({ default: module.VisualizationChart })),
@@ -45,10 +53,14 @@ function errorMessage(error: unknown): string {
 
 function DashboardReportCard({
   chartLocale,
+  isWorkspaceCurrent,
+  limiter,
   report,
   runReport,
 }: {
   chartLocale: ChartLocale;
+  isWorkspaceCurrent: () => boolean;
+  limiter: ConcurrencyLimiter;
   report: SavedReport;
   runReport: (reportId: string) => Promise<SavedReportRunResult>;
 }): ReactNode {
@@ -56,22 +68,48 @@ function DashboardReportCard({
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [showChart, setShowChart] = useState(true);
+  const aliveRef = useRef(true);
 
   const run = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      setResult(await runReport(report.id));
+      // Queue the run through the shared limiter so a large dashboard caps how
+      // many queries hit the database at once. The card still renders the moment
+      // its own run resolves, keeping the grid incremental.
+      const runResult = await limiter.run(() => {
+        // Skip the database hit entirely if this card was unmounted (dashboard
+        // closed or switched) or the workspace changed while it waited in the
+        // queue — the dashboard must not keep hammering a database the user has
+        // navigated away from.
+        if (!aliveRef.current || !isWorkspaceCurrent()) {
+          return Promise.resolve(null);
+        }
+        return runReport(report.id);
+      });
+      if (!aliveRef.current || runResult === null) {
+        return;
+      }
+      setResult(runResult);
     } catch (caught) {
+      if (!aliveRef.current) {
+        return;
+      }
       setError(errorMessage(caught));
       setResult(null);
     } finally {
-      setIsLoading(false);
+      if (aliveRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, [runReport, report.id]);
+  }, [isWorkspaceCurrent, limiter, report.id, runReport]);
 
   useEffect(() => {
+    aliveRef.current = true;
     void run();
+    return () => {
+      aliveRef.current = false;
+    };
   }, [run]);
 
   const preview = result ? toResultPreview(result) : null;
@@ -224,6 +262,19 @@ export function SavedReportDashboardsPanel({
     [workspaceId],
   );
 
+  // Stable per-workspace check the cards use to abandon a queued run when the
+  // workspace has moved on.
+  const isWorkspaceCurrent = useCallback(() => isCurrentWorkspaceRef.current(workspaceId), [
+    workspaceId,
+  ]);
+
+  // One limiter per opened dashboard: opening a different dashboard (or workspace)
+  // starts with a fresh, empty queue rather than inheriting the previous one.
+  const reportRunLimiter = useMemo(
+    () => createConcurrencyLimiter(DASHBOARD_RUN_CONCURRENCY),
+    [selectedId, workspaceId],
+  );
+
   const load = useCallback(async () => {
     setIsLoading(true);
     setError(null);
@@ -346,6 +397,8 @@ export function SavedReportDashboardsPanel({
               <DashboardReportCard
                 key={report.id}
                 chartLocale={chartLocale}
+                isWorkspaceCurrent={isWorkspaceCurrent}
+                limiter={reportRunLimiter}
                 report={report}
                 runReport={runReport}
               />
