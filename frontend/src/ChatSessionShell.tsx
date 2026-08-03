@@ -24,6 +24,11 @@ import { ScrollableRegion } from "./ScrollableRegion";
 import { resolveChartLocale } from "./lib/chartFormat";
 import type { ChartLocale } from "./lib/chartFormat";
 import {
+  CHAT_WINDOW_SIZE,
+  CHAT_WINDOW_STEP,
+  windowRecent,
+} from "./lib/messageWindow";
+import {
   buildChartOverrideSignal,
   buildFollowupChipClickSignal,
 } from "./lib/productSignal";
@@ -258,6 +263,13 @@ export function ChatSessionShell({
   const previousMessageCountRef = useRef(0);
   const chatMessageFormRef = useRef<HTMLFormElement | null>(null);
   const [pendingFollowupSuggestion, setPendingFollowupSuggestion] = useState<string | null>(null);
+  // Only the most recent messages are mounted; older ones stay collapsed behind
+  // a "load earlier" control so a long session does not render all at once.
+  const [visibleMessageCount, setVisibleMessageCount] = useState(CHAT_WINDOW_SIZE);
+  const { visible: windowedMessages, hiddenCount: hiddenMessageCount } = windowRecent(
+    chatMessages,
+    visibleMessageCount,
+  );
   const chartLocale = resolveChartLocale(
     workspaceResponseLanguage,
     typeof navigator !== "undefined" ? navigator.language : null,
@@ -277,6 +289,12 @@ export function ChatSessionShell({
     }
     messageList.scrollTop = messageList.scrollHeight;
   }, [chatMessages.length, isCreatingChatMessage]);
+
+  // Start a freshly selected session at the most-recent window rather than
+  // inheriting a previous session's expanded history.
+  useEffect(() => {
+    setVisibleMessageCount(CHAT_WINDOW_SIZE);
+  }, [selectedChatSession?.id]);
 
   // A clicked follow-up chip goes through the exact same submit path as the
   // input box: put the suggestion into the shared draft, then request-submit
@@ -458,7 +476,18 @@ export function ChatSessionShell({
                     {!isLoadingChatMessages && chatMessages.length === 0 ? (
                       <p className="empty-state">No messages yet.</p>
                     ) : null}
-                    {chatMessages.map((message) => (
+                    {hiddenMessageCount > 0 ? (
+                      <button
+                        className="chat-load-earlier"
+                        onClick={() =>
+                          setVisibleMessageCount((count) => count + CHAT_WINDOW_STEP)
+                        }
+                        type="button"
+                      >
+                        Load earlier messages ({hiddenMessageCount})
+                      </button>
+                    ) : null}
+                    {windowedMessages.map((message) => (
                       <article className={`chat-message ${message.role}`} key={message.id}>
                         <span>{message.role}</span>
                         <PipelineStatusBadges message={message} />
