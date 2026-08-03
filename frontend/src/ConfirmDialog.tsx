@@ -1,5 +1,65 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import type { ReactNode, RefObject } from "react";
+
+import { getFocusableElements, trapFocusTarget } from "./lib/focusTrap";
+
+/**
+ * Make a modal dialog keyboard-accessible: focus an element inside it on open,
+ * keep Tab/Shift+Tab cycling within it, dismiss on Escape, and return focus to
+ * whatever opened the dialog once it closes. Runs once for the dialog's
+ * lifetime — the dialog only mounts while open, so mount/unmount is open/close.
+ */
+function useModalDialog(
+  containerRef: RefObject<HTMLElement | null>,
+  onDismiss: () => void,
+  focusInitial: () => void,
+): void {
+  useEffect(() => {
+    // Whatever had focus when the dialog opened is where focus returns on close.
+    const invoker = document.activeElement as HTMLElement | null;
+    focusInitial();
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onDismiss();
+        return;
+      }
+      if (event.key !== "Tab") {
+        return;
+      }
+      const container = containerRef.current;
+      if (container === null) {
+        return;
+      }
+      const focusable = getFocusableElements(container);
+      const currentIndex = focusable.indexOf(document.activeElement as HTMLElement);
+      const target = trapFocusTarget(currentIndex, focusable.length, event.shiftKey);
+      if (target !== null) {
+        event.preventDefault();
+        focusable[target]?.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown, true);
+      if (invoker !== null && invoker.isConnected) {
+        invoker.focus();
+      }
+    };
+    // focusInitial is redefined each render but only the mount call matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [containerRef, onDismiss]);
+}
 
 type ConfirmTone = "default" | "danger";
 
@@ -114,31 +174,31 @@ function ConfirmDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }): ReactNode {
+  const dialogRef = useRef<HTMLDivElement>(null);
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
 
-  useEffect(() => {
-    confirmButtonRef.current?.focus();
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onCancel]);
+  useModalDialog(dialogRef, onCancel, () => confirmButtonRef.current?.focus());
 
   const tone = options.tone ?? "default";
+  const hasTitle = Boolean(options.title);
 
   return (
     <div className="confirm-overlay" role="presentation" onClick={onCancel}>
       <div
-        aria-label={options.title ?? "Confirm"}
+        aria-label={hasTitle ? undefined : "Confirm"}
+        aria-labelledby={hasTitle ? titleId : undefined}
         aria-modal="true"
         className="confirm-dialog"
         onClick={(event) => event.stopPropagation()}
+        ref={dialogRef}
         role="alertdialog"
       >
-        {options.title ? <strong className="confirm-title">{options.title}</strong> : null}
+        {options.title ? (
+          <strong className="confirm-title" id={titleId}>
+            {options.title}
+          </strong>
+        ) : null}
         <div className="confirm-message">{options.message}</div>
         <div className="confirm-actions">
           <button className="ghost-button compact" onClick={onCancel} type="button">
@@ -167,28 +227,27 @@ function PromptDialog({
   onCancel: () => void;
   onConfirm: (value: string) => void;
 }): ReactNode {
+  const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(options.defaultValue ?? "");
+  const titleId = useId();
+  const hasTitle = Boolean(options.title);
 
-  useEffect(() => {
+  useModalDialog(formRef, onCancel, () => {
     inputRef.current?.focus();
     inputRef.current?.select();
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onCancel]);
+  });
 
   return (
     <div className="confirm-overlay" role="presentation" onClick={onCancel}>
       <form
-        aria-label={options.title ?? "Prompt"}
+        aria-label={hasTitle ? undefined : "Prompt"}
+        aria-labelledby={hasTitle ? titleId : undefined}
         aria-modal="true"
         className="confirm-dialog"
         onClick={(event) => event.stopPropagation()}
+        ref={formRef}
+        role="dialog"
         onSubmit={(event) => {
           event.preventDefault();
           const trimmed = value.trim();
@@ -197,7 +256,11 @@ function PromptDialog({
           }
         }}
       >
-        {options.title ? <strong className="confirm-title">{options.title}</strong> : null}
+        {options.title ? (
+          <strong className="confirm-title" id={titleId}>
+            {options.title}
+          </strong>
+        ) : null}
         <label className="prompt-field">
           {options.label ?? "Value"}
           <input
