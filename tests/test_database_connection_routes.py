@@ -726,7 +726,12 @@ def test_discover_database_schema_returns_cached_snapshot_without_refresh(
         "customers",
         "orders",
     ]
-    assert session.query(DatabaseSchemaSnapshot).count() == 2
+    snapshots = session.query(DatabaseSchemaSnapshot).all()
+    assert len(snapshots) == 1
+    assert [table["name"] for table in snapshots[0].schema_json["tables"]] == [
+        "customers",
+        "orders",
+    ]
 
 
 def test_discover_database_schema_cache_only_returns_404_without_snapshot(

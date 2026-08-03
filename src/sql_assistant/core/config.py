@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_use_tls: bool = True
     audit_log_retention_days: int = 180
+    chat_history_retention_days: int = Field(default=90, ge=1)
     embedding_provider_type: EmbeddingProviderType | None = None
     embedding_api_key: str | None = None
     embedding_base_url: str | None = None

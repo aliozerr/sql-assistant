@@ -463,6 +463,7 @@ GET/POST     /workspaces/{id}/dashboards · PATCH/DELETE …/{dashboard_id}
 
 ```bash
 uv run sql-assistant-prune-audit-logs [--retention-days N]   # audit retention
+uv run sql-assistant-prune-chat-history [--retention-days N] # delete inactive chats and result rows
 uv run sql-assistant-cleanup-invitations                     # expire stale invitations
 uv run sql-assistant-run-scheduled-reports                   # email due report digests (cron, every 15 min)
 uv run sql-assistant-backfill-query-memory                   # backfill embeddings
