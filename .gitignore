@@ -27,3 +27,6 @@ frontend/.vite/
 
 # Local benchmark output
 report.json
+
+# Local agent definitions (not part of the project)
+.claude/
