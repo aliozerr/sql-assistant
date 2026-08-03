@@ -6,6 +6,9 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from sql_assistant.platform.metadata.database_connection_service import (
+    revoke_all_connection_access_for_member,
+)
 from sql_assistant.platform.models import WorkspaceMember, WorkspaceRole
 
 
@@ -42,6 +45,10 @@ def remove_workspace_membership(
     Fail-closed on ownership: if the membership is the workspace's only remaining
     owner, the removal is refused so a workspace can never be left without an
     owner. Returns the removed membership's identifiers for audit logging.
+
+    The user's database connection access grants are revoked with the
+    membership, so re-adding them later does not silently restore access to
+    restricted connections.
     """
 
     membership = session.scalars(
@@ -73,6 +80,11 @@ def remove_workspace_membership(
         workspace_id=membership.workspace_id,
         user_id=membership.user_id,
         role=membership.role,
+    )
+    revoke_all_connection_access_for_member(
+        session,
+        workspace_id=membership.workspace_id,
+        user_id=membership.user_id,
     )
     session.delete(membership)
     session.flush()

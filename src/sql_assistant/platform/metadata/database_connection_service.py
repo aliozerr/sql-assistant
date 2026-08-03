@@ -521,6 +521,34 @@ def revoke_connection_access(
     session.flush()
 
 
+def revoke_all_connection_access_for_member(
+    session: Session,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+) -> int:
+    """Delete every connection access grant a user holds in a workspace.
+
+    Called whenever a workspace membership goes away. A grant row outlives the
+    membership otherwise, so re-inviting the same user would silently restore
+    their access to restricted connections without an admin regranting it.
+    Returns the number of grants removed, for audit metadata.
+    """
+
+    grants = list(
+        session.scalars(
+            select(DatabaseConnectionMemberAccess).where(
+                DatabaseConnectionMemberAccess.workspace_id == workspace_id,
+                DatabaseConnectionMemberAccess.user_id == user_id,
+            )
+        ).all()
+    )
+    for grant in grants:
+        session.delete(grant)
+    session.flush()
+    return len(grants)
+
+
 def delete_database_connection(
     session: Session,
     connection: DatabaseConnection,
