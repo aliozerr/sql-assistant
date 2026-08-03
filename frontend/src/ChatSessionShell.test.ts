@@ -444,6 +444,113 @@ describe("visualization metadata helpers", () => {
     expect(chartSeriesKeys(rows, "quarter")).toEqual(["TR", "US"]);
   });
 
+  it("sums duplicate categories instead of dropping them (pie)", () => {
+    // Two "Beverages" rows must combine to 30, not silently keep the last (20).
+    const rows = chartRows(
+      {
+        columns: ["category", "revenue"],
+        durationMs: 4,
+        rowCount: 3,
+        rowLimit: 100,
+        rows: [
+          { category: "Beverages", revenue: 10 },
+          { category: "Produce", revenue: 5 },
+          { category: "Beverages", revenue: 20 },
+        ],
+      },
+      {
+        chartType: "pie",
+        confidence: 0.8,
+        encoding: {
+          category: { field: "category", type: "nominal" },
+          value: { field: "revenue", type: "quantitative" },
+        },
+        limits: {},
+        reason: "Share of revenue by category.",
+        sort: null,
+        title: "Revenue share",
+      },
+      ["category", "revenue"],
+      null,
+    );
+
+    expect(rows).toEqual([
+      { category: "Beverages", revenue: 30 },
+      { category: "Produce", revenue: 5 },
+    ]);
+  });
+
+  it("keeps timestamps in the same minute as distinct points", () => {
+    // 14:30:15 and 14:30:45 both render as "06/01/2026 14:30" (minute
+    // granularity); keying by the raw value keeps them as two points instead of
+    // merging into one.
+    const rows = chartRows(
+      {
+        columns: ["ts", "hits", "channel"],
+        durationMs: 4,
+        rowCount: 2,
+        rowLimit: 100,
+        rows: [
+          { ts: "2026-06-01T14:30:15", hits: 1, channel: "web" },
+          { ts: "2026-06-01T14:30:45", hits: 2, channel: "web" },
+        ],
+      },
+      {
+        chartType: "bar",
+        confidence: 0.8,
+        encoding: {
+          x: { field: "ts", type: "temporal" },
+          y: { field: "hits", type: "quantitative" },
+          series: { field: "channel", type: "nominal" },
+        },
+        limits: {},
+        reason: "Hits over time by channel.",
+        sort: null,
+        title: "Hits per minute",
+      },
+      ["ts", "hits"],
+      "channel",
+    );
+
+    expect(rows).toEqual([
+      { ts: "06/01/2026 14:30", web: 1 },
+      { ts: "06/01/2026 14:30", web: 2 },
+    ]);
+  });
+
+  it("sums a repeated category+series pair in a pivoted chart", () => {
+    const rows = chartRows(
+      {
+        columns: ["quarter", "region", "revenue"],
+        durationMs: 4,
+        rowCount: 3,
+        rowLimit: 100,
+        rows: [
+          { quarter: "Q1", region: "TR", revenue: 10 },
+          { quarter: "Q1", region: "TR", revenue: 5 },
+          { quarter: "Q1", region: "US", revenue: 20 },
+        ],
+      },
+      {
+        chartType: "bar",
+        confidence: 0.8,
+        encoding: {
+          x: { field: "quarter", type: "nominal" },
+          y: { field: "revenue", type: "quantitative" },
+          series: { field: "region", type: "nominal" },
+        },
+        limits: {},
+        reason: "Revenue by quarter and region.",
+        sort: null,
+        title: "Revenue by quarter",
+      },
+      ["quarter", "revenue"],
+      "region",
+    );
+
+    expect(rows).toEqual([{ quarter: "Q1", TR: 15, US: 20 }]);
+  });
+
   // Walk a chart element tree without executing hook-carrying components: only
   // hook-free function components (the per-family renderers) are invoked, and
   // everything else is inspected through props.children.

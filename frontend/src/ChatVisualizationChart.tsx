@@ -26,6 +26,7 @@ import {
   formatChartTick,
   formatChartValue,
   numericValue,
+  rawCategoryKey,
   truncateChartLabel,
 } from "./lib/chartFormat";
 import type { ChartLocale } from "./lib/chartFormat";
@@ -705,6 +706,14 @@ function tooltipStyle(theme: ChartTheme): Record<string, string | number> {
   };
 }
 
+// Sum a numeric measure into a chart row, adding when the same category (and
+// series) legitimately repeats. Summing is deterministic and lossless, which is
+// the right rule for both pie slices and pivoted bar/line series: each is a
+// parts-of-a-whole view where a repeated category means "combine these".
+function addMeasure(existing: string | number | undefined, value: number): number {
+  return typeof existing === "number" ? existing + value : value;
+}
+
 export function chartRows(
   result: QueryResultPreview,
   visualization: VisualizationPlanPreview,
@@ -713,32 +722,37 @@ export function chartRows(
   locale: ChartLocale = "en-US",
 ): Record<string, string | number>[] {
   const [categoryField, valueField] = fields;
-  const rows = result.rows.flatMap((row) => {
+  // Group by the RAW category value, never by its formatted label. Keying by the
+  // display string used to collapse rows whose labels merely coincided —
+  // timestamps within the same minute, or numeric codes that localize to the
+  // same digits — which silently dropped their values from pie and pivoted
+  // bar/line charts. Distinct raw values now stay distinct points (they keep
+  // their shared label for the axis/legend), while genuine repeats of the same
+  // raw category are aggregated by summing (see addMeasure).
+  const grouped = new Map<string, Record<string, string | number>>();
+  result.rows.forEach((row) => {
     const value = numericValue(row[valueField]);
     if (value === null) {
-      return [];
+      return;
     }
-    const category = formatCategoryLabel(row[categoryField], locale);
+    const key = rawCategoryKey(row[categoryField]);
+    const existingRow =
+      grouped.get(key) ?? { [categoryField]: formatCategoryLabel(row[categoryField], locale) };
     if (seriesField !== null) {
-      return [
-        {
-          [categoryField]: category,
-          [formatCategoryLabel(row[seriesField], locale)]: value,
-        },
-      ];
+      const seriesKey = formatCategoryLabel(row[seriesField], locale);
+      existingRow[seriesKey] = addMeasure(existingRow[seriesKey], value);
+    } else {
+      existingRow[valueField] = addMeasure(existingRow[valueField], value);
     }
-    return [
-      {
-        [categoryField]: category,
-        [valueField]: value,
-      },
-    ];
+    grouped.set(key, existingRow);
   });
-  const mergedRows = mergeSeriesRows(rows, categoryField);
+  const mergedRows = Array.from(grouped.values());
   return limitChartRows(sortChartRows(mergedRows, visualization), visualization);
 }
 
-// Build rows carrying one or two measure columns (trend and combo charts).
+// Build rows carrying one or two measure columns (trend and combo charts). Each
+// source row is kept as its own point — trend and combo x-values are a sequence,
+// not parts of a whole, so a repeated x is preserved rather than merged.
 function measureRows(
   result: QueryResultPreview,
   visualization: VisualizationPlanPreview,
@@ -764,22 +778,6 @@ function measureRows(
     return [chartRow];
   });
   return limitChartRows(sortChartRows(rows, visualization), visualization);
-}
-
-function mergeSeriesRows(
-  rows: Record<string, string | number>[],
-  categoryField: string,
-): Record<string, string | number>[] {
-  const mergedRows = new Map<string, Record<string, string | number>>();
-  rows.forEach((row) => {
-    const category = String(row[categoryField]);
-    const existingRow = mergedRows.get(category) ?? { [categoryField]: row[categoryField] };
-    Object.entries(row).forEach(([key, value]) => {
-      existingRow[key] = value;
-    });
-    mergedRows.set(category, existingRow);
-  });
-  return Array.from(mergedRows.values());
 }
 
 function limitChartRows(
