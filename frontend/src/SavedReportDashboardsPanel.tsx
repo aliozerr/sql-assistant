@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowLeft, LayoutDashboard, Plus, RefreshCw, Trash2 } from "lucide-react";
 
 import { canRenderVisualization, getVisualizationPlanPreview } from "./ChatSessionShell";
 import { ResultExportActions } from "./ResultExportActions";
+import type { WithAuthenticatedSession } from "./app/deps";
 import {
   createDashboard,
   deleteDashboard,
@@ -20,8 +21,8 @@ const LazyVisualizationChart = lazy(() =>
 );
 
 type DashboardsPanelProps = {
-  accessToken: string;
   responseLanguage?: ResponseLanguage;
+  withAuthenticatedSession: WithAuthenticatedSession;
   workspaceId: string;
 };
 
@@ -42,15 +43,13 @@ function errorMessage(error: unknown): string {
 }
 
 function DashboardReportCard({
-  accessToken,
   chartLocale,
-  workspaceId,
   report,
+  runReport,
 }: {
-  accessToken: string;
   chartLocale: ChartLocale;
-  workspaceId: string;
   report: SavedReport;
+  runReport: (reportId: string) => Promise<SavedReportRunResult>;
 }): ReactNode {
   const [result, setResult] = useState<SavedReportRunResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,14 +60,14 @@ function DashboardReportCard({
     setIsLoading(true);
     setError(null);
     try {
-      setResult(await runSavedReport(accessToken, workspaceId, report.id));
+      setResult(await runReport(report.id));
     } catch (caught) {
       setError(errorMessage(caught));
       setResult(null);
     } finally {
       setIsLoading(false);
     }
-  }, [accessToken, workspaceId, report.id]);
+  }, [runReport, report.id]);
 
   useEffect(() => {
     void run();
@@ -183,14 +182,22 @@ function formatCell(value: unknown): string {
 }
 
 export function SavedReportDashboardsPanel({
-  accessToken,
   responseLanguage,
+  withAuthenticatedSession,
   workspaceId,
 }: DashboardsPanelProps): ReactNode {
   const chartLocale = resolveChartLocale(
     responseLanguage,
     typeof navigator !== "undefined" ? navigator.language : null,
   );
+  // withAuthenticatedSession is a fresh closure every render; hold it in a ref so
+  // the memoized callbacks below stay stable (no effect re-runs) while always
+  // reaching through the latest session — the wrapper refreshes the access token
+  // on a 401, so a dashboard opened with an expired token now recovers instead
+  // of failing.
+  const withAuthenticatedSessionRef = useRef(withAuthenticatedSession);
+  withAuthenticatedSessionRef.current = withAuthenticatedSession;
+
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -203,14 +210,22 @@ export function SavedReportDashboardsPanel({
   const [isSaving, setIsSaving] = useState(false);
   const [deletingIds, setDeletingIds] = useState<string[]>([]);
 
+  // A single authenticated report run, wrapped so a card can queue it. Both the
+  // batch below (two idempotent reads) and this run go through
+  // withAuthenticatedSession, so every dashboard request refreshes on a 401.
+  const runReport = useCallback(
+    (reportId: string): Promise<SavedReportRunResult> =>
+      withAuthenticatedSessionRef.current((token) => runSavedReport(token, workspaceId, reportId)),
+    [workspaceId],
+  );
+
   const load = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const [loadedDashboards, loadedReports] = await Promise.all([
-        listDashboards(accessToken, workspaceId),
-        listSavedReports(accessToken, workspaceId),
-      ]);
+      const [loadedDashboards, loadedReports] = await withAuthenticatedSessionRef.current((token) =>
+        Promise.all([listDashboards(token, workspaceId), listSavedReports(token, workspaceId)]),
+      );
       setDashboards(loadedDashboards);
       setSavedReports(loadedReports);
     } catch (caught) {
@@ -218,7 +233,7 @@ export function SavedReportDashboardsPanel({
     } finally {
       setIsLoading(false);
     }
-  }, [accessToken, workspaceId]);
+  }, [workspaceId]);
 
   useEffect(() => {
     setSelectedId(null);
@@ -242,10 +257,12 @@ export function SavedReportDashboardsPanel({
     setIsSaving(true);
     setError(null);
     try {
-      await createDashboard(accessToken, workspaceId, {
-        name: newName.trim(),
-        saved_report_ids: selectedReportIds,
-      });
+      await withAuthenticatedSessionRef.current((token) =>
+        createDashboard(token, workspaceId, {
+          name: newName.trim(),
+          saved_report_ids: selectedReportIds,
+        }),
+      );
       setShowCreate(false);
       setNewName("");
       setSelectedReportIds([]);
@@ -261,7 +278,9 @@ export function SavedReportDashboardsPanel({
     setDeletingIds((current) => [...current, dashboard.id]);
     setError(null);
     try {
-      await deleteDashboard(accessToken, workspaceId, dashboard.id);
+      await withAuthenticatedSessionRef.current((token) =>
+        deleteDashboard(token, workspaceId, dashboard.id),
+      );
       if (selectedId === dashboard.id) {
         setSelectedId(null);
       }
@@ -296,10 +315,9 @@ export function SavedReportDashboardsPanel({
             {memberReports.map((report) => (
               <DashboardReportCard
                 key={report.id}
-                accessToken={accessToken}
                 chartLocale={chartLocale}
-                workspaceId={workspaceId}
                 report={report}
+                runReport={runReport}
               />
             ))}
           </div>
