@@ -252,12 +252,23 @@ def verify_email(
     """Verify a user's email with a one-time code and sign them in."""
 
     user = get_user_by_email(session, payload.email)
-    if user is None or not verify_user_email_code(
+    if user is None:
+        session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired verification code.",
+        )
+
+    is_verified = verify_user_email_code(
         session,
         user,
         payload.code,
         max_attempts=settings.email_verification_max_attempts,
-    ):
+    )
+    if not is_verified:
+        # Persist a failed attempt before FastAPI turns this into a 400 response.
+        # Otherwise the request-scoped session would roll it back on teardown.
+        session.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired verification code.",

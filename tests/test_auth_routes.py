@@ -17,7 +17,7 @@ from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.models import AuditLog, User
+from sql_assistant.platform.models import AuditLog, EmailVerificationCode, User
 
 
 @pytest.fixture
@@ -202,6 +202,38 @@ def test_verify_email_rejects_invalid_code(client: TestClient) -> None:
     )
 
     assert response.status_code == 400
+
+
+def test_verify_email_persists_failed_attempts_before_returning_error(
+    client: TestClient,
+    session: Session,
+) -> None:
+    register_response = client.post(
+        "/auth/register",
+        json={"email": "ada@example.com", "password": "Correct-password1!"},
+    )
+    verification_code = register_response.json()["email_verification_code"]
+
+    for attempt in range(5):
+        response = client.post(
+            "/auth/verify-email",
+            json={"email": "ada@example.com", "code": "000000"},
+        )
+        assert response.status_code == 400
+        # Mirror the rollback a request-scoped session performs when a failed
+        # request ends. The route must have committed the counted attempt first.
+        session.rollback()
+        stored_code = session.query(EmailVerificationCode).one()
+        assert stored_code.attempt_count == attempt + 1
+
+    assert stored_code.consumed_at is not None
+    rejected_correct_code = client.post(
+        "/auth/verify-email",
+        json={"email": "ada@example.com", "code": verification_code},
+    )
+
+    assert rejected_correct_code.status_code == 400
+    assert session.query(User).filter_by(email="ada@example.com").one().email_verified_at is None
 
 
 def test_resend_email_verification_returns_fresh_local_code(client: TestClient) -> None:

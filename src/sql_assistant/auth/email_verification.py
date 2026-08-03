@@ -4,8 +4,9 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, case, select, update
 from sqlalchemy.orm import Session
 
 from sql_assistant.auth.refresh_tokens import as_utc_datetime
@@ -132,7 +133,9 @@ def verify_user_email_code(
 
     Wrong guesses against the active code are counted; once ``max_attempts`` is
     reached the code is consumed (burned) so the 6-digit space cannot be
-    exhausted within the validity window. The user must then request a new code.
+    exhausted within the validity window. Failed-attempt updates are conditional
+    database operations, preventing concurrent requests from losing increments.
+    The user must then request a new code.
     """
 
     verified_at = now or datetime.now(UTC)
@@ -142,13 +145,46 @@ def verify_user_email_code(
 
     submitted_hash = hash_email_verification_code(code)
     if hmac.compare_digest(verification_code.code_hash, submitted_hash):
-        verification_code.consumed_at = verified_at
+        consumed_code = cast(
+            CursorResult[Any],
+            session.execute(
+                update(EmailVerificationCode)
+                .where(
+                    EmailVerificationCode.id == verification_code.id,
+                    EmailVerificationCode.consumed_at.is_(None),
+                )
+                .values(consumed_at=verified_at)
+            ),
+        )
+        if consumed_code.rowcount != 1:
+            session.expire(verification_code)
+            return False
+
         user.email_verified_at = verified_at
         session.flush()
         return True
 
-    verification_code.attempt_count += 1
-    if verification_code.attempt_count >= max(1, max_attempts):
-        verification_code.consumed_at = verified_at
-    session.flush()
+    attempt_limit = max(1, max_attempts)
+    next_attempt_count = EmailVerificationCode.attempt_count + 1
+    counted_attempt = cast(
+        CursorResult[Any],
+        session.execute(
+            update(EmailVerificationCode)
+            .where(
+                EmailVerificationCode.id == verification_code.id,
+                EmailVerificationCode.consumed_at.is_(None),
+            )
+            .values(
+                attempt_count=next_attempt_count,
+                consumed_at=case(
+                    (next_attempt_count >= attempt_limit, verified_at),
+                    else_=None,
+                ),
+            )
+        ),
+    )
+    if counted_attempt.rowcount == 1:
+        session.refresh(verification_code)
+    else:
+        session.expire(verification_code)
     return False
