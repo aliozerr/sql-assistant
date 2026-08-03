@@ -116,6 +116,26 @@ def update_workspace_improvement_telemetry_enabled(
     return workspace
 
 
+def update_workspace_llm_data_sharing(
+    session: Session,
+    workspace: Workspace,
+    *,
+    schema_samples: bool | None = None,
+    query_results: bool | None = None,
+    query_memory_embeddings: bool | None = None,
+) -> Workspace:
+    """Update explicit consent for each provider-bound database data class."""
+
+    if schema_samples is not None:
+        workspace.llm_schema_sample_sharing_enabled = schema_samples
+    if query_results is not None:
+        workspace.llm_result_sharing_enabled = query_results
+    if query_memory_embeddings is not None:
+        workspace.query_memory_embedding_sharing_enabled = query_memory_embeddings
+    session.flush()
+    return workspace
+
+
 def delete_workspace(session: Session, workspace: Workspace) -> None:
     """Delete a workspace and its owned workspace-scoped records."""
 

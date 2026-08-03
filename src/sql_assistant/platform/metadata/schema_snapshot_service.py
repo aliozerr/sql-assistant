@@ -28,8 +28,9 @@ def create_database_schema_snapshot(
     database_connection: DatabaseConnection,
     schema: DatabaseSchemaMetadata,
 ) -> DatabaseSchemaSnapshot:
-    """Persist a database schema metadata snapshot."""
+    """Replace cached schema metadata so sampled values do not accumulate."""
 
+    delete_database_schema_snapshots(session, workspace, database_connection)
     schema_json = serialize_database_schema_metadata(schema)
     snapshot = DatabaseSchemaSnapshot(
         workspace=workspace,

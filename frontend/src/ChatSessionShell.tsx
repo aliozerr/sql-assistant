@@ -17,10 +17,17 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { FormError } from "./FormError";
 import { MorphingLoader } from "./MorphingLoader";
 import { ResultExportActions } from "./ResultExportActions";
+import { ScrollableRegion } from "./ScrollableRegion";
 import { resolveChartLocale } from "./lib/chartFormat";
 import type { ChartLocale } from "./lib/chartFormat";
+import {
+  CHAT_WINDOW_SIZE,
+  CHAT_WINDOW_STEP,
+  windowRecent,
+} from "./lib/messageWindow";
 import {
   buildChartOverrideSignal,
   buildFollowupChipClickSignal,
@@ -256,6 +263,13 @@ export function ChatSessionShell({
   const previousMessageCountRef = useRef(0);
   const chatMessageFormRef = useRef<HTMLFormElement | null>(null);
   const [pendingFollowupSuggestion, setPendingFollowupSuggestion] = useState<string | null>(null);
+  // Only the most recent messages are mounted; older ones stay collapsed behind
+  // a "load earlier" control so a long session does not render all at once.
+  const [visibleMessageCount, setVisibleMessageCount] = useState(CHAT_WINDOW_SIZE);
+  const { visible: windowedMessages, hiddenCount: hiddenMessageCount } = windowRecent(
+    chatMessages,
+    visibleMessageCount,
+  );
   const chartLocale = resolveChartLocale(
     workspaceResponseLanguage,
     typeof navigator !== "undefined" ? navigator.language : null,
@@ -275,6 +289,12 @@ export function ChatSessionShell({
     }
     messageList.scrollTop = messageList.scrollHeight;
   }, [chatMessages.length, isCreatingChatMessage]);
+
+  // Start a freshly selected session at the most-recent window rather than
+  // inheriting a previous session's expanded history.
+  useEffect(() => {
+    setVisibleMessageCount(CHAT_WINDOW_SIZE);
+  }, [selectedChatSession?.id]);
 
   // A clicked follow-up chip goes through the exact same submit path as the
   // input box: put the suggestion into the shared draft, then request-submit
@@ -420,7 +440,7 @@ export function ChatSessionShell({
               </div>
               {isChatReady ? (
                 <>
-                  {messageError ? <p className="form-error">{messageError}</p> : null}
+                  {messageError ? <FormError>{messageError}</FormError> : null}
                   <div className="chat-routing-bar" aria-label="Chat routing">
                     <label>
                       LLM
@@ -456,7 +476,18 @@ export function ChatSessionShell({
                     {!isLoadingChatMessages && chatMessages.length === 0 ? (
                       <p className="empty-state">No messages yet.</p>
                     ) : null}
-                    {chatMessages.map((message) => (
+                    {hiddenMessageCount > 0 ? (
+                      <button
+                        className="chat-load-earlier"
+                        onClick={() =>
+                          setVisibleMessageCount((count) => count + CHAT_WINDOW_STEP)
+                        }
+                        type="button"
+                      >
+                        Load earlier messages ({hiddenMessageCount})
+                      </button>
+                    ) : null}
+                    {windowedMessages.map((message) => (
                       <article className={`chat-message ${message.role}`} key={message.id}>
                         <span>{message.role}</span>
                         <PipelineStatusBadges message={message} />
@@ -949,7 +980,7 @@ function QueryTrace({
                   spellCheck={false}
                   value={sqlDraft}
                 />
-                {sqlEditError ? <p className="form-error">{sqlEditError}</p> : null}
+                {sqlEditError ? <FormError>{sqlEditError}</FormError> : null}
                 <div className="chat-sql-editor-actions">
                   <button
                     className="primary-button compact"
@@ -1404,7 +1435,7 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
 
   if (result.rows.length === 1 && result.columns.length > 4) {
     return (
-      <div className="chat-table-scroll">
+      <ScrollableRegion className="chat-table-scroll" label="Query result (column and value)">
         <table className="chat-result-table">
           <thead>
             <tr>
@@ -1421,12 +1452,12 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollableRegion>
     );
   }
 
   return (
-    <div className="chat-table-scroll">
+    <ScrollableRegion className="chat-table-scroll" label="Query result table">
       <table className="chat-result-table">
         <thead>
           <tr>
@@ -1451,7 +1482,7 @@ function QueryResultTable({ result }: { result: QueryResultPreview }): ReactNode
           )}
         </tbody>
       </table>
-    </div>
+    </ScrollableRegion>
   );
 }
 
@@ -1941,7 +1972,7 @@ function renderMarkdownTable(lines: string[], key: string): ReactNode {
   const rows = lines.slice(2).map(parseMarkdownTableRow);
 
   return (
-    <div className="chat-table-scroll" key={key}>
+    <ScrollableRegion className="chat-table-scroll" label="Result table" key={key}>
       <table className="chat-result-table">
         <thead>
           <tr>
@@ -1960,6 +1991,6 @@ function renderMarkdownTable(lines: string[], key: string): ReactNode {
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollableRegion>
   );
 }

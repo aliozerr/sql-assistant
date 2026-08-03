@@ -11,6 +11,7 @@ import {
   formatChartValue,
   isIsoDateLike,
   numericValue,
+  rawCategoryKey,
   resolveChartLocale,
   truncateChartLabel,
 } from "./chartFormat";
@@ -165,6 +166,25 @@ describe("chartFileName", () => {
 
   it("falls back to chart.png for empty titles", () => {
     expect(chartFileName("!!!")).toBe("chart.png");
+  });
+});
+
+describe("rawCategoryKey", () => {
+  it("keeps timestamps in the same minute distinct even though they format alike", () => {
+    // Both localize to "01.06.2026 14:30" (minute granularity), so a label-based
+    // key would collapse them; the raw key must not.
+    expect(rawCategoryKey("2026-06-01T14:30:15")).not.toBe(rawCategoryKey("2026-06-01T14:30:45"));
+  });
+
+  it("separates values that share a display string but differ in type", () => {
+    expect(rawCategoryKey(1)).not.toBe(rawCategoryKey("1"));
+    expect(rawCategoryKey(true)).not.toBe(rawCategoryKey("true"));
+  });
+
+  it("gives identical raw values the same key", () => {
+    expect(rawCategoryKey("Beverages")).toBe(rawCategoryKey("Beverages"));
+    expect(rawCategoryKey(2026)).toBe(rawCategoryKey(2026));
+    expect(rawCategoryKey(null)).toBe(rawCategoryKey(undefined));
   });
 });
 

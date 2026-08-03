@@ -22,6 +22,12 @@ class EmbeddingResult:
     dimensions: int
 
 
+def embedding_provider_uses_network(settings: Settings) -> bool:
+    """Return whether embedding text would leave the application process."""
+
+    return settings.embedding_provider_type in {"local_http", "openai_compatible"}
+
+
 def create_embedding(
     settings: Settings,
     text: str,

@@ -1,4 +1,6 @@
 import { RotateCcw } from "lucide-react";
+
+import { FormError } from "./FormError";
 import {
   Bar,
   BarChart,
@@ -87,7 +89,7 @@ export function MetricsDashboard({
         </div>
       </div>
 
-      {viewState === "error" ? <p className="form-error">{error}</p> : null}
+      {viewState === "error" ? <FormError>{error}</FormError> : null}
 
       {viewState === "error" ? null : (
         <>

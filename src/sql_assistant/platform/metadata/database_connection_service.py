@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from sql_assistant.core.config import Settings
+from sql_assistant.core.config import LOCAL_APP_ENVS, Settings
 from sql_assistant.core.crypto import decrypt_secret, encrypt_secret
 from sql_assistant.platform.models import (
     DatabaseConnection,
@@ -41,6 +42,10 @@ class ConnectionAccessGrantNotFoundError(ConnectionAccessError):
     """Raised when revoking a grant that does not exist."""
 
 
+class SQLiteDatabasePathError(ValueError):
+    """Raised when a SQLite connection points outside the allowed data directory."""
+
+
 # Providers that have a SQLAlchemy URL/driver mapping and a read-only session
 # configuration in query_execution_service. MSSQL is intentionally excluded.
 SUPPORTED_DATABASE_PROVIDERS = frozenset(
@@ -51,12 +56,71 @@ SUPPORTED_DATABASE_PROVIDERS = frozenset(
     }
 )
 
+# SQLAlchemy opens a private in-memory database for both spellings, so no file
+# is touched and there is nothing to confine.
+SQLITE_MEMORY_DATABASE_NAMES = frozenset({"", ":memory:"})
+
 
 def _ensure_supported_provider(provider_type: DatabaseProviderType) -> None:
     if provider_type not in SUPPORTED_DATABASE_PROVIDERS:
         raise UnsupportedDatabaseProviderError(
             f"Database provider '{provider_type.value}' is not supported."
         )
+
+
+def resolve_sqlite_database_path(database_name: str, settings: Settings) -> str:
+    """Return the file path a SQLite connection may open, or raise.
+
+    A hosted ``sqlite`` connection names a file on the API host, so an
+    unconfined ``database_name`` lets a workspace admin read any
+    server-readable file (``/etc/passwd``, another tenant's database file).
+    When ``SQLITE_DATA_DIRECTORY`` is configured every file-backed connection is
+    confined to it: a relative name resolves inside it, and the fully resolved
+    path — symlinks and ``..`` included — must stay under it. Without the
+    setting, local/test environments keep today's unconfined behavior and every
+    other ``APP_ENV`` fails closed.
+
+    Raises:
+        SQLiteDatabasePathError: when the path is not allowed.
+    """
+
+    candidate = database_name.strip()
+    if candidate in SQLITE_MEMORY_DATABASE_NAMES:
+        return candidate
+    # A ``file:`` URI carries its own parameters (``?mode=ro``, ``?vfs=``) that
+    # would ride past the path checks below, so it is never accepted.
+    if candidate.lower().startswith("file:"):
+        raise SQLiteDatabasePathError("SQLite URI filenames are not allowed.")
+
+    configured_directory = (settings.sqlite_data_directory or "").strip()
+    if not configured_directory:
+        if settings.app_env.lower() in LOCAL_APP_ENVS:
+            return candidate
+        raise SQLiteDatabasePathError(
+            "SQLite database files require SQLITE_DATA_DIRECTORY to be configured."
+        )
+
+    allowed_root = Path(configured_directory).expanduser().resolve()
+    resolved_path = Path(candidate).expanduser()
+    if not resolved_path.is_absolute():
+        resolved_path = allowed_root / resolved_path
+    resolved_path = resolved_path.resolve()
+    if allowed_root not in resolved_path.parents:
+        raise SQLiteDatabasePathError(
+            "SQLite database path must stay inside the configured SQLite data directory."
+        )
+    return str(resolved_path)
+
+
+def _ensure_allowed_database_name(
+    provider_type: DatabaseProviderType,
+    database_name: str,
+    settings: Settings,
+) -> None:
+    """Reject a stored connection whose SQLite path escapes the data directory."""
+
+    if provider_type == DatabaseProviderType.SQLITE:
+        resolve_sqlite_database_path(database_name, settings)
 
 
 def normalize_database_connection_name(name: str) -> str:
@@ -111,6 +175,7 @@ def create_database_connection(
     """Create an encrypted database connection in a workspace."""
 
     _ensure_supported_provider(provider_type)
+    _ensure_allowed_database_name(provider_type, database_name, settings)
     normalized_name = normalize_database_connection_name(name)
     if get_database_connection_by_name(session, workspace, normalized_name) is not None:
         raise DuplicateDatabaseConnectionNameError(
@@ -152,6 +217,7 @@ def update_database_connection(
     """Update an encrypted database connection in a workspace."""
 
     _ensure_supported_provider(provider_type)
+    _ensure_allowed_database_name(provider_type, database_name, settings)
     normalized_name = normalize_database_connection_name(name)
     existing_connection = get_database_connection_by_name(session, workspace, normalized_name)
     if existing_connection is not None and existing_connection.id != connection.id:
@@ -453,6 +519,34 @@ def revoke_connection_access(
         )
     session.delete(grant)
     session.flush()
+
+
+def revoke_all_connection_access_for_member(
+    session: Session,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+) -> int:
+    """Delete every connection access grant a user holds in a workspace.
+
+    Called whenever a workspace membership goes away. A grant row outlives the
+    membership otherwise, so re-inviting the same user would silently restore
+    their access to restricted connections without an admin regranting it.
+    Returns the number of grants removed, for audit metadata.
+    """
+
+    grants = list(
+        session.scalars(
+            select(DatabaseConnectionMemberAccess).where(
+                DatabaseConnectionMemberAccess.workspace_id == workspace_id,
+                DatabaseConnectionMemberAccess.user_id == user_id,
+            )
+        ).all()
+    )
+    for grant in grants:
+        session.delete(grant)
+    session.flush()
+    return len(grants)
 
 
 def delete_database_connection(

@@ -16,7 +16,9 @@ from sql_assistant.platform.governance.data_access_policy_service import (
     create_data_access_policy_rule,
     evaluate_data_access_policy,
     normalize_policy_identifier,
+    project_schema_for_data_access_policy,
     serialize_data_access_policy_metadata,
+    serialize_data_access_prompt_projection,
 )
 from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseColumnMetadata,
@@ -215,6 +217,95 @@ def test_missing_user_denies_when_rules_exist(
     add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "employees")
     decision = evaluate(session, context, "SELECT 1", user_key="")
     assert decision.status == POLICY_STATUS_DENIED
+
+
+def test_prompt_projection_removes_denied_tables_columns_and_values(
+    session: Session,
+    context: dict[str, object],
+) -> None:
+    add_rule(
+        session,
+        context,
+        DataAccessPolicyRuleType.DENY_COLUMN,
+        "employees",
+        "salary",
+    )
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "audit_secrets")
+    workspace = context["workspace"]
+    connection = context["connection"]
+    member = context["member"]
+    assert isinstance(workspace, Workspace)
+    assert isinstance(connection, DatabaseConnection)
+    assert isinstance(member, User)
+    schema_with_sample = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name=table.name,
+                columns=[
+                    DatabaseColumnMetadata(
+                        name=column.name,
+                        data_type=column.data_type,
+                        is_nullable=column.is_nullable,
+                        sample_values=["secret-sample"]
+                        if column.name == "salary"
+                        else [],
+                    )
+                    for column in table.columns
+                ],
+            )
+            for table in SCHEMA.tables
+        ]
+    )
+
+    projection = project_schema_for_data_access_policy(
+        session,
+        user=member,
+        workspace=workspace,
+        database_connection=connection,
+        schema=schema_with_sample,
+    )
+
+    tables = {table.name: table for table in projection.schema.tables}
+    assert set(tables) == {"employees", "departments"}
+    assert {column.name for column in tables["employees"].columns} == {
+        "id",
+        "name",
+        "dept_id",
+    }
+    assert "secret-sample" not in repr(projection.schema)
+    assert projection.restrict_related_context is True
+    assert serialize_data_access_prompt_projection(projection) == {
+        "status": "filtered",
+        "rule_count": 2,
+        "removed_table_count": 1,
+        "removed_column_count": 3,
+        "related_context_restricted": True,
+    }
+
+
+def test_prompt_projection_preserves_full_schema_for_manager(
+    session: Session,
+    context: dict[str, object],
+) -> None:
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "employees")
+    workspace = context["workspace"]
+    connection = context["connection"]
+    owner = context["owner"]
+    assert isinstance(workspace, Workspace)
+    assert isinstance(connection, DatabaseConnection)
+    assert isinstance(owner, User)
+
+    projection = project_schema_for_data_access_policy(
+        session,
+        user=owner,
+        workspace=workspace,
+        database_connection=connection,
+        schema=SCHEMA,
+    )
+
+    assert projection.schema is SCHEMA
+    assert projection.status == "bypassed"
+    assert projection.restrict_related_context is False
 
 
 def test_non_manager_member_without_membership_row_denies(

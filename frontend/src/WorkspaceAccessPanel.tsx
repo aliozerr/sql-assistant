@@ -1,4 +1,6 @@
 import { Copy, Mail, Trash2 } from "lucide-react";
+
+import { FormError } from "./FormError";
 import type { FormEvent } from "react";
 
 import type {
@@ -75,7 +77,7 @@ export function WorkspaceAccessPanel({
         </span>
       </div>
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <FormError>{error}</FormError> : null}
 
       <div className="workspace-access-grid">
         <form className="connection-card" onSubmit={onCreateInvitation}>

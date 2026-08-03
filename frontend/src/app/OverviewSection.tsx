@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 
+import { FormError } from "../FormError";
 import { getWorkspaceInitials } from "../lib/workspace";
 import type {
   ChatSession,
@@ -7,6 +8,7 @@ import type {
   LlmProviderConnection,
   ResponseLanguage,
   Workspace,
+  WorkspaceLlmDataSharingSetting,
 } from "../types";
 import type { WorkspacesModel } from "./useWorkspaces";
 
@@ -14,6 +16,30 @@ const RESPONSE_LANGUAGE_OPTIONS: { value: ResponseLanguage; label: string }[] = 
   { value: "auto", label: "Auto (match the question)" },
   { value: "tr", label: "Türkçe" },
   { value: "en", label: "English" },
+];
+
+const LLM_DATA_SHARING_OPTIONS: {
+  setting: WorkspaceLlmDataSharingSetting;
+  label: string;
+  disclosure: string;
+}[] = [
+  {
+    setting: "llm_schema_sample_sharing_enabled",
+    label: "Share schema sample values",
+    disclosure: "Sends sampled database cell values with schema prompts to the selected LLM provider.",
+  },
+  {
+    setting: "llm_result_sharing_enabled",
+    label: "Share query result rows",
+    disclosure:
+      "Sends bounded query result rows and permits prior result context to answer, judge, and visualization model stages.",
+  },
+  {
+    setting: "query_memory_embedding_sharing_enabled",
+    label: "Share query memories",
+    disclosure:
+      "Sends prior questions, SQL, and explanations to embedding and selected LLM providers.",
+  },
 ];
 
 export function OverviewSection({
@@ -38,11 +64,13 @@ export function OverviewSection({
     deletingWorkspaceIds,
     isUpdatingResponseLanguage,
     isUpdatingImprovementTelemetry,
+    isUpdatingLlmDataSharing,
     workspaceError,
     handleCreateWorkspace,
     handleDeleteWorkspace,
     handleUpdateResponseLanguage,
     handleUpdateImprovementTelemetryEnabled,
+    handleUpdateLlmDataSharing,
   } = workspacesModel;
 
   return (
@@ -56,7 +84,7 @@ export function OverviewSection({
           <span>{workspaces.length}</span>
         </div>
 
-        {workspaceError ? <p className="form-error">{workspaceError}</p> : null}
+        {workspaceError ? <FormError>{workspaceError}</FormError> : null}
 
         <form className="workspace-form" onSubmit={handleCreateWorkspace}>
           <input
@@ -170,6 +198,36 @@ export function OverviewSection({
                   ? "Metadata-only signals (edited-SQL diffs, chip clicks, chart overrides, repair pairs). No result rows are ever captured."
                   : "Only the workspace owner can change the improvement telemetry setting."}
               </small>
+              <div className="workspace-data-sharing" aria-label="LLM data sharing">
+                <strong>LLM data sharing</strong>
+                <small>Disabled by default. Enable only the data paths your workspace approves.</small>
+                {LLM_DATA_SHARING_OPTIONS.map((option) => (
+                  <div className="workspace-data-sharing-option" key={option.setting}>
+                    <label className="workspace-toggle" htmlFor={`workspace-${option.setting}`}>
+                      <input
+                        checked={selectedWorkspace[option.setting]}
+                        disabled={
+                          selectedWorkspace.role !== "owner" || isUpdatingLlmDataSharing
+                        }
+                        id={`workspace-${option.setting}`}
+                        onChange={(event) =>
+                          void handleUpdateLlmDataSharing(
+                            selectedWorkspace,
+                            option.setting,
+                            event.target.checked,
+                          )
+                        }
+                        type="checkbox"
+                      />
+                      <span>{option.label}</span>
+                    </label>
+                    <small>{option.disclosure}</small>
+                  </div>
+                ))}
+                {selectedWorkspace.role !== "owner" ? (
+                  <small>Only the workspace owner can change LLM data-sharing settings.</small>
+                ) : null}
+              </div>
             </div>
             <div className="workspace-summary-details">
               <div>

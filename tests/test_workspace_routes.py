@@ -254,6 +254,48 @@ def test_workspace_response_language_rejects_unknown_value(client: TestClient) -
     assert response.status_code == 422
 
 
+def test_workspace_llm_data_sharing_defaults_off_and_round_trips(
+    client: TestClient,
+    session: Session,
+) -> None:
+    token = register_and_get_token(client)
+    headers = auth_headers(token)
+    created = client.post(
+        "/workspaces",
+        json={"name": "Private Analytics"},
+        headers=headers,
+    )
+    workspace_id = created.json()["id"]
+
+    assert created.status_code == 201
+    assert created.json()["llm_schema_sample_sharing_enabled"] is False
+    assert created.json()["llm_result_sharing_enabled"] is False
+    assert created.json()["query_memory_embedding_sharing_enabled"] is False
+
+    updated = client.patch(
+        f"/workspaces/{workspace_id}",
+        json={
+            "llm_schema_sample_sharing_enabled": True,
+            "llm_result_sharing_enabled": True,
+            "query_memory_embedding_sharing_enabled": True,
+        },
+        headers=headers,
+    )
+
+    assert updated.status_code == 200
+    assert updated.json()["llm_schema_sample_sharing_enabled"] is True
+    assert updated.json()["llm_result_sharing_enabled"] is True
+    assert updated.json()["query_memory_embedding_sharing_enabled"] is True
+    audit_log = (
+        session.query(AuditLog).filter_by(event_type="workspace.settings_updated").one()
+    )
+    assert audit_log.metadata_json == {
+        "llm_schema_sample_sharing_enabled": True,
+        "llm_result_sharing_enabled": True,
+        "query_memory_embedding_sharing_enabled": True,
+    }
+
+
 def test_workspace_response_language_update_rejects_non_owner(
     client: TestClient,
     session: Session,

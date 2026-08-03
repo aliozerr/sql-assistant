@@ -26,8 +26,11 @@ from sql_assistant.llm.providers import (
 from sql_assistant.platform.governance.data_access_policy_service import (
     POLICY_STATUS_NOT_APPLICABLE,
     DataAccessPolicyDecision,
+    DataAccessPromptProjection,
     evaluate_data_access_policy,
+    project_schema_for_data_access_policy,
     serialize_data_access_policy_metadata,
+    serialize_data_access_prompt_projection,
 )
 from sql_assistant.platform.memory.query_memory_context_service import (
     _required_schema_table_sources,
@@ -62,7 +65,6 @@ from sql_assistant.platform.models import (
     ChatSession,
     DatabaseConnection,
     LLMProviderConnection,
-    LLMProviderType,
     UsageEventStatus,
     UsageOperationType,
     User,
@@ -96,12 +98,19 @@ from sql_assistant.platform.query.followup_suggestion_service import (
     serialize_followup_suggestion_metadata,
     skipped_followup_suggestions,
 )
+from sql_assistant.platform.query.governed_query_service import (
+    GovernedQueryPolicyError,
+    GovernedQuerySafetyError,
+    GovernedQueryValidationError,
+    execute_governed_readonly_query,
+)
 from sql_assistant.platform.query.llm_judge_service import (
     LLMJudgeContext,
     LLMJudgeResult,
     run_llm_judge,
     serialize_llm_judge_metadata,
 )
+from sql_assistant.platform.query.prompt_security import harden_system_prompt
 from sql_assistant.platform.query.quality_judge_service import (
     evaluate_deterministic_quality,
     serialize_quality_judge_metadata,
@@ -131,6 +140,7 @@ from sql_assistant.platform.query.query_schema_context_service import (
     serialize_routine_context,
     serialize_schema_context_selector_metadata,
     serialize_schema_hash_context,
+    strip_schema_sample_values,
 )
 from sql_assistant.platform.query.query_sql_analysis import (
     get_sqlglot_dialect,
@@ -144,10 +154,10 @@ from sql_assistant.platform.query.visualization_service import (
 from sql_assistant.prompts import PromptName, render_prompt
 from sql_assistant.sql.validator import validate_readonly_sql
 
-SQL_GENERATION_SYSTEM_PROMPT = (
+SQL_GENERATION_SYSTEM_PROMPT = harden_system_prompt(
     "Return only a JSON object with sql, confidence, and explanation fields."
 )
-SQL_REPAIR_SYSTEM_PROMPT = (
+SQL_REPAIR_SYSTEM_PROMPT = harden_system_prompt(
     "Repair one failed read-only SQL query. Return only a JSON object with sql, "
     "confidence, and explanation fields."
 )
@@ -229,7 +239,8 @@ class SQLExecutionRepairResult:
 
     draft: SQLGenerationDraft
     query_safety: QuerySafetyCheckResult
-    execution: ReadOnlyQueryExecutionResult
+    data_access_policy: DataAccessPolicyDecision
+    execution: ReadOnlyQueryExecutionResult | None
     llm_result: LLMChatResult
     request_metadata: dict[str, object | None]
 
@@ -246,18 +257,9 @@ def _llm_request_messages(
     user_prompt: str,
     llm_connection: LLMProviderConnection,
 ) -> list[LLMMessage]:
-    """Build provider-compatible messages for fragile OpenAI-compatible gateways."""
+    """Keep trusted instructions separate from provider-bound untrusted context."""
 
-    if llm_connection.provider_type in (
-        LLMProviderType.OPENAI_COMPATIBLE,
-        LLMProviderType.LOCAL,
-    ):
-        return [
-            LLMMessage(
-                role="user",
-                content=f"{system_prompt}\n\n{user_prompt}",
-            )
-        ]
+    del llm_connection
     return [
         LLMMessage(role="system", content=system_prompt),
         LLMMessage(role="user", content=user_prompt),
@@ -399,12 +401,17 @@ def run_sql_pipeline_skeleton(
     chat_session: ChatSession | None = None,
     conversation_messages: list[ChatMessage] | None = None,
     response_language: str | None = None,
+    memory_context_enabled: bool = True,
     send_llm_chat: LLMChatSender = send_chat_request,
     on_phase: Callable[[str], None] | None = None,
 ) -> QueryPipelineSkeletonResult:
     """Generate, validate, and safely execute bounded read-only SQL."""
 
     pipeline_started_at = perf_counter()
+    pipeline_timeout_seconds = resolve_pipeline_timeout_seconds(
+        settings,
+        llm_connection.provider_type,
+    )
     response_language_setting = _resolve_response_language_setting(
         response_language,
         database_connection,
@@ -478,14 +485,52 @@ def run_sql_pipeline_skeleton(
             },
         )
 
+    prompt_projection = _project_llm_prompt_schema(
+        platform_session=platform_session,
+        user=user,
+        database_connection=database_connection,
+        schema=schema,
+    )
+    prompt_schema = prompt_projection.schema
+    workspace = database_connection.workspace
+    share_schema_samples = workspace.llm_schema_sample_sharing_enabled
+    share_query_results = workspace.llm_result_sharing_enabled
+    restrict_conversation_context = (
+        prompt_projection.restrict_related_context or not share_query_results
+    )
+    if not share_schema_samples:
+        prompt_schema = strip_schema_sample_values(prompt_schema)
+    prompt_routines = (
+        None if prompt_projection.restrict_related_context else routines
+    )
+    base_metadata["data_access_prompt_projection"] = (
+        serialize_data_access_prompt_projection(prompt_projection)
+    )
+    base_metadata["llm_data_sharing"] = {
+        "schema_samples": share_schema_samples,
+        "query_results": share_query_results,
+        "query_memory_embeddings": (
+            workspace.query_memory_embedding_sharing_enabled
+        ),
+    }
     dialect = get_sqlglot_dialect(database_connection.provider_type)
+    selector_timeout = _remaining_pipeline_timeout_seconds(
+        pipeline_started_at,
+        pipeline_timeout_seconds=pipeline_timeout_seconds,
+        stage_cap_seconds=resolve_llm_stage_timeout_seconds(
+            settings,
+            llm_connection.provider_type,
+            settings.schema_context_selector_timeout_seconds,
+        ),
+    )
     selector_result = run_schema_context_selector(
         question=question,
         database_connection=database_connection,
-        schema=schema,
-        routines=routines,
+        schema=prompt_schema,
+        routines=prompt_routines,
         llm_connection=llm_connection,
         settings=settings,
+        timeout_seconds=selector_timeout or 0,
         send_llm_chat=send_llm_chat,
     )
     base_metadata["schema_context_selector"] = serialize_schema_context_selector_metadata(
@@ -500,10 +545,15 @@ def run_sql_pipeline_skeleton(
         user=user,
         chat_session=chat_session,
         schema_hash=schema_hash,
+        enabled=memory_context_enabled,
     )
+    if prompt_projection.restrict_related_context:
+        memory_retrieval = _policy_filtered_memory_retrieval(memory_retrieval)
     base_metadata["memory_retrieval"] = serialize_memory_retrieval_metadata(memory_retrieval)
     required_table_sources = _required_schema_table_sources(
-        conversation_messages=conversation_messages or [],
+        conversation_messages=[]
+        if restrict_conversation_context
+        else conversation_messages or [],
         memory_retrieval=memory_retrieval,
         dialect=dialect,
     )
@@ -513,7 +563,7 @@ def run_sql_pipeline_skeleton(
         required_table_sources=required_table_sources,
     )
     schema_prompt_context = build_schema_prompt_context(
-        schema,
+        prompt_schema,
         question=question,
         selected_table_names=selector_result.table_names
         if selector_result.status == "used"
@@ -527,7 +577,11 @@ def run_sql_pipeline_skeleton(
         schema_hash = str(base_metadata["schema_hash"])
     if routine_hash is None and routines is not None:
         base_metadata["routine_hash"] = hash_text(serialize_routine_context(routines))
-    conversation_context = build_recent_conversation_context(conversation_messages or [])
+    conversation_context = build_recent_conversation_context(
+        []
+        if restrict_conversation_context
+        else conversation_messages or []
+    )
     base_metadata["conversation_context"] = serialize_conversation_context_metadata(
         conversation_context
     )
@@ -545,8 +599,10 @@ def run_sql_pipeline_skeleton(
     prompt = render_sql_generation_prompt(
         question=question,
         database_connection=database_connection,
-        schema=schema,
-        routines=routines if settings.sql_generation_include_routine_context else None,
+        schema=prompt_schema,
+        routines=(
+            prompt_routines if settings.sql_generation_include_routine_context else None
+        ),
         memory_context=memory_context,
         conversation_context=conversation_context_text,
         selected_schema_table_names=selector_result.table_names
@@ -566,9 +622,7 @@ def run_sql_pipeline_skeleton(
     )
     sql_generation_timeout = _remaining_pipeline_timeout_seconds(
         pipeline_started_at,
-        pipeline_timeout_seconds=resolve_pipeline_timeout_seconds(
-            settings, llm_connection.provider_type
-        ),
+        pipeline_timeout_seconds=pipeline_timeout_seconds,
         stage_cap_seconds=resolve_llm_stage_timeout_seconds(
             settings,
             llm_connection.provider_type,
@@ -815,7 +869,7 @@ def run_sql_pipeline_skeleton(
             },
         }
         expanded_schema_prompt_context = build_schema_prompt_context(
-            schema,
+            prompt_schema,
             question=question,
             expanded=True,
             required_table_sources=retry_required_table_sources,
@@ -825,8 +879,12 @@ def run_sql_pipeline_skeleton(
         retry_prompt = render_sql_generation_prompt(
             question=question,
             database_connection=database_connection,
-            schema=schema,
-            routines=routines if settings.sql_generation_include_routine_context else None,
+            schema=prompt_schema,
+            routines=(
+                prompt_routines
+                if settings.sql_generation_include_routine_context
+                else None
+            ),
             memory_context=memory_context,
             conversation_context=conversation_context_text,
             expanded_schema_context=True,
@@ -835,9 +893,7 @@ def run_sql_pipeline_skeleton(
         )
         sql_generation_timeout = _remaining_pipeline_timeout_seconds(
             pipeline_started_at,
-            pipeline_timeout_seconds=resolve_pipeline_timeout_seconds(
-                settings, llm_connection.provider_type
-            ),
+            pipeline_timeout_seconds=pipeline_timeout_seconds,
             stage_cap_seconds=resolve_llm_stage_timeout_seconds(
                 settings,
                 llm_connection.provider_type,
@@ -1108,22 +1164,33 @@ def run_sql_pipeline_skeleton(
         )
     _emit_phase(on_phase, "executing")
     try:
-        execution = execute_readonly_query(
-            database_connection,
-            settings,
-            validated_sql,
+        governed_result = execute_governed_readonly_query(
+            platform_session,
+            user=user,
+            workspace=database_connection.workspace if platform_session is not None else None,
+            database_connection=database_connection,
+            settings=settings,
+            sql=validated_sql,
             dialect=dialect,
+            schema=schema,
             row_limit=row_limit_decision.row_limit,
             timeout_seconds=settings.query_execution_timeout_seconds,
+            execute_query=execute_readonly_query,
         )
+        execution = governed_result.execution
     except ReadOnlyQueryExecutionError as error:
         repair_result = _attempt_execution_repair(
+            platform_session=platform_session,
+            user=user,
             question=question,
             failed_sql=validated_sql,
             execution_error=error,
             schema_context=schema_context,
             schema=schema,
-            routine_context=serialize_routine_context(routines, question=question)
+            routine_context=serialize_routine_context(
+                prompt_routines,
+                question=question,
+            )
             if settings.sql_generation_include_routine_context
             else "none",
             memory_context=memory_context,
@@ -1138,21 +1205,12 @@ def run_sql_pipeline_skeleton(
         if repair_result is not None:
             draft = repair_result.draft
             query_safety = repair_result.query_safety
-            execution = repair_result.execution
             llm_result = repair_result.llm_result
             sql_hash = hash_sql(cast(str, draft.sql))
             sql_generation_request_metadata = repair_result.request_metadata
-            # The repair helper generated and already executed a NEW statement,
-            # so it must clear the policy gate too. On denial the repair result
-            # is discarded wholesale: its rows never reach metadata or the user.
-            policy_decision = _evaluate_data_access_policy_stage(
-                platform_session=platform_session,
-                user=user,
-                database_connection=database_connection,
-                sql=cast(str, draft.sql),
-                dialect=dialect,
-                schema=schema,
-            )
+            # The repair helper runs the complete gate before execution. A
+            # denied repair therefore has no result rows, even transiently.
+            policy_decision = repair_result.data_access_policy
             base_metadata["data_access_policy"] = (
                 serialize_data_access_policy_metadata(policy_decision)
             )
@@ -1186,6 +1244,12 @@ def run_sql_pipeline_skeleton(
                     llm_result=llm_result,
                     sql_generation_request_metadata=sql_generation_request_metadata,
                 )
+            repaired_execution = repair_result.execution
+            if repaired_execution is None:
+                raise RuntimeError(
+                    "Allowed SQL repair did not produce an execution result."
+                ) from error
+            execution = repaired_execution
             schema_retry_metadata = {
                 **schema_retry_metadata,
                 "execution_repair": {
@@ -1305,9 +1369,7 @@ def run_sql_pipeline_skeleton(
     )
     answer_timeout = _remaining_pipeline_timeout_seconds(
         pipeline_started_at,
-        pipeline_timeout_seconds=resolve_pipeline_timeout_seconds(
-            settings, llm_connection.provider_type
-        ),
+        pipeline_timeout_seconds=pipeline_timeout_seconds,
         stage_cap_seconds=resolve_llm_stage_timeout_seconds(
             settings,
             llm_connection.provider_type,
@@ -1315,7 +1377,11 @@ def run_sql_pipeline_skeleton(
         ),
         reserve_seconds=0.05,
     )
-    if answer_timeout is None or not settings.answer_synthesis_llm_enabled:
+    if (
+        answer_timeout is None
+        or not settings.answer_synthesis_llm_enabled
+        or not share_query_results
+    ):
         # Default fast path: skip the second LLM round-trip and answer with a
         # deterministic, value-bearing rendering of the actual result (localized to
         # the resolved response language) rather than the pre-execution explanation,
@@ -1325,6 +1391,8 @@ def run_sql_pipeline_skeleton(
             "skipped_timeout_budget"
             if answer_timeout is None
             else "deterministic"
+            if not settings.answer_synthesis_llm_enabled
+            else "deterministic_data_sharing_disabled"
         )
         answer_content = _with_truncation_notice(
             render_fast_path_answer(
@@ -1350,6 +1418,15 @@ def run_sql_pipeline_skeleton(
         serialized_query_safety = serialize_query_safety_metadata(query_safety)
         serialized_quality_judge = serialize_quality_judge_metadata(quality_judge)
         _emit_phase(on_phase, "visualization")
+        visualization_timeout = _remaining_pipeline_timeout_seconds(
+            pipeline_started_at,
+            pipeline_timeout_seconds=pipeline_timeout_seconds,
+            stage_cap_seconds=resolve_llm_stage_timeout_seconds(
+                settings,
+                llm_connection.provider_type,
+                settings.visualization_planner_timeout_seconds,
+            ),
+        )
         visualization_plan = run_visualization_planner(
             context=VisualizationPlannerContext(
                 question=question,
@@ -1359,14 +1436,25 @@ def run_sql_pipeline_skeleton(
             ),
             llm_connection=llm_connection,
             settings=settings,
+            allow_llm_result_data=share_query_results,
+            timeout_seconds=visualization_timeout or 0,
             send_llm_chat=send_llm_chat,
         )
         _emit_phase(on_phase, "followup_suggestions")
+        followup_timeout = _remaining_pipeline_timeout_seconds(
+            pipeline_started_at,
+            pipeline_timeout_seconds=pipeline_timeout_seconds,
+            stage_cap_seconds=resolve_llm_stage_timeout_seconds(
+                settings,
+                llm_connection.provider_type,
+                settings.followup_suggestions_timeout_seconds,
+            ),
+        )
         followup_suggestions = _run_followup_suggestions_stage(
             question=question,
             sql_summary=draft.explanation,
             sql=generated_sql,
-            schema=schema,
+            schema=prompt_schema,
             execution=execution,
             llm_connection=llm_connection,
             database_connection=database_connection,
@@ -1374,6 +1462,7 @@ def run_sql_pipeline_skeleton(
             platform_session=platform_session,
             user=user,
             chat_session=chat_session,
+            timeout_seconds=followup_timeout or 0,
             send_llm_chat=send_llm_chat,
         )
         return QueryPipelineSkeletonResult(
@@ -1525,6 +1614,15 @@ def run_sql_pipeline_skeleton(
     serialized_query_safety = serialize_query_safety_metadata(query_safety)
     serialized_quality_judge = serialize_quality_judge_metadata(quality_judge)
     llm_judge_started_at = perf_counter()
+    llm_judge_timeout = _remaining_pipeline_timeout_seconds(
+        pipeline_started_at,
+        pipeline_timeout_seconds=pipeline_timeout_seconds,
+        stage_cap_seconds=resolve_llm_stage_timeout_seconds(
+            settings,
+            llm_connection.provider_type,
+            settings.llm_judge_timeout_seconds,
+        ),
+    )
     llm_judge = run_llm_judge(
         context=LLMJudgeContext(
             question=question,
@@ -1546,9 +1644,11 @@ def run_sql_pipeline_skeleton(
         ),
         llm_connection=llm_connection,
         settings=settings,
+        allow_result_data=share_query_results,
+        timeout_seconds=llm_judge_timeout or 0,
         send_llm_chat=send_llm_chat,
     )
-    if settings.llm_judge_enabled:
+    if settings.llm_judge_enabled and share_query_results and llm_judge_timeout is not None:
         _record_llm_usage_event(
             platform_session=platform_session,
             user=user,
@@ -1564,12 +1664,21 @@ def run_sql_pipeline_skeleton(
                 llm_connection,
                 response_format="json",
                 max_tokens=settings.llm_judge_max_tokens,
-                timeout_seconds=None,
+                timeout_seconds=llm_judge_timeout,
             ),
         )
 
     _emit_phase(on_phase, "visualization")
     visualization_planner_started_at = perf_counter()
+    visualization_timeout = _remaining_pipeline_timeout_seconds(
+        pipeline_started_at,
+        pipeline_timeout_seconds=pipeline_timeout_seconds,
+        stage_cap_seconds=resolve_llm_stage_timeout_seconds(
+            settings,
+            llm_connection.provider_type,
+            settings.visualization_planner_timeout_seconds,
+        ),
+    )
     visualization_plan = run_visualization_planner(
         context=VisualizationPlannerContext(
             question=question,
@@ -1579,6 +1688,8 @@ def run_sql_pipeline_skeleton(
         ),
         llm_connection=llm_connection,
         settings=settings,
+        allow_llm_result_data=share_query_results,
+        timeout_seconds=visualization_timeout or 0,
         send_llm_chat=send_llm_chat,
     )
     if (
@@ -1605,16 +1716,25 @@ def run_sql_pipeline_skeleton(
                 llm_connection,
                 response_format=visualization_plan.response_format or "json",
                 max_tokens=settings.visualization_planner_max_tokens,
-                timeout_seconds=settings.visualization_planner_timeout_seconds,
+                timeout_seconds=visualization_timeout,
             ),
         )
 
     _emit_phase(on_phase, "followup_suggestions")
+    followup_timeout = _remaining_pipeline_timeout_seconds(
+        pipeline_started_at,
+        pipeline_timeout_seconds=pipeline_timeout_seconds,
+        stage_cap_seconds=resolve_llm_stage_timeout_seconds(
+            settings,
+            llm_connection.provider_type,
+            settings.followup_suggestions_timeout_seconds,
+        ),
+    )
     followup_suggestions = _run_followup_suggestions_stage(
         question=question,
         sql_summary=draft.explanation,
         sql=generated_sql,
-        schema=schema,
+        schema=prompt_schema,
         execution=execution,
         llm_connection=llm_connection,
         database_connection=database_connection,
@@ -1622,6 +1742,7 @@ def run_sql_pipeline_skeleton(
         platform_session=platform_session,
         user=user,
         chat_session=chat_session,
+        timeout_seconds=followup_timeout or 0,
         send_llm_chat=send_llm_chat,
     )
 
@@ -1698,6 +1819,8 @@ def render_sql_generation_prompt(
 
 def _attempt_execution_repair(
     *,
+    platform_session: Session | None,
+    user: User | None,
     question: str,
     failed_sql: str,
     execution_error: ReadOnlyQueryExecutionError,
@@ -1760,32 +1883,43 @@ def _attempt_execution_repair(
         return None
     if draft.sql is None:
         return None
-    validation = validate_readonly_sql(draft.sql, dialect=dialect)
-    if not validation.is_valid:
-        return None
-    query_safety = evaluate_generated_sql_safety(
-        sql=draft.sql,
-        dialect=dialect,
-        schema=schema,
-        validation_passed=True,
-    )
-    if _schema_reference_retry_warnings(query_safety.warnings):
-        return None
     try:
-        execution = execute_readonly_query(
-            database_connection,
-            settings,
-            draft.sql,
+        governed_result = execute_governed_readonly_query(
+            platform_session,
+            user=user,
+            workspace=database_connection.workspace if platform_session is not None else None,
+            database_connection=database_connection,
+            settings=settings,
+            sql=draft.sql,
             dialect=dialect,
+            schema=schema,
             row_limit=row_limit,
             timeout_seconds=settings.query_execution_timeout_seconds,
+            execute_query=execute_readonly_query,
+        )
+    except (GovernedQueryValidationError, GovernedQuerySafetyError):
+        return None
+    except GovernedQueryPolicyError as error:
+        return SQLExecutionRepairResult(
+            draft=draft,
+            query_safety=evaluate_generated_sql_safety(
+                sql=draft.sql,
+                dialect=dialect,
+                schema=schema,
+                validation_passed=True,
+            ),
+            data_access_policy=error.decision,
+            execution=None,
+            llm_result=llm_result,
+            request_metadata=request_metadata,
         )
     except ReadOnlyQueryExecutionError:
         return None
     return SQLExecutionRepairResult(
         draft=draft,
-        query_safety=query_safety,
-        execution=execution,
+        query_safety=governed_result.query_safety,
+        data_access_policy=governed_result.data_access_policy,
+        execution=governed_result.execution,
         llm_result=llm_result,
         request_metadata=request_metadata,
     )
@@ -2155,6 +2289,7 @@ def _run_followup_suggestions_stage(
     platform_session: Session | None,
     user: User | None,
     chat_session: ChatSession | None,
+    timeout_seconds: float,
     send_llm_chat: LLMChatSender,
 ) -> FollowupSuggestionResult:
     """Run the follow-up suggester and record its usage event when it is attempted."""
@@ -2175,6 +2310,7 @@ def _run_followup_suggestions_stage(
         ),
         llm_connection=llm_connection,
         settings=settings,
+        timeout_seconds=timeout_seconds,
         send_llm_chat=send_llm_chat,
     )
     if result.attempted:
@@ -2193,7 +2329,7 @@ def _run_followup_suggestions_stage(
                 llm_connection,
                 response_format="json",
                 max_tokens=settings.followup_suggestions_max_tokens,
-                timeout_seconds=settings.followup_suggestions_timeout_seconds,
+                timeout_seconds=timeout_seconds,
             ),
         )
     return result
@@ -2323,6 +2459,46 @@ def _embedding_usage_model(settings: Settings) -> str | None:
     return settings.embedding_model
 
 
+def _project_llm_prompt_schema(
+    *,
+    platform_session: Session | None,
+    user: User | None,
+    database_connection: DatabaseConnection,
+    schema: DatabaseSchemaMetadata,
+) -> DataAccessPromptProjection:
+    """Return the policy-authorized schema visible to provider-bound stages."""
+
+    if platform_session is None:
+        return DataAccessPromptProjection(
+            schema=schema,
+            status=POLICY_STATUS_NOT_APPLICABLE,
+            rule_count=0,
+        )
+    return project_schema_for_data_access_policy(
+        platform_session,
+        user=user,
+        workspace=database_connection.workspace,
+        database_connection=database_connection,
+        schema=schema,
+    )
+
+
+def _policy_filtered_memory_retrieval(
+    retrieval: QueryMemoryRetrievalResult,
+) -> QueryMemoryRetrievalResult:
+    """Withhold older SQL memories when current policy rules restrict prompts."""
+
+    return QueryMemoryRetrievalResult(
+        status="policy_filtered",
+        matches=[],
+        top_k=retrieval.top_k,
+        min_similarity=retrieval.min_similarity,
+        strong_similarity=retrieval.strong_similarity,
+        fallback_reason="data_access_policy",
+        backend=retrieval.backend,
+    )
+
+
 def _retrieve_memory_context(
     platform_session: Session | None,
     database_connection: DatabaseConnection,
@@ -2332,6 +2508,7 @@ def _retrieve_memory_context(
     user: User | None,
     chat_session: ChatSession | None,
     schema_hash: str | None,
+    enabled: bool = True,
 ) -> QueryMemoryRetrievalResult:
     if platform_session is None:
         return QueryMemoryRetrievalResult(
@@ -2341,6 +2518,26 @@ def _retrieve_memory_context(
             min_similarity=settings.query_memory_min_similarity,
             strong_similarity=settings.query_memory_strong_similarity,
             fallback_reason="platform_session_missing",
+            backend="none",
+        )
+    if not enabled:
+        return QueryMemoryRetrievalResult(
+            status="disabled_by_caller",
+            matches=[],
+            top_k=settings.query_memory_top_k,
+            min_similarity=settings.query_memory_min_similarity,
+            strong_similarity=settings.query_memory_strong_similarity,
+            fallback_reason="evaluation_isolation",
+            backend="none",
+        )
+    if not database_connection.workspace.query_memory_embedding_sharing_enabled:
+        return QueryMemoryRetrievalResult(
+            status="disabled_by_workspace",
+            matches=[],
+            top_k=settings.query_memory_top_k,
+            min_similarity=settings.query_memory_min_similarity,
+            strong_similarity=settings.query_memory_strong_similarity,
+            fallback_reason="embedding_data_sharing_disabled",
             backend="none",
         )
     started_at = perf_counter()

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 from sql_assistant.core.config import Settings
@@ -29,6 +29,7 @@ from sql_assistant.platform.metadata.database_metadata_service import (
 )
 from sql_assistant.platform.models import DatabaseConnection, LLMProviderConnection
 from sql_assistant.platform.query.prompt_context import sanitize_prompt_value
+from sql_assistant.platform.query.prompt_security import harden_system_prompt
 from sql_assistant.platform.query.query_llm_support import (
     LLMChatSender,
     _json_response_format_for_connection,
@@ -63,6 +64,22 @@ class SchemaContextSelectorResult:
     reason: str
     status: str
     fallback_reason: str | None = None
+
+
+def strip_schema_sample_values(
+    schema: DatabaseSchemaMetadata,
+) -> DatabaseSchemaMetadata:
+    """Return schema metadata with every database-derived sample value removed."""
+
+    return DatabaseSchemaMetadata(
+        tables=[
+            replace(
+                table,
+                columns=[replace(column, sample_values=[]) for column in table.columns],
+            )
+            for table in schema.tables
+        ]
+    )
 
 
 def serialize_schema_context(
@@ -117,6 +134,7 @@ def run_schema_context_selector(
     routines: DatabaseRoutinesMetadata | None,
     llm_connection: LLMProviderConnection,
     settings: Settings,
+    timeout_seconds: float | None = None,
     send_llm_chat: LLMChatSender = send_chat_request,
 ) -> SchemaContextSelectorResult:
     """Select schema tables with an optional bounded LLM preflight."""
@@ -138,6 +156,20 @@ def run_schema_context_selector(
             status="skipped",
             fallback_reason="small_schema",
         )
+    resolved_timeout_seconds = (
+        settings.schema_context_selector_timeout_seconds
+        if timeout_seconds is None
+        else timeout_seconds
+    )
+    if resolved_timeout_seconds <= 0:
+        return SchemaContextSelectorResult(
+            table_names=[],
+            routine_names=[],
+            confidence=None,
+            reason="Schema context selector skipped because its time budget expired.",
+            status="fallback",
+            fallback_reason="pipeline_timeout_budget",
+        )
     prompt = render_prompt(
         PromptName.SCHEMA_CONTEXT_SELECTOR,
         {
@@ -155,7 +187,7 @@ def run_schema_context_selector(
                 messages=[
                     LLMMessage(
                         role="system",
-                        content=(
+                        content=harden_system_prompt(
                             "Return only JSON selecting schema context names; "
                             "do not generate SQL."
                         ),
@@ -164,6 +196,7 @@ def run_schema_context_selector(
                 ],
                 temperature=0,
                 max_tokens=settings.schema_context_selector_max_tokens,
+                timeout_seconds=resolved_timeout_seconds,
                 response_format=_json_response_format_for_connection(
                     llm_connection,
                     settings,

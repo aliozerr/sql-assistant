@@ -14,6 +14,7 @@ import {
 import { FormEvent, useEffect, useState } from "react";
 import type { KeyboardEvent } from "react";
 
+import { FormError } from "./FormError";
 import { ApiError, login, register, resendEmailVerification, verifyEmail } from "./lib/api";
 import { getPasswordRequirements, isPasswordPolicySatisfied } from "./lib/passwordPolicy";
 import type { AuthMode, AuthSession, WorkspaceInvitationPublic } from "./types";
@@ -323,7 +324,7 @@ LIMIT  5;`}</pre>
                 </div>
               ) : null}
 
-              {invitationError ? <p className="form-error">{invitationError}</p> : null}
+              {invitationError ? <FormError>{invitationError}</FormError> : null}
 
               {sessionExpired && mode === "login" && !invitationError ? (
                 <div className="auth-session-notice" role="status">
@@ -396,7 +397,7 @@ LIMIT  5;`}</pre>
                   </div>
                 ) : null}
 
-                {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
+                {errorMessage ? <FormError>{errorMessage}</FormError> : null}
 
                 <button
                   className="primary-button"
@@ -544,7 +545,7 @@ function EmailVerificationForm({
           />
         </label>
 
-        {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
+        {errorMessage ? <FormError>{errorMessage}</FormError> : null}
 
         <button
           className="primary-button"

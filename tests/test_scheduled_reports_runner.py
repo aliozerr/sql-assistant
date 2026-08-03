@@ -9,11 +9,18 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+import sql_assistant.maintenance.scheduled_reports as scheduled_reports
+import sql_assistant.platform.reporting.saved_report_service as saved_report_service
 from sql_assistant.auth.service import create_user
 from sql_assistant.core.config import Settings
 from sql_assistant.db.base import Base
 from sql_assistant.maintenance.scheduled_reports import run_due_report_schedules
-from sql_assistant.platform.metadata.database_connection_service import create_database_connection
+from sql_assistant.platform.metadata.database_connection_service import (
+    create_database_connection,
+    grant_connection_access,
+    revoke_connection_access,
+    set_connection_access_restricted,
+)
 from sql_assistant.platform.models import (
     DataAccessPolicyRule,
     DataAccessPolicyRuleType,
@@ -29,7 +36,10 @@ from sql_assistant.platform.models import (
     WorkspaceRole,
 )
 from sql_assistant.platform.reporting.report_schedule_service import create_report_schedule
-from sql_assistant.platform.reporting.saved_report_service import create_saved_report
+from sql_assistant.platform.reporting.saved_report_service import (
+    SavedReportRunResult,
+    create_saved_report,
+)
 from sql_assistant.platform.workspace.service import create_workspace
 
 NOW = datetime(2026, 6, 17, 8, 30, tzinfo=UTC)
@@ -248,6 +258,44 @@ def test_run_due_schedules_skips_paused_and_future(
     assert mailbox.sends == []
 
 
+def test_run_due_schedules_does_not_retry_claimed_slot_after_delivery_error(
+    session: Session,
+    settings: Settings,
+    tmp_path: Path,
+) -> None:
+    connection = _connection(session, settings, tmp_path / "reports.sqlite")
+    _schedule_for(
+        session,
+        connection,
+        name="Total sales",
+        sql="SELECT SUM(amount) AS total FROM sales",
+        recipients=["a@example.com"],
+    )
+    session.commit()
+    delivery_attempts: list[str] = []
+
+    def fail_delivery(*_args: object, **_kwargs: object) -> int:
+        delivery_attempts.append("attempted")
+        raise RuntimeError("SMTP unavailable")
+
+    first_results = run_due_report_schedules(
+        session,
+        settings,
+        now=RUN_AT,
+        send_digest=fail_delivery,
+    )
+    second_results = run_due_report_schedules(
+        session,
+        settings,
+        now=RUN_AT,
+        send_digest=fail_delivery,
+    )
+
+    assert first_results[0].status is ScheduleRunStatus.ERROR
+    assert second_results == []
+    assert delivery_attempts == ["attempted"]
+
+
 def test_run_due_schedules_denies_member_digest_after_rule_added(
     session: Session, settings: Settings, tmp_path: Path
 ) -> None:
@@ -329,3 +377,169 @@ def test_run_due_schedules_fails_closed_without_resolvable_creator(
     assert len(results) == 1
     assert results[0].status is ScheduleRunStatus.ERROR
     assert mailbox.sends == []
+
+
+def test_run_due_schedules_blocks_revoked_member_before_query_or_delivery(
+    session: Session,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A removed schedule creator cannot use a formerly open connection."""
+
+    connection = _connection(session, settings, tmp_path / "reports.sqlite")
+    member = _add_member(session, connection, "member@example.com")
+    _schedule_for(
+        session,
+        connection,
+        name="Member total",
+        sql="SELECT SUM(amount) AS total FROM sales",
+        recipients=["a@example.com"],
+        creator=member,
+    )
+    membership = (
+        session.query(WorkspaceMember)
+        .filter_by(workspace_id=connection.workspace_id, user_id=member.id)
+        .one()
+    )
+    session.delete(membership)
+    session.commit()
+
+    query_executions: list[object] = []
+    monkeypatch.setattr(
+        saved_report_service,
+        "execute_readonly_query",
+        lambda *args, **kwargs: query_executions.append((args, kwargs)),
+    )
+
+    mailbox = _FakeMailbox()
+    results = run_due_report_schedules(session, settings, now=RUN_AT, send_digest=mailbox)
+
+    assert results[0].status is ScheduleRunStatus.ERROR
+    assert results[0].error == "The scheduled report is no longer authorized."
+    assert query_executions == []
+    assert mailbox.sends == []
+
+
+def test_run_due_schedules_blocks_inactive_actor_before_query_or_delivery(
+    session: Session,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Suspending a schedule creator revokes its background execution rights."""
+
+    connection = _connection(session, settings, tmp_path / "reports.sqlite")
+    member = _add_member(session, connection, "member@example.com")
+    _schedule_for(
+        session,
+        connection,
+        name="Member total",
+        sql="SELECT SUM(amount) AS total FROM sales",
+        recipients=["a@example.com"],
+        creator=member,
+    )
+    member.is_active = False
+    session.commit()
+
+    query_executions: list[object] = []
+    monkeypatch.setattr(
+        saved_report_service,
+        "execute_readonly_query",
+        lambda *args, **kwargs: query_executions.append((args, kwargs)),
+    )
+
+    mailbox = _FakeMailbox()
+    results = run_due_report_schedules(session, settings, now=RUN_AT, send_digest=mailbox)
+
+    assert results[0].status is ScheduleRunStatus.ERROR
+    assert results[0].error == "The scheduled report is no longer authorized."
+    assert query_executions == []
+    assert mailbox.sends == []
+
+
+def test_run_due_schedules_blocks_revoked_connection_access_before_delivery(
+    session: Session,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Removing a member grant prevents a previously authorized schedule run."""
+
+    connection = _connection(session, settings, tmp_path / "reports.sqlite")
+    member = _add_member(session, connection, "member@example.com")
+    workspace = session.get(Workspace, connection.workspace_id)
+    assert workspace is not None
+    set_connection_access_restricted(session, connection, access_restricted=True)
+    grant_connection_access(
+        session,
+        workspace=workspace,
+        connection=connection,
+        member_user_id=member.id,
+    )
+    _schedule_for(
+        session,
+        connection,
+        name="Member total",
+        sql="SELECT SUM(amount) AS total FROM sales",
+        recipients=["a@example.com"],
+        creator=member,
+    )
+    revoke_connection_access(session, connection=connection, member_user_id=member.id)
+    session.commit()
+
+    query_executions: list[object] = []
+    monkeypatch.setattr(
+        saved_report_service,
+        "execute_readonly_query",
+        lambda *args, **kwargs: query_executions.append((args, kwargs)),
+    )
+
+    mailbox = _FakeMailbox()
+    results = run_due_report_schedules(session, settings, now=RUN_AT, send_digest=mailbox)
+
+    assert results[0].status is ScheduleRunStatus.ERROR
+    assert results[0].error == "The scheduled report is no longer authorized."
+    assert query_executions == []
+    assert mailbox.sends == []
+
+
+def test_run_due_schedules_allows_currently_authorized_actor(
+    session: Session,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An active workspace member with connection access still receives delivery."""
+
+    connection = _connection(session, settings, tmp_path / "reports.sqlite")
+    member = _add_member(session, connection, "member@example.com")
+    _schedule_for(
+        session,
+        connection,
+        name="Member total",
+        sql="SELECT SUM(amount) AS total FROM sales",
+        recipients=["a@example.com"],
+        creator=member,
+    )
+    session.commit()
+
+    executed_by: list[object] = []
+
+    def fake_run_saved_report(*args: object, **kwargs: object) -> SavedReportRunResult:
+        executed_by.append(kwargs["acting_user"])
+        return SavedReportRunResult(
+            columns=["total"],
+            rows=[{"total": 60}],
+            row_count=1,
+            duration_ms=1,
+        )
+
+    monkeypatch.setattr(scheduled_reports, "run_saved_report", fake_run_saved_report)
+
+    mailbox = _FakeMailbox()
+    results = run_due_report_schedules(session, settings, now=RUN_AT, send_digest=mailbox)
+
+    assert results[0].status is ScheduleRunStatus.SUCCESS
+    assert executed_by == [member]
+    assert len(mailbox.sends) == 1

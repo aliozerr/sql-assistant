@@ -15,10 +15,11 @@ from sql_assistant.platform.query.answer_rendering import (
     render_language_directive,
 )
 from sql_assistant.platform.query.prompt_context import sanitize_prompt_rows
+from sql_assistant.platform.query.prompt_security import harden_system_prompt
 from sql_assistant.platform.query.query_execution_service import ReadOnlyQueryExecutionResult
 from sql_assistant.prompts import PromptName, render_prompt
 
-ANSWER_SYNTHESIS_SYSTEM_PROMPT = (
+ANSWER_SYNTHESIS_SYSTEM_PROMPT = harden_system_prompt(
     "Answer concisely using only the provided SQL result and execution metadata. "
     "Output only the final answer in the user's language. Do not include any "
     "reasoning, planning, step-by-step thinking, English meta-commentary, or "

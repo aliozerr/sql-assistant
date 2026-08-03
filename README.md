@@ -268,6 +268,7 @@ rest). The deeper LLM/pipeline tuning knobs are documented in the sub-sections a
 | `DATABASE_URL` | `postgresql+psycopg://postgres:postgres@localhost:5433/sql_assistant` | Connection string. Matches the Docker Compose Postgres out of the box. |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `10` / `20` | Connection pool. Keep `replicas × (pool + overflow)` under Postgres `max_connections`. |
 | `USER_DB_POOL_SIZE` / `USER_DB_MAX_OVERFLOW` / `USER_DB_ENGINE_CACHE_SIZE` | `5` / `5` / `32` | Pools for the **user** databases (many can be cached at once, so keep each small). |
+| `SQLITE_DATA_DIRECTORY` | _(blank)_ | Confinement root for file-backed `sqlite` user connections; every SQLite path must resolve inside it (`:memory:` is always allowed). Blank is accepted only for local/development/test `APP_ENV` — any other environment rejects file-backed SQLite connections until it is set. |
 
 **Auth & sessions**
 
@@ -332,6 +333,8 @@ when you standardize on fast providers.
 | `LLM_REQUEST_SEED` | `7` | Reproducible generation for providers that honor `seed` |
 | `LLM_REQUEST_TOP_P` | `1.0` | Sampling nucleus (with `temperature=0`) |
 | `OPENAI_COMPATIBLE_JSON_MODE_ENABLED` | `false` | Send `response_format=json` to OpenAI-compatible providers (some reject it) |
+| `LLM_PROVIDER_ALLOWED_HOSTS` | `[]` | Exact custom-provider hostnames allowed outside local/test. Production custom endpoints fail closed until listed. |
+| `LLM_PROVIDER_ALLOW_PRIVATE_NETWORKS` | `false` | Permit an allowlisted private/loopback custom provider in production. Keep disabled unless the deployment intentionally reaches an internal model server. |
 
 ### Embeddings & retrieval (query memory)
 
@@ -379,6 +382,20 @@ and question text lives only in fields that already store it elsewhere. Under KV
 owner can turn the flag off from workspace settings; the platform then records no further signals for
 that workspace at all. Aggregate counts (last 30 days) are exposed to platform admins on the console
 overview so they can see whether telemetry is arriving without ever accessing tenant data.
+
+### Workspace LLM data sharing (default off)
+
+Each workspace has three owner-controlled LLM data-sharing switches, all defaulting to `false`:
+
+- **Schema sample values** permits sampled database cell values in schema prompts. Schema, table, and
+  column metadata still reaches the SQL-generation model because it is required to write SQL.
+- **Query result rows** permits bounded current result rows and prior-result context in answer, judge,
+  and visualization model stages.
+- **Query-memory embeddings** permits prior questions, approved SQL, and explanations to be sent to
+  embedding providers and the selected LLM provider for retrieval and prompt context.
+
+Members and admins can see the current settings and disclosures, but only the workspace owner can
+change them.
 
 ## API reference
 
@@ -447,6 +464,7 @@ GET/POST     /workspaces/{id}/dashboards · PATCH/DELETE …/{dashboard_id}
 
 ```bash
 uv run sql-assistant-prune-audit-logs [--retention-days N]   # audit retention
+uv run sql-assistant-prune-chat-history [--retention-days N] # delete inactive chats and result rows
 uv run sql-assistant-cleanup-invitations                     # expire stale invitations
 uv run sql-assistant-run-scheduled-reports                   # email due report digests (cron, every 15 min)
 uv run sql-assistant-backfill-query-memory                   # backfill embeddings
@@ -475,14 +493,20 @@ A built-in harness measures how well a connected model turns questions into SQL,
   peak memory) so you can see whether the generated SQL is as optimal as the reference.
 - **Reports** — `sql-assistant-benchmark-report` runs one or more models and writes, per model, a
   Markdown proof report (gold vs. model SQL and results, failures first), a per-case CSV, a full JSONL
-  trace, and a multi-model comparison table.
+  trace, and a `.manifest.json` provenance file. It reports case and attempt accuracy (with a 95% CI),
+  and rejects comparisons whose dataset, schema, prompt, memory, or generation manifests differ.
+- **Memory mode** — `--memory-mode isolated` is the default for clean comparisons. Use
+  `--memory-mode workspace` only when you intentionally want to measure workspace query-memory help.
 
 ```bash
-uv run sql-assistant-benchmark-report \
+SOURCE_REVISION=<commit-sha> uv run sql-assistant-benchmark-report \
   --workspace-id <WS> --database-connection-id <DB> \
   --llm-connection-id <MODEL_A> --llm-connection-id <MODEL_B> \
   --dataset pagila --repeats 1 --report-dir benchmark_reports
 ```
+
+Set `SOURCE_REVISION` to the source commit SHA for every benchmark run; it is recorded in the manifest
+and makes later comparisons reproducible.
 
 Methodology and how to extend the datasets are in
 [`docs/text2sql_evaluation.md`](docs/text2sql_evaluation.md); a worked report with charts is in

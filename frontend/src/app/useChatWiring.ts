@@ -58,6 +58,10 @@ export function useChatWiring(options: UseChatWiringOptions) {
   } = options;
 
   const selectedChatSessionIdRef = useRef<string | null>(null);
+  // Abort controllers for in-flight chat streams, keyed by chat session id, so a
+  // workspace switch, a delete of the streaming session, or logout can tear the
+  // request down instead of leaving it running and writing into state.
+  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
   const [selectedChatSession, setSelectedChatSession] = useState<ChatSession | null>(null);
   const [chatSessionTitle, setChatSessionTitle] = useState("");
@@ -139,6 +143,32 @@ export function useChatWiring(options: UseChatWiringOptions) {
   function isCurrentChatSession(workspaceId: string, chatSessionId: string): boolean {
     return isCurrentWorkspace(workspaceId) && selectedChatSessionIdRef.current === chatSessionId;
   }
+
+  // Abort the in-flight stream for one chat session (if any) and forget its
+  // controller. Late chunks from the aborted request are ignored downstream.
+  function abortChatStream(chatSessionId: string): void {
+    const controller = abortControllersRef.current.get(chatSessionId);
+    if (controller !== undefined) {
+      controller.abort();
+      abortControllersRef.current.delete(chatSessionId);
+    }
+  }
+
+  // Abort every in-flight stream — used on a workspace switch and on unmount
+  // (logout), where no session survives to keep streaming into.
+  function abortAllChatStreams(): void {
+    abortControllersRef.current.forEach((controller) => controller.abort());
+    abortControllersRef.current.clear();
+  }
+
+  // Logout unmounts the dashboard; tear down any streams still running so they
+  // stop writing into state after the user has signed out.
+  useEffect(() => {
+    return () => {
+      abortAllChatStreams();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function updateCurrentChatConnectionSelection(partial: Partial<ChatConnectionSelection>): void {
     const chatSessionId = selectedChatSession?.id;
@@ -312,25 +342,36 @@ export function useChatWiring(options: UseChatWiringOptions) {
     if (selectedWorkspace === null) {
       return;
     }
+    const workspaceAtSubmit = selectedWorkspace;
 
     setChatSessionError(null);
     setIsCreatingChatSession(true);
 
     try {
       const session = await withAuthenticatedSession((token) =>
-        createChatSession(token, selectedWorkspace.id, chatSessionTitle.trim() || null),
+        createChatSession(token, workspaceAtSubmit.id, chatSessionTitle.trim() || null),
       );
+      // A slow create from a workspace the user has since left must not seed its
+      // session into (and select it within) the newly selected workspace.
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
       setChatSessions((currentSessions) => [session, ...currentSessions]);
       setSelectedChatSession(session);
       setChatMessages([]);
       setChatSessionTitle("");
-      await refreshAuditLogs(selectedWorkspace);
+      await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
       setChatSessionError(
         error instanceof ApiError ? error.message : "Could not create chat session.",
       );
     } finally {
-      setIsCreatingChatSession(false);
+      if (isCurrentWorkspace(workspaceAtSubmit.id)) {
+        setIsCreatingChatSession(false);
+      }
     }
   }
 
@@ -348,14 +389,23 @@ export function useChatWiring(options: UseChatWiringOptions) {
     if (!confirmed) {
       return;
     }
+    const workspaceAtSubmit = selectedWorkspace;
 
     setChatSessionError(null);
     setDeletingChatSessionIds((currentIds) => [...currentIds, chatSession.id]);
 
     try {
       await withAuthenticatedSession((token) =>
-        deleteChatSession(token, selectedWorkspace.id, chatSession.id),
+        deleteChatSession(token, workspaceAtSubmit.id, chatSession.id),
       );
+      // If the user switched workspace while the delete was in flight, applying
+      // this session-list edit would corrupt the new workspace's list.
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
+      // The deleted session may still be streaming a reply; abort it so it stops
+      // writing into state for a chat that no longer exists.
+      abortChatStream(chatSession.id);
       setChatSessions((currentSessions) => {
         const nextSessions = currentSessions.filter((session) => session.id !== chatSession.id);
         setSelectedChatSession((currentSession) =>
@@ -381,8 +431,11 @@ export function useChatWiring(options: UseChatWiringOptions) {
         delete next[chatSession.id];
         return next;
       });
-      await refreshAuditLogs(selectedWorkspace);
+      await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
+      if (!isCurrentWorkspace(workspaceAtSubmit.id)) {
+        return;
+      }
       setChatSessionError(
         error instanceof ApiError ? error.message : "Could not delete chat session.",
       );
@@ -407,23 +460,35 @@ export function useChatWiring(options: UseChatWiringOptions) {
     if (!confirmed) {
       return;
     }
+    const workspaceAtSubmit = selectedWorkspace;
+    const chatSessionAtSubmit = selectedChatSession;
 
     setChatMessageError(null);
     setIsClearingChatMessages(true);
 
     try {
       await withAuthenticatedSession((token) =>
-        clearChatMessages(token, selectedWorkspace.id, selectedChatSession.id),
+        clearChatMessages(token, workspaceAtSubmit.id, chatSessionAtSubmit.id),
       );
+      // Only clear the view if the same chat is still open; otherwise a slow
+      // clear would wipe whatever chat the user has since switched to.
+      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        return;
+      }
       setChatMessages([]);
       setChatMessageDraft("");
-      await refreshAuditLogs(selectedWorkspace);
+      await refreshAuditLogs(workspaceAtSubmit);
     } catch (error) {
+      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        return;
+      }
       setChatMessageError(
         error instanceof ApiError ? error.message : "Could not clear chat messages.",
       );
     } finally {
-      setIsClearingChatMessages(false);
+      if (isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+        setIsClearingChatMessages(false);
+      }
     }
   }
 
@@ -446,6 +511,11 @@ export function useChatWiring(options: UseChatWiringOptions) {
     const workspaceAtSubmit = selectedWorkspace;
     const chatSessionAtSubmit = selectedChatSession;
     const chatSessionIdAtSubmit = chatSessionAtSubmit.id;
+    // One controller per submit; registering it lets a workspace switch, a
+    // delete of this session, or logout abort this specific stream.
+    const abortController = new AbortController();
+    abortChatStream(chatSessionIdAtSubmit);
+    abortControllersRef.current.set(chatSessionIdAtSubmit, abortController);
 
     setChatMessageError(null);
     // Register this chat as in-flight (phase null until the first event). Other
@@ -467,15 +537,20 @@ export function useChatWiring(options: UseChatWiringOptions) {
             database_connection_id: selectedChatDatabaseConnection.id,
           },
           (phase) => {
+            // A late phase from an aborted stream must never revive state.
+            if (abortController.signal.aborted) {
+              return;
+            }
             setChatThinkingPhaseBySession((current) =>
               chatSessionIdAtSubmit in current
                 ? { ...current, [chatSessionIdAtSubmit]: phase }
                 : current,
             );
           },
+          abortController.signal,
         ),
       );
-      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+      if (abortController.signal.aborted || !isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
         return;
       }
       setChatMessages((currentMessages) => [
@@ -490,13 +565,20 @@ export function useChatWiring(options: UseChatWiringOptions) {
         await refreshQueryMemoryCandidates(workspaceAtSubmit);
       }
     } catch (error) {
-      if (!isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
+      // An aborted stream (workspace switch, session delete, logout) is an
+      // intentional teardown, not a failure — drop it without surfacing an error.
+      if (abortController.signal.aborted || !isCurrentChatSession(workspaceAtSubmit.id, chatSessionAtSubmit.id)) {
         return;
       }
       setChatMessageError(
         error instanceof ApiError ? error.message : "Could not ask the assistant.",
       );
     } finally {
+      // Drop the controller only if a newer submit for this session has not
+      // already replaced it.
+      if (abortControllersRef.current.get(chatSessionIdAtSubmit) === abortController) {
+        abortControllersRef.current.delete(chatSessionIdAtSubmit);
+      }
       setChatThinkingPhaseBySession((current) => {
         if (!(chatSessionIdAtSubmit in current)) {
           return current;
@@ -614,16 +696,22 @@ export function useChatWiring(options: UseChatWiringOptions) {
   }
 
   function resetForWorkspaceChange(): void {
+    // Tear down every in-flight stream first: they belong to the workspace being
+    // left and must not write into the incoming workspace's state.
+    abortAllChatStreams();
+    setChatThinkingPhaseBySession({});
     setChatSessions([]);
     setSelectedChatSession(null);
     setChatSessionTitle("");
     setChatSessionError(null);
     setIsLoadingChatSessions(false);
+    setIsCreatingChatSession(false);
     setDeletingChatSessionIds([]);
     setChatMessages([]);
     setChatMessageDraft("");
     setChatMessageError(null);
     setIsLoadingChatMessages(false);
+    setIsClearingChatMessages(false);
     setFeedbackingChatMessageIds([]);
     setChatConnectionSelectionBySession({});
   }

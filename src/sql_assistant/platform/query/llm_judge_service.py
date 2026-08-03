@@ -15,6 +15,7 @@ from sql_assistant.llm.providers import (
 )
 from sql_assistant.platform.models import LLMProviderConnection
 from sql_assistant.platform.query.prompt_context import sanitize_prompt_rows
+from sql_assistant.platform.query.prompt_security import harden_system_prompt
 from sql_assistant.prompts import PromptName, render_prompt
 
 ALLOWED_LLM_JUDGE_STATUSES = {"not_run", "passed", "warning", "failed", "error"}
@@ -24,7 +25,7 @@ ALLOWED_LLM_JUDGE_RECOMMENDED_ACTIONS = {
     "needs_review",
     "reject_candidate",
 }
-LLM_JUDGE_SYSTEM_PROMPT = "Return only the requested JSON object."
+LLM_JUDGE_SYSTEM_PROMPT = harden_system_prompt("Return only the requested JSON object.")
 DEFAULT_LLM_JUDGE_RESULT_ROW_LIMIT = 10
 MAX_LLM_JUDGE_ISSUES = 5
 MAX_LLM_JUDGE_ISSUE_LENGTH = 180
@@ -74,6 +75,8 @@ def run_llm_judge(
     context: LLMJudgeContext,
     llm_connection: LLMProviderConnection,
     settings: Settings,
+    allow_result_data: bool = True,
+    timeout_seconds: float | None = None,
     send_llm_chat: LLMJudgeChatSender = send_chat_request,
 ) -> LLMJudgeResult:
     """Run the optional LLM judge without raising provider or parser failures."""
@@ -87,6 +90,33 @@ def run_llm_judge(
             memory_usage_alignment="not_applicable",
             issues=[],
             summary="LLM judge is disabled.",
+            recommended_action="needs_review",
+        )
+    if not allow_result_data:
+        return LLMJudgeResult(
+            status="not_run",
+            score=0.0,
+            question_sql_alignment="not_applicable",
+            result_answer_alignment="not_applicable",
+            memory_usage_alignment="not_applicable",
+            issues=[],
+            summary="LLM judge skipped because result sharing is disabled.",
+            recommended_action="needs_review",
+        )
+    resolved_timeout_seconds = (
+        settings.llm_judge_timeout_seconds
+        if timeout_seconds is None
+        else timeout_seconds
+    )
+    if resolved_timeout_seconds <= 0:
+        return LLMJudgeResult(
+            status="not_run",
+            score=0.0,
+            question_sql_alignment="not_applicable",
+            result_answer_alignment="not_applicable",
+            memory_usage_alignment="not_applicable",
+            issues=[],
+            summary="LLM judge skipped because its pipeline time budget expired.",
             recommended_action="needs_review",
         )
 
@@ -107,6 +137,7 @@ def run_llm_judge(
                 temperature=0,
                 response_format="json",
                 max_tokens=settings.llm_judge_max_tokens,
+                timeout_seconds=resolved_timeout_seconds,
             ),
         )
     except LLMClientError as error:

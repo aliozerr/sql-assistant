@@ -5,14 +5,17 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from sql_assistant.core.config import Settings
-from sql_assistant.platform.governance.data_access_policy_service import (
-    DataAccessPolicyDecision,
-    evaluate_data_access_policy,
-)
+from sql_assistant.platform.governance.data_access_policy_service import DataAccessPolicyDecision
 from sql_assistant.platform.metadata.schema_snapshot_service import (
     load_database_schema_snapshot_or_live,
 )
 from sql_assistant.platform.models import DatabaseConnection, User, Workspace
+from sql_assistant.platform.query.governed_query_service import (
+    GovernedQueryPolicyError,
+    GovernedQuerySafetyError,
+    GovernedQueryValidationError,
+    execute_governed_readonly_query,
+)
 from sql_assistant.platform.query.query_execution_service import (
     ReadOnlyQueryExecutionError,
     ReadOnlyQueryExecutionResult,
@@ -23,12 +26,8 @@ from sql_assistant.platform.query.query_pipeline_service import (
     MAX_QUERY_ROW_LIMIT,
     hash_sql,
 )
-from sql_assistant.platform.query.query_safety_service import (
-    QuerySafetyCheckResult,
-    evaluate_generated_sql_safety,
-)
+from sql_assistant.platform.query.query_safety_service import QuerySafetyCheckResult
 from sql_assistant.platform.query.query_sql_analysis import get_sqlglot_dialect
-from sql_assistant.sql.validator import validate_readonly_sql
 
 
 class ChatSqlRerunError(RuntimeError):
@@ -110,51 +109,34 @@ def rerun_edited_sql(
 
     dialect = get_sqlglot_dialect(database_connection.provider_type)
 
-    validation = validate_readonly_sql(sql, dialect=dialect)
-    if not validation.is_valid:
-        raise ChatSqlRerunValidationError(
-            "; ".join(validation.errors) or "The edited SQL failed read-only validation."
-        )
-
     schema, schema_hash = load_database_schema_snapshot_or_live(
         session, workspace, database_connection, settings
     )
-    query_safety = evaluate_generated_sql_safety(
-        sql=sql,
-        dialect=dialect,
-        schema=schema,
-        validation_passed=True,
-    )
-    if query_safety.status == "failed":
-        raise ChatSqlRerunValidationError(
-            "The edited SQL failed the deterministic safety check."
-        )
-
-    data_access_policy = evaluate_data_access_policy(
-        session,
-        user=user,
-        workspace=workspace,
-        database_connection=database_connection,
-        sql=sql,
-        dialect=dialect,
-        schema=schema,
-    )
-    if data_access_policy.is_denied:
-        raise ChatSqlRerunPolicyDeniedError(
-            " ".join(data_access_policy.violations)
-            or "The edited SQL is blocked by the workspace data access policy.",
-            data_access_policy,
-        )
-
     try:
-        execution = execute_readonly_query(
-            database_connection,
-            settings,
-            sql,
+        governed_result = execute_governed_readonly_query(
+            session,
+            user=user,
+            workspace=workspace,
+            database_connection=database_connection,
+            settings=settings,
+            sql=sql,
             dialect=dialect,
+            schema=schema,
             row_limit=row_limit,
             timeout_seconds=settings.query_execution_timeout_seconds,
+            execute_query=execute_readonly_query,
         )
+    except GovernedQueryValidationError as error:
+        raise ChatSqlRerunValidationError(
+            str(error) or "The edited SQL failed read-only validation."
+        ) from error
+    except GovernedQuerySafetyError as error:
+        raise ChatSqlRerunValidationError(str(error)) from error
+    except GovernedQueryPolicyError as error:
+        raise ChatSqlRerunPolicyDeniedError(
+            str(error),
+            error.decision,
+        ) from error
     except ReadOnlyQueryExecutionError as error:
         raise ChatSqlRerunExecutionError(
             "The edited SQL could not be executed against the database."
@@ -164,9 +146,9 @@ def rerun_edited_sql(
         sql=sql,
         sql_hash=hash_sql(sql),
         dialect=dialect,
-        query_safety=query_safety,
-        data_access_policy=data_access_policy,
-        execution=execution,
+        query_safety=governed_result.query_safety,
+        data_access_policy=governed_result.data_access_policy,
+        execution=governed_result.execution,
         row_limit=row_limit,
         schema_hash=schema_hash,
     )

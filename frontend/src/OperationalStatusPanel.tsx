@@ -1,3 +1,4 @@
+import { FormError } from "./FormError";
 import type { MaintenanceRunStatus, WorkspaceOperationalStatus } from "./types";
 
 type OperationalStatusPanelProps = {
@@ -23,7 +24,7 @@ export function OperationalStatusPanel({
         <span>{isLoading ? "Loading" : `${maintenanceRuns.length} runs`}</span>
       </div>
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <FormError>{error}</FormError> : null}
       {error === null && maintenanceRuns.length === 0 ? (
         <p className="empty-state">
           No workspace-scoped maintenance jobs recorded yet. Chat, LLM, and SQL

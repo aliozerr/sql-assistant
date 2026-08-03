@@ -5,6 +5,9 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sql_assistant.platform.metadata.database_connection_service import (
+    revoke_all_connection_access_for_member,
+)
 from sql_assistant.platform.models import User, Workspace, WorkspaceMember, WorkspaceRole
 from sql_assistant.platform.workspace.session_service import require_workspace_role
 
@@ -76,7 +79,12 @@ def remove_workspace_member(
     workspace: Workspace,
     membership_id: UUID,
 ) -> WorkspaceMember:
-    """Remove a non-owner member when the actor owns the workspace."""
+    """Remove a non-owner member when the actor owns the workspace.
+
+    The member's database connection access grants are revoked with the
+    membership, so re-inviting the same user later does not silently restore
+    access to restricted connections.
+    """
 
     require_workspace_role(session, actor, workspace, WorkspaceRole.OWNER)
     membership = get_workspace_member(session, workspace=workspace, membership_id=membership_id)
@@ -85,6 +93,11 @@ def remove_workspace_member(
     if membership.role == WorkspaceRole.OWNER:
         raise WorkspaceOwnerMutationError("Workspace owners cannot be removed here.")
 
+    revoke_all_connection_access_for_member(
+        session,
+        workspace_id=membership.workspace_id,
+        user_id=membership.user_id,
+    )
     session.delete(membership)
     session.flush()
     return membership

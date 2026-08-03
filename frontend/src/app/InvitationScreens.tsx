@@ -1,5 +1,6 @@
 import { ArrowRight, LogOut, Moon, Sun } from "lucide-react";
 
+import { FormError } from "../FormError";
 import type { WorkspaceInvitationPublic } from "../types";
 import type { ThemeMode } from "./deps";
 
@@ -43,7 +44,7 @@ export function InvitationErrorScreen({
             </span>
           </div>
         ) : null}
-        <p className="form-error">{invitationError}</p>
+        <FormError>{invitationError}</FormError>
         <button className="primary-button" onClick={onDismiss} type="button">
           Continue to dashboard
           <ArrowRight size={18} />
@@ -94,10 +95,10 @@ export function InvitationAccountMismatch({
             {new Date(invitation.expires_at).toLocaleString()}
           </span>
         </div>
-        <p className="form-error">
+        <FormError>
           {invitationError ??
             `This invitation is for ${invitation.email}, but you are signed in as ${currentEmail}.`}
-        </p>
+        </FormError>
         <button className="primary-button" onClick={onLogout} type="button">
           Sign out and continue
           <LogOut size={18} />

@@ -25,6 +25,7 @@ import {
   toPlatformUsageSeries,
 } from "../../lib/platformAdmin";
 import type { PlatformOverview } from "../../types";
+import { FormError } from "../../FormError";
 
 // Series identity is fixed by slot (never cycled): calls use series 1, and
 // errors use series 6 (the red status slot) since a failure count is a status.
@@ -55,7 +56,7 @@ export function PlatformOverviewPanel({
 
   return (
     <section className="platform-overview" aria-label="Platform overview">
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <FormError>{error}</FormError> : null}
 
       <div className="platform-stat-grid" aria-label="Platform totals">
         <StatTile label="Total users" value={formatCount(totals?.user_count, locale)} />

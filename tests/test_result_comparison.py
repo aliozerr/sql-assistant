@@ -19,11 +19,22 @@ def test_unordered_match_ignores_row_order() -> None:
     assert compare_results(expected, actual).passed
 
 
-def test_column_names_and_order_are_ignored() -> None:
+def test_declared_column_aliases_allow_equivalent_labels_and_reordering() -> None:
     expected = [{"country": "TR", "revenue": 120}]
     # Different column names and a different column order, same values.
     actual = [{"revenue": 120, "nation": "TR"}]
-    assert compare_results(expected, actual).passed
+    assert compare_results(
+        expected,
+        actual,
+        column_aliases={"country": ["nation"]},
+    ).passed
+
+
+def test_swapped_semantic_fields_do_not_match_by_value_bag() -> None:
+    expected = [{"customer": "Alice", "city": "Paris"}]
+    actual = [{"customer": "Paris", "city": "Alice"}]
+
+    assert not compare_results(expected, actual).passed
 
 
 def test_subset_mode_tolerates_extra_helper_columns() -> None:
@@ -57,7 +68,11 @@ def test_numeric_strings_compare_by_value() -> None:
     # they must still compare equal by value, not character-for-character.
     expected = [{"pct": "1.14061331338818249813"}]
     actual = [{"percentage": "1.14"}]
-    assert compare_results(expected, actual).passed
+    assert compare_results(
+        expected,
+        actual,
+        column_aliases={"pct": ["percentage"]},
+    ).passed
     # A numeric string also equals the same number.
     assert compare_results([{"v": 5}], [{"v": "5"}]).passed
 

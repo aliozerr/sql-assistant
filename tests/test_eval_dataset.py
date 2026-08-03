@@ -5,6 +5,7 @@ import pytest
 from sql_assistant.evaluation.dataset import (
     DatasetError,
     Difficulty,
+    ExpectedOutcome,
     Text2SqlCase,
     _parse_case,
     load_text2sql_dataset,
@@ -103,6 +104,39 @@ def test_parse_case_defaults_mode_and_order() -> None:
     assert case.comparison_mode is ComparisonMode.SUBSET
     assert case.ordered is False
     assert case.tags == ()
+    assert case.expected_outcome is ExpectedOutcome.SQL
+    assert case.column_aliases == {}
+
+
+def test_parse_case_reads_expected_outcome() -> None:
+    case = _parse_case(
+        {
+            "id": "clarify",
+            "difficulty": "medium",
+            "question": "Who is best?",
+            "canonical_sql": "SELECT 1",
+            "expected_outcome": "clarification",
+        }
+    )
+
+    assert case.expected_outcome is ExpectedOutcome.CLARIFICATION
+
+
+def test_parse_case_reads_explicit_column_aliases() -> None:
+    case = _parse_case(
+        {
+            "id": "aliases",
+            "difficulty": "easy",
+            "question": "Revenue by nation",
+            "canonical_sql": "SELECT country, revenue FROM totals",
+            "column_aliases": {"country": ["nation"], "revenue": ["total_revenue"]},
+        }
+    )
+
+    assert case.column_aliases == {
+        "country": ("nation",),
+        "revenue": ("total_revenue",),
+    }
 
 
 def test_parse_case_defaults_categories_and_expects_empty() -> None:

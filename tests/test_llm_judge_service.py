@@ -136,12 +136,49 @@ def test_run_llm_judge_calls_provider_and_parses_response() -> None:
     assert len(seen_requests) == 1
     assert seen_requests[0].response_format == "json"
     assert seen_requests[0].max_tokens == 700
+    assert seen_requests[0].timeout_seconds == 20.0
     assert '"sample_row_limit": 1' in seen_requests[0].messages[1].content
     assert result.usage == LLMUsageMetadata(
         input_tokens=41,
         output_tokens=19,
         total_tokens=60,
     )
+
+
+def test_run_llm_judge_skips_provider_when_result_sharing_is_disabled() -> None:
+    calls: list[LLMChatRequest] = []
+
+    result = run_llm_judge(
+        context=judge_context(),
+        llm_connection=llm_connection(),
+        settings=Settings(llm_judge_enabled=True),
+        allow_result_data=False,
+        send_llm_chat=lambda _connection, _settings, request: (
+            calls.append(request) or LLMChatResult(content="{}")
+        ),
+    )
+
+    assert result.status == "not_run"
+    assert result.summary == "LLM judge skipped because result sharing is disabled."
+    assert calls == []
+
+
+def test_run_llm_judge_skips_provider_when_pipeline_budget_is_exhausted() -> None:
+    calls: list[LLMChatRequest] = []
+
+    result = run_llm_judge(
+        context=judge_context(),
+        llm_connection=llm_connection(),
+        settings=Settings(llm_judge_enabled=True),
+        timeout_seconds=0,
+        send_llm_chat=lambda _connection, _settings, request: (
+            calls.append(request) or LLMChatResult(content="{}")
+        ),
+    )
+
+    assert result.status == "not_run"
+    assert "time budget expired" in result.summary
+    assert calls == []
 
 
 def test_run_llm_judge_converts_provider_failure_to_error_metadata() -> None:

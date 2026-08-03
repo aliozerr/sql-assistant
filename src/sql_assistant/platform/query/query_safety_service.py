@@ -20,6 +20,7 @@ from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseTableMetadata,
     qualified_table_name,
 )
+from sql_assistant.sql.validator import unsafe_sourceless_functions
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,17 @@ def _schema_reference_warnings(
     reference that matches exactly one schema still resolves; one that matches
     several is reported as ambiguous instead of silently passing.
     """
+
+    # A statement with no table reference has nothing for the checks below to
+    # analyse, so it would otherwise pass this gate by default. Reuse the
+    # validator's rule and fail closed instead: a table-less statement is only
+    # safe when every function it calls is known-safe.
+    sourceless_functions = unsafe_sourceless_functions(expression)
+    if sourceless_functions:
+        return [
+            "Query reads no known table and calls unrecognized function(s): "
+            f"{', '.join(sourceless_functions)}"
+        ]
 
     tables_by_key = {qualified_table_name(table).lower(): table for table in schema.tables}
     keys_by_table_name: dict[str, list[str]] = {}

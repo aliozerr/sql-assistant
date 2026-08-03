@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
@@ -28,6 +29,7 @@ from sql_assistant.evaluation.dataset import (
 from sql_assistant.evaluation.text2sql_runner import (
     DEFAULT_REPEATS,
     CaseResult,
+    EvaluationMemoryMode,
     EvaluationResults,
     run_text2sql_evaluation,
 )
@@ -66,6 +68,26 @@ def _rate(items: Iterable[bool]) -> float:
     return round(sum(1 for value in materialised if value) / len(materialised), 4)
 
 
+def _wilson_interval(successes: int, total: int) -> list[float]:
+    """Return a rounded 95% Wilson interval for attempt-level accuracy."""
+
+    if total <= 0:
+        return [0.0, 0.0]
+    z = 1.96
+    proportion = successes / total
+    denominator = 1 + (z * z / total)
+    center = (proportion + (z * z / (2 * total))) / denominator
+    margin = (
+        z
+        * math.sqrt(
+            (proportion * (1 - proportion) / total)
+            + (z * z / (4 * total * total))
+        )
+        / denominator
+    )
+    return [round(max(0.0, center - margin), 4), round(min(1.0, center + margin), 4)]
+
+
 def _tier_stats(cases: Sequence[CaseResult]) -> dict[str, object]:
     latencies = [attempt.latency_ms for case in cases for attempt in case.attempts]
     token_values = [
@@ -93,10 +115,16 @@ def build_text2sql_report(results: EvaluationResults) -> dict[str, object]:
         outcome_counts[attempt.outcome.value] = outcome_counts.get(attempt.outcome.value, 0) + 1
 
     accuracy = _rate(case.passed for case in cases)
+    attempt_accuracy = _rate(attempt.passed for attempt in all_attempts)
+    unstable_case_rate = _rate(0 < case.pass_rate < 1 for case in cases)
+    passed_attempts = sum(1 for attempt in all_attempts if attempt.passed)
     summary: dict[str, object] = {
         "total_cases": len(cases),
         "repeats": results.repeats,
         "execution_accuracy": accuracy,
+        "attempt_accuracy": attempt_accuracy,
+        "attempt_accuracy_ci95": _wilson_interval(passed_attempts, len(all_attempts)),
+        "unstable_case_rate": unstable_case_rate,
         "mean_pass_rate": _mean([case.pass_rate for case in cases]) or 0.0,
         "median_latency_ms": int(median(latencies)) if latencies else None,
         "p95_latency_ms": _percentile(latencies, 0.95),
@@ -140,6 +168,17 @@ def build_text2sql_report(results: EvaluationResults) -> dict[str, object]:
         "dialect": results.dialect,
         "provider_type": results.provider_type,
         "model": results.model,
+        "memory_mode": results.memory_mode,
+        "manifest": {
+            "dataset_hash": results.dataset_hash,
+            "dataset_schema_hash": results.dataset_schema_hash,
+            "database_schema_hash": results.database_schema_hash,
+            "memory_corpus_hash": results.memory_corpus_hash,
+            "prompt_hash": results.prompt_hash,
+            "source_revision": results.source_revision,
+            "started_at": results.started_at,
+            "generation_config": results.generation_config,
+        },
         "status": "succeeded" if accuracy >= PASS_THRESHOLD else "warning",
         "summary": summary,
         "by_difficulty": by_difficulty,
@@ -158,6 +197,7 @@ def run_text2sql_benchmark(
     repeats: int = DEFAULT_REPEATS,
     limit: int | None = None,
     dataset_file: str = DEFAULT_DATASET_FILE,
+    memory_mode: EvaluationMemoryMode = EvaluationMemoryMode.ISOLATED,
     on_progress: Callable[[int, int, CaseResult], None] | None = None,
 ) -> dict[str, object]:
     """Run the benchmark against a workspace's connections and return a report.
@@ -185,6 +225,7 @@ def run_text2sql_benchmark(
         repeats=repeats,
         limit=limit,
         on_progress=on_progress,
+        memory_mode=memory_mode,
     )
     report = build_text2sql_report(results)
     session.rollback()
@@ -279,6 +320,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--name", default="Text-to-SQL benchmark")
     parser.add_argument(
+        "--memory-mode",
+        choices=[mode.value for mode in EvaluationMemoryMode],
+        default=EvaluationMemoryMode.ISOLATED.value,
+        help="Use an isolated prompt by default; opt into workspace query memory explicitly.",
+    )
+    parser.add_argument(
         "--store", action="store_true", help="Persist the report as an evaluation run."
     )
     args = parser.parse_args(argv)
@@ -306,6 +353,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             repeats=args.repeats,
             limit=args.limit,
             dataset_file=dataset_file,
+            memory_mode=EvaluationMemoryMode(args.memory_mode),
             on_progress=_print_progress,
         )
         if args.store:

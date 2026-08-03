@@ -13,7 +13,11 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.metadata.database_metadata_service import DatabaseSchemaMetadata
+from sql_assistant.platform.metadata.database_metadata_service import (
+    DatabaseColumnMetadata,
+    DatabaseSchemaMetadata,
+    DatabaseTableMetadata,
+)
 from sql_assistant.platform.models import AuditLog, ChatMessage
 from sql_assistant.platform.query.chat_sql_rerun_service import resolve_rerun_row_limit
 from sql_assistant.platform.query.query_execution_service import ReadOnlyQueryExecutionResult
@@ -189,7 +193,28 @@ def stub_rerun_schema_and_execution(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         "sql_assistant.platform.metadata.schema_snapshot_service.try_discover_database_schema",
-        lambda *_args, **_kwargs: (DatabaseSchemaMetadata(tables=[]), None),
+        lambda *_args, **_kwargs: (
+            DatabaseSchemaMetadata(
+                tables=[
+                    DatabaseTableMetadata(
+                        name="orders",
+                        columns=[
+                            DatabaseColumnMetadata(
+                                name="country",
+                                data_type="text",
+                                is_nullable=False,
+                            ),
+                            DatabaseColumnMetadata(
+                                name="revenue",
+                                data_type="numeric",
+                                is_nullable=False,
+                            ),
+                        ],
+                    )
+                ]
+            ),
+            None,
+        ),
     )
     monkeypatch.setattr(
         "sql_assistant.platform.query.chat_sql_rerun_service.execute_readonly_query",
@@ -257,6 +282,39 @@ def test_rerun_sql_rejects_multiple_statements(
 
     assert response.status_code == 400
     assert "Exactly one SQL statement is allowed." in response.json()["detail"]
+
+
+def test_rerun_sql_rejects_unknown_table_before_execution(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    context = create_answered_assistant_message(client, token, monkeypatch)
+    execution_calls: list[str] = []
+
+    monkeypatch.setattr(
+        "sql_assistant.platform.metadata.schema_snapshot_service.try_discover_database_schema",
+        lambda *_args, **_kwargs: (DatabaseSchemaMetadata(tables=[]), None),
+    )
+
+    def track_execution(*_args: object, **_kwargs: object) -> object:
+        execution_calls.append("executed")
+        raise AssertionError("unknown-schema SQL must not execute")
+
+    monkeypatch.setattr(
+        "sql_assistant.platform.query.chat_sql_rerun_service.execute_readonly_query",
+        track_execution,
+    )
+
+    response = client.post(
+        rerun_url(context),
+        json={"sql": "SELECT * FROM unknown_orders"},
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Unknown table referenced: unknown_orders"
+    assert execution_calls == []
 
 
 def test_rerun_sql_rejects_other_users_session(

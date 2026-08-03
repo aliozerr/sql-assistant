@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { getAuditLogStatus } from "../../AuditLogList";
+import { FormError } from "../../FormError";
 import {
   describePlatformRange,
   platformHasNextPage,
@@ -137,7 +138,7 @@ export function PlatformAuditPanel({ model }: { model: PlatformAdminModel }) {
         </div>
       </form>
 
-      {auditError ? <p className="form-error">{auditError}</p> : null}
+      {auditError ? <FormError>{auditError}</FormError> : null}
 
       {events.length === 0 ? (
         <article className="audit-card">

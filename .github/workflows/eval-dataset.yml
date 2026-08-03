@@ -17,6 +17,12 @@ on:
     paths:
       - "src/sql_assistant/evaluation/**"
       - "tests/test_eval_*.py"
+      - "tests/test_result_comparison.py"
+      - "tests/test_text2sql_*.py"
+      - "tests/test_llm_judge_evaluation.py"
+      - "tests/test_query_memory_evaluation.py"
+      - "tests/test_benchmark_evaluation.py"
+      - "tests/test_evaluation_run_service.py"
       - ".github/workflows/eval-dataset.yml"
       - "pyproject.toml"
       - "uv.lock"
@@ -38,5 +44,17 @@ jobs:
       - name: Lint golden dataset (static rules — parse, read-only, categories, difficulty)
         run: uv run sql-assistant-lint-dataset --dataset pagila_golden
 
-      - name: Run evaluation unit tests
-        run: uv run pytest tests/test_eval_dataset.py tests/test_eval_dataset_lint.py tests/test_eval_difficulty.py
+      - name: Run deterministic evaluation, scorer, report, and fixture benchmark tests
+        run: >-
+          uv run pytest
+          tests/test_eval_dataset.py
+          tests/test_eval_dataset_lint.py
+          tests/test_eval_difficulty.py
+          tests/test_result_comparison.py
+          tests/test_text2sql_runner.py
+          tests/test_text2sql_report.py
+          tests/test_text2sql_benchmark.py
+          tests/test_llm_judge_evaluation.py
+          tests/test_query_memory_evaluation.py
+          tests/test_benchmark_evaluation.py
+          tests/test_evaluation_run_service.py

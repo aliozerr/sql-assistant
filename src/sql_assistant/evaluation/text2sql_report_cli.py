@@ -21,6 +21,7 @@ from sql_assistant.core.config import get_settings
 from sql_assistant.db.session import get_session_factory
 from sql_assistant.evaluation.dataset import load_text2sql_dataset
 from sql_assistant.evaluation.text2sql_report import (
+    build_evaluation_manifest,
     render_csv_report,
     render_markdown_report,
     render_model_comparison,
@@ -28,6 +29,7 @@ from sql_assistant.evaluation.text2sql_report import (
 from sql_assistant.evaluation.text2sql_runner import (
     DEFAULT_REPEATS,
     CaseResult,
+    EvaluationMemoryMode,
     EvaluationResults,
     run_text2sql_evaluation,
 )
@@ -56,9 +58,14 @@ def write_reports(runs: Sequence[EvaluationResults], *, report_dir: Path) -> lis
         stem = f"{_slug(run.model or 'model')}_{_slug(run.dataset_schema)}"
         markdown_path = report_dir / f"{stem}.md"
         csv_path = report_dir / f"{stem}.csv"
+        manifest_path = report_dir / f"{stem}.manifest.json"
         markdown_path.write_text(render_markdown_report(run), encoding="utf-8")
         csv_path.write_text(render_csv_report(run), encoding="utf-8")
-        written += [markdown_path, csv_path]
+        manifest_path.write_text(
+            json.dumps(build_evaluation_manifest(run), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        written += [markdown_path, csv_path, manifest_path]
     if len(runs) > 1:
         comparison_path = report_dir / f"comparison_{_slug(runs[0].dataset_schema)}.md"
         comparison_path.write_text(render_model_comparison(runs), encoding="utf-8")
@@ -95,6 +102,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--repeats", type=int, default=DEFAULT_REPEATS)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--report-dir", type=Path, default=Path("benchmark_reports"))
+    parser.add_argument(
+        "--memory-mode",
+        choices=[mode.value for mode in EvaluationMemoryMode],
+        default=EvaluationMemoryMode.ISOLATED.value,
+        help="Use an isolated prompt by default; opt into workspace query memory explicitly.",
+    )
     args = parser.parse_args(argv)
     dataset_file = (
         args.dataset if args.dataset.endswith(".json") else f"{args.dataset}_text2sql.json"
@@ -137,6 +150,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         limit=args.limit,
                         on_progress=_print_progress(model),
                         on_trace=_write_trace,
+                        memory_mode=EvaluationMemoryMode(args.memory_mode),
                     )
                 )
             # Drop the run's uncommitted usage events before the next model.

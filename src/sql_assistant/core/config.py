@@ -21,6 +21,7 @@ class Settings(BaseSettings):
 
     app_name: str = "SQL Assistant"
     app_env: str = "local"
+    source_revision: str | None = None
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     reload: bool = True
@@ -50,6 +51,12 @@ class Settings(BaseSettings):
     user_db_pool_timeout_seconds: int = Field(default=30, ge=1)
     user_db_pool_recycle_seconds: int = Field(default=900, ge=1)
     user_db_engine_cache_size: int = Field(default=32, ge=1)
+    # A hosted `sqlite` connection names a file on the API host, so without a
+    # confinement root a workspace admin could point one at any server-readable
+    # file. When set, every file-backed SQLite connection must resolve inside
+    # this directory. Leave blank only in local/test environments: any other
+    # APP_ENV rejects file-backed SQLite connections until it is configured.
+    sqlite_data_directory: str | None = None
     jwt_secret_key: str = "change-me-before-use"
     fernet_key: str = "change-me-before-use"
     # Retired Fernet keys retained only so secrets encrypted under them can still
@@ -73,6 +80,7 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_use_tls: bool = True
     audit_log_retention_days: int = 180
+    chat_history_retention_days: int = Field(default=90, ge=1)
     embedding_provider_type: EmbeddingProviderType | None = None
     embedding_api_key: str | None = None
     embedding_base_url: str | None = None
@@ -116,6 +124,13 @@ class Settings(BaseSettings):
     # (long) read budget so a provider that won't even connect fails fast
     # instead of pinning a worker for the whole read timeout.
     llm_connect_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Custom provider endpoints are unrestricted in local/test environments. In
+    # production, every custom hostname must be explicitly allowlisted so a
+    # workspace owner cannot turn the API into an internal-network proxy.
+    llm_provider_allowed_hosts: list[str] = []
+    # Private/loopback custom provider targets are disabled in production unless
+    # the operator explicitly opts in (for example, to reach an internal Ollama).
+    llm_provider_allow_private_networks: bool = False
     # Transient LLM transport failures (ConnectError, connect timeout, 5xx, 429)
     # are retried with exponential backoff so a brief provider/network blip does
     # not surface as a failed answer. 0 disables retries. Read timeouts (a slow
@@ -124,6 +139,7 @@ class Settings(BaseSettings):
     llm_retry_backoff_seconds: float = Field(default=0.4, ge=0, le=10)
     schema_context_selector_llm_enabled: bool = False
     schema_context_selector_max_tokens: int = Field(default=300, gt=0)
+    schema_context_selector_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
     # During schema discovery, sample a few example values for low-cardinality
     # columns so the model knows real domains (a flag is 0/1, not 'yes'). Turn off
     # for databases where even categorical column values must not reach the model.
@@ -131,6 +147,7 @@ class Settings(BaseSettings):
     llm_judge_enabled: bool = False
     llm_judge_max_result_rows: int = Field(default=10, ge=0)
     llm_judge_max_tokens: int = Field(default=700, gt=0)
+    llm_judge_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
     visualization_planner_enabled: bool = False
     visualization_planner_llm_enabled: bool = True
     visualization_planner_max_result_rows: int = Field(default=5, ge=0)

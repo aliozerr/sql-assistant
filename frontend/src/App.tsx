@@ -28,6 +28,7 @@ import {
 } from "./dashboardConfig";
 import { AuditLogList } from "./AuditLogList";
 import { ChatSessionShell } from "./ChatSessionShell";
+import { FormError } from "./FormError";
 import { DocsSection } from "./DocsSection";
 import { MemoryReviewPanel } from "./MemoryReviewPanel";
 import { OperationalStatusPanel } from "./OperationalStatusPanel";
@@ -463,7 +464,7 @@ function Dashboard({
             <AccessNotice message="Workspace admin access is required to review audit logs." />
           ) : (
             <>
-              {auditLogError ? <p className="form-error">{auditLogError}</p> : null}
+              {auditLogError ? <FormError>{auditLogError}</FormError> : null}
 
               <AuditLogList isLoading={isLoadingAuditLogs} logs={auditLogs} />
             </>
@@ -516,8 +517,9 @@ function Dashboard({
 
         {activeSection === "dashboards" && selectedWorkspace ? (
           <SavedReportDashboardsPanel
-            accessToken={authState.accessToken}
+            isCurrentWorkspace={isCurrentWorkspace}
             responseLanguage={selectedWorkspace.response_language}
+            withAuthenticatedSession={withAuthenticatedSession}
             workspaceId={selectedWorkspace.id}
           />
         ) : null}
@@ -526,7 +528,7 @@ function Dashboard({
 
         {activeSection === "chat" ? (
           <>
-            {chat.chatSessionError ? <p className="form-error">{chat.chatSessionError}</p> : null}
+            {chat.chatSessionError ? <FormError>{chat.chatSessionError}</FormError> : null}
             <ChatSessionShell
               canCreateSession={selectedWorkspace !== null}
               chatMessageDraft={chat.chatMessageDraft}

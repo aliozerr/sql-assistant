@@ -15,6 +15,7 @@ from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.session import get_db_session
 from sql_assistant.platform.metadata.llm_provider_service import (
     DuplicateLLMProviderConnectionNameError,
+    LLMProviderCredentialReplacementRequiredError,
     UnsupportedLLMProviderBaseURLError,
     create_llm_provider_connection,
     delete_llm_provider_connection,
@@ -113,7 +114,6 @@ def create_llm_provider_connection_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
-
     create_audit_log(
         session,
         event_type="llm_provider_connection.created",
@@ -209,6 +209,11 @@ def update_llm_provider_connection_endpoint(
             detail="An LLM provider connection with this name already exists.",
         ) from error
     except UnsupportedLLMProviderBaseURLError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+    except LLMProviderCredentialReplacementRequiredError as error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),

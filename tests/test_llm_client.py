@@ -88,6 +88,45 @@ def test_send_chat_request_posts_openai_payload_and_extracts_content(
     assert '"model":"gpt-4.1"' in str(seen_request["body"])
 
 
+def test_send_chat_request_revalidates_legacy_custom_provider_url(
+    session: Session,
+) -> None:
+    local_settings = Settings(fernet_key="f" * 32)
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    connection = create_llm_provider_connection(
+        session,
+        workspace=workspace,
+        settings=local_settings,
+        name="Compatible",
+        provider_type=LLMProviderType.OPENAI_COMPATIBLE,
+        api_key="sk-test-secret",
+        base_url="https://proxy.example.test/v1",
+        default_model="custom-model",
+    )
+    production_settings = Settings(
+        app_env="production",
+        jwt_secret_key="j" * 32,
+        fernet_key="f" * 32,
+        reload=False,
+        enable_docs=False,
+        frontend_base_url="https://app.example.test",
+        cors_allowed_origins=["https://app.example.test"],
+        cors_allowed_origin_regex=None,
+        database_url="postgresql+psycopg://sql:secret@db.example.test/platform",
+    )
+
+    with pytest.raises(LLMClientError, match="LLM_PROVIDER_ALLOWED_HOSTS"):
+        send_chat_request(
+            connection,
+            production_settings,
+            LLMChatRequest(
+                model="custom-model",
+                messages=[LLMMessage(role="user", content="Write SQL")],
+            ),
+        )
+
+
 def test_send_chat_request_derives_openai_total_tokens_when_missing(
     session: Session,
     settings: Settings,

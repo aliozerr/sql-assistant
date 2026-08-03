@@ -125,6 +125,7 @@ def test_run_sql_pipeline_skeleton_generates_and_validates_sql(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.llm_result_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -252,7 +253,9 @@ def test_run_sql_pipeline_skeleton_answers_deterministically_without_second_llm_
         connection.execute(
             text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT NOT NULL)")
         )
-        connection.execute(text("INSERT INTO orders (country) VALUES ('TR'), ('US')"))
+        connection.execute(
+            text("INSERT INTO orders (country) VALUES ('TR'), ('US')")
+        )
 
     user = create_user(session, email="det@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Det Analytics")
@@ -665,6 +668,7 @@ def test_run_sql_pipeline_skeleton_records_visualization_when_answer_fails(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.llm_result_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -749,6 +753,8 @@ def test_run_sql_pipeline_skeleton_records_sql_and_answer_usage_events(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.llm_result_sharing_enabled = True
+    workspace.query_memory_embedding_sharing_enabled = True
     chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
     llm_connection = create_llm_provider_connection(
         session,
@@ -867,6 +873,8 @@ def test_run_sql_pipeline_skeleton_records_optional_llm_usage_events(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.llm_result_sharing_enabled = True
+    workspace.query_memory_embedding_sharing_enabled = True
     chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
     llm_connection = create_llm_provider_connection(
         session,
@@ -1159,6 +1167,7 @@ def test_run_sql_pipeline_skeleton_records_failed_sql_generation_usage_events(
 
     user = create_user(session, email="failure@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Failure Analytics")
+    workspace.query_memory_embedding_sharing_enabled = True
     chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
     llm_connection = create_llm_provider_connection(
         session,
@@ -1223,6 +1232,8 @@ def test_run_sql_pipeline_skeleton_records_llm_judge_metadata_when_enabled(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.llm_result_sharing_enabled = True
+    workspace.query_memory_embedding_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -1324,6 +1335,7 @@ def test_run_sql_pipeline_skeleton_records_visualization_metadata_when_enabled(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.llm_result_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -1419,6 +1431,7 @@ def test_run_sql_pipeline_skeleton_keeps_answer_when_llm_judge_fails(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.llm_result_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -1579,6 +1592,8 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.llm_result_sharing_enabled = True
+    workspace.query_memory_embedding_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -1600,7 +1615,20 @@ def test_run_sql_pipeline_skeleton_includes_approved_memory_context(
         session,
         workspace,
         database_connection,
-        schema=DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+        schema=DatabaseSchemaMetadata(
+            tables=[
+                DatabaseTableMetadata(
+                    name="orders",
+                    columns=[
+                        DatabaseColumnMetadata(
+                            name="country",
+                            data_type="TEXT",
+                            is_nullable=True,
+                        )
+                    ],
+                )
+            ]
+        ),
     )
     chat_session = create_chat_session(session, user, workspace, "Revenue")
     user_message = create_chat_message(
@@ -1748,6 +1776,8 @@ def test_run_sql_pipeline_skeleton_records_skipped_embedding_when_no_memory_exis
 
     user = create_user(session, email="no-memory@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="No Memory Analytics")
+    workspace.llm_result_sharing_enabled = True
+    workspace.query_memory_embedding_sharing_enabled = True
     chat_session = create_chat_session(session, workspace=workspace, user=user, title="Metrics")
     llm_connection = create_llm_provider_connection(
         session,
@@ -1831,6 +1861,7 @@ def test_run_sql_pipeline_skeleton_excludes_schema_mismatch_memory_from_prompt(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.query_memory_embedding_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -1852,7 +1883,20 @@ def test_run_sql_pipeline_skeleton_excludes_schema_mismatch_memory_from_prompt(
         session,
         workspace,
         database_connection,
-        schema=DatabaseSchemaMetadata(tables=[DatabaseTableMetadata(name="orders")]),
+        schema=DatabaseSchemaMetadata(
+            tables=[
+                DatabaseTableMetadata(
+                    name="orders",
+                    columns=[
+                        DatabaseColumnMetadata(
+                            name="country",
+                            data_type="TEXT",
+                            is_nullable=True,
+                        )
+                    ],
+                )
+            ]
+        ),
     )
     chat_session = create_chat_session(session, user, workspace, "Revenue")
     user_message = create_chat_message(
@@ -1960,6 +2004,7 @@ def test_run_sql_pipeline_skeleton_keeps_running_when_memory_retrieval_fails(
 
     user = create_user(session, email="ada@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    workspace.query_memory_embedding_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -2196,6 +2241,7 @@ def test_run_sql_pipeline_retries_once_for_unknown_schema_reference(
 
     user = create_user(session, email="retry@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Retry Analytics")
+    workspace.llm_result_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -2323,6 +2369,7 @@ def test_run_sql_pipeline_repairs_execution_error_once(
 
     user = create_user(session, email="repair@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Repair Analytics")
+    workspace.llm_result_sharing_enabled = True
     llm_connection = create_llm_provider_connection(
         session,
         workspace=workspace,
@@ -3028,6 +3075,21 @@ def test_schema_context_selector_can_drive_llm_selected_prompt_context(
         ]
     )
 
+    seen_requests: list[LLMChatRequest] = []
+
+    def send_selector_chat(
+        _connection: LLMProviderConnection,
+        _settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        seen_requests.append(request)
+        return LLMChatResult(
+            content=(
+                '{"table_names":["orders","payments"],"routine_names":[],'
+                '"confidence":0.91,"reason":"Orders and payments are needed."}'
+            )
+        )
+
     selector_result = query_pipeline_service.run_schema_context_selector(
         question="show order payments",
         database_connection=database_connection,
@@ -3035,12 +3097,8 @@ def test_schema_context_selector_can_drive_llm_selected_prompt_context(
         routines=None,
         llm_connection=llm_connection,
         settings=settings,
-        send_llm_chat=lambda *_args: LLMChatResult(
-            content=(
-                '{"table_names":["orders","payments"],"routine_names":[],'
-                '"confidence":0.91,"reason":"Orders and payments are needed."}'
-            )
-        ),
+        timeout_seconds=3.5,
+        send_llm_chat=send_selector_chat,
     )
     context = query_pipeline_service.build_schema_prompt_context(
         schema,
@@ -3049,6 +3107,7 @@ def test_schema_context_selector_can_drive_llm_selected_prompt_context(
     )
 
     assert selector_result.status == "used"
+    assert seen_requests[0].timeout_seconds == 3.5
     assert context.metadata["mode"] == "llm_selected"
     assert context.metadata["selected_tables"] == ["orders", "payments"]
 
@@ -3374,7 +3433,12 @@ def _build_policy_pipeline_env(
         connection.execute(
             text("CREATE TABLE orders (id INTEGER PRIMARY KEY, country TEXT NOT NULL)")
         )
-        connection.execute(text("INSERT INTO orders (country) VALUES ('TR'), ('US')"))
+        connection.execute(
+            text(
+                "INSERT INTO orders (country) VALUES "
+                "('POLICY_SAMPLE_DO_NOT_SEND'), ('SAFE_OTHER')"
+            )
+        )
 
     owner = create_user(session, email="policy-owner@example.com", password="Correct-password1!")
     member = create_user(
@@ -3442,6 +3506,37 @@ def test_pipeline_policy_denies_member_before_execution(
 ) -> None:
     settings = Settings(fernet_key="test-fernet-key", visualization_planner_enabled=False)
     env = _build_policy_pipeline_env(session, tmp_path, settings)
+    chat_session = create_chat_session(
+        session,
+        env["member"],  # type: ignore[arg-type]
+        env["workspace"],  # type: ignore[arg-type]
+        "Policy conversation",
+    )
+    prior_message = create_chat_message(
+        session,
+        env["member"],  # type: ignore[arg-type]
+        env["workspace"],  # type: ignore[arg-type]
+        chat_session,
+        "PREVIOUS_POLICY_SECRET",
+        role=ChatMessageRole.ASSISTANT,
+        metadata={
+            "sql_generation": {"sql_hash": "old"},
+            "sql_execution": {
+                "columns": ["country"],
+                "rows": [{"country": "PREVIOUS_RESULT_SECRET"}],
+                "row_count": 1,
+            },
+        },
+    )
+    captured_prompts: list[str] = []
+
+    def capture_prompt(
+        connection: LLMProviderConnection,
+        request_settings: Settings,
+        request: LLMChatRequest,
+    ) -> LLMChatResult:
+        captured_prompts.append("\n".join(message.content for message in request.messages))
+        return _policy_fake_send_chat(connection, request_settings, request)
 
     def forbid_execution(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("execution must never run for a policy-denied statement")
@@ -3455,7 +3550,9 @@ def test_pipeline_policy_denies_member_before_execution(
         settings=settings,
         platform_session=session,
         user=env["member"],
-        send_llm_chat=_policy_fake_send_chat,
+        chat_session=chat_session,
+        conversation_messages=[prior_message],
+        send_llm_chat=capture_prompt,
     )
 
     assert result.metadata["query_pipeline_status"] == "policy_denied"
@@ -3466,6 +3563,16 @@ def test_pipeline_policy_denies_member_before_execution(
     assert policy_metadata["rule_count"] == 1
     assert any("orders.country" in violation for violation in policy_metadata["violations"])
     assert "data access policy" in result.assistant_content
+    assert "POLICY_SAMPLE_DO_NOT_SEND" not in captured_prompts[0]
+    assert "PREVIOUS_POLICY_SECRET" not in captured_prompts[0]
+    assert "PREVIOUS_RESULT_SECRET" not in captured_prompts[0]
+    assert result.metadata["data_access_prompt_projection"] == {
+        "status": "filtered",
+        "rule_count": 1,
+        "removed_table_count": 0,
+        "removed_column_count": 1,
+        "related_context_restricted": True,
+    }
     # The policy denial is captured as a product-improvement signal too, so we
     # can track policy pressure without touching schema names.
     from sql_assistant.platform.models import ProductSignal, ProductSignalType
@@ -3545,6 +3652,7 @@ def test_referential_followup_prompt_contains_previous_result_values(
 
     user = create_user(session, email="ref@example.com", password="Correct-password1!")
     workspace = create_workspace(session, owner=user, name="Ref Analytics")
+    workspace.llm_result_sharing_enabled = True
     assert workspace.response_language == ResponseLanguage.AUTO
     chat_session = create_chat_session(session, workspace=workspace, user=user, title="Ref")
     llm_connection = create_llm_provider_connection(

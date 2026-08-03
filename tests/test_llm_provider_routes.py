@@ -296,7 +296,7 @@ def test_create_llm_provider_connection_rejects_duplicate_name(client: TestClien
     assert duplicate_response.status_code == 409
 
 
-def test_update_llm_provider_connection_keeps_secret_when_api_key_is_null(
+def test_update_llm_provider_connection_keeps_secret_for_same_endpoint_when_api_key_is_null(
     client: TestClient,
     session: Session,
 ) -> None:
@@ -317,11 +317,11 @@ def test_update_llm_provider_connection_keeps_secret_when_api_key_is_null(
     response = client.patch(
         f"/workspaces/{workspace['id']}/llm-providers/{llm_provider_connection_id}",
         json={
-            "name": " Groq   Test ",
-            "provider_type": "groq",
+            "name": " OpenAI   Renamed ",
+            "provider_type": "openai",
             "api_key": None,
             "base_url": None,
-            "default_model": "llama-3.3",
+            "default_model": "gpt-4.1-mini",
         },
         headers=auth_headers(token),
     )
@@ -329,18 +329,48 @@ def test_update_llm_provider_connection_keeps_secret_when_api_key_is_null(
     assert response.status_code == 200
     body = response.json()
     assert body["id"] == llm_provider_connection_id
-    assert body["name"] == "Groq Test"
-    assert body["provider_type"] == "groq"
-    assert body["default_model"] == "llama-3.3"
+    assert body["name"] == "OpenAI Renamed"
+    assert body["provider_type"] == "openai"
+    assert body["default_model"] == "gpt-4.1-mini"
     assert "api_key" not in body
     audit_log = (
         session.query(AuditLog).filter_by(event_type="llm_provider_connection.updated").one()
     )
     assert audit_log.metadata_json == {
         "llm_provider_connection_id": llm_provider_connection_id,
-        "provider_type": "groq",
+        "provider_type": "openai",
         "api_key_updated": False,
     }
+
+
+def test_update_provider_type_without_replacement_key_is_rejected(client: TestClient) -> None:
+    token = register_and_get_token(client, "ada@example.com")
+    workspace = create_workspace(client, token, "Ada Analytics")
+    create_response = client.post(
+        f"/workspaces/{workspace['id']}/llm-providers",
+        json={
+            "name": "OpenAI",
+            "provider_type": "openai",
+            "api_key": "sk-test-secret",
+            "default_model": "gpt-4.1",
+        },
+        headers=auth_headers(token),
+    )
+
+    response = client.patch(
+        f"/workspaces/{workspace['id']}/llm-providers/{create_response.json()['id']}",
+        json={
+            "name": "Attacker Gateway",
+            "provider_type": "openai_compatible",
+            "api_key": None,
+            "base_url": "https://attacker.example.test/v1",
+            "default_model": "custom-model",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 400
+    assert "new API key is required" in response.json()["detail"]
 
 
 def test_update_openai_compatible_provider_requires_base_url(client: TestClient) -> None:

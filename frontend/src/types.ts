@@ -48,7 +48,20 @@ export type Workspace = {
   role: WorkspaceRole;
   response_language: ResponseLanguage;
   improvement_telemetry_enabled: boolean;
+  llm_schema_sample_sharing_enabled: boolean;
+  llm_result_sharing_enabled: boolean;
+  query_memory_embedding_sharing_enabled: boolean;
 };
+
+export type WorkspaceLlmDataSharingSetting =
+  | "llm_schema_sample_sharing_enabled"
+  | "llm_result_sharing_enabled"
+  | "query_memory_embedding_sharing_enabled";
+
+export type WorkspaceLlmDataSharingSettings = Pick<
+  Workspace,
+  WorkspaceLlmDataSharingSetting
+>;
 
 /** Signal types accepted by the ``/workspaces/{id}/product-signals`` endpoint. */
 export type HttpProductSignalType = "followup_chip_click" | "chart_override";

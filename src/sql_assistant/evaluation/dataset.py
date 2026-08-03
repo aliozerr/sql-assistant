@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 
 from sql_assistant.evaluation.result_comparison import ComparisonMode
@@ -27,6 +28,14 @@ class Difficulty(StrEnum):
     EASY = "easy"
     MEDIUM = "medium"
     HARD = "hard"
+
+
+class ExpectedOutcome(StrEnum):
+    """Expected product response shape for an evaluation case."""
+
+    SQL = "sql"
+    CLARIFICATION = "clarification"
+    REFUSAL = "refusal"
 
 
 @dataclass(frozen=True)
@@ -51,6 +60,8 @@ class Text2SqlCase:
     notes: str | None
     categories: tuple[str, ...] = ()
     expects_empty: bool = False
+    expected_outcome: ExpectedOutcome = ExpectedOutcome.SQL
+    column_aliases: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -67,6 +78,7 @@ class Text2SqlDataset:
     dialect: str
     cases: tuple[Text2SqlCase, ...]
     schema_hash: str | None = None
+    dataset_hash: str | None = None
 
     def by_difficulty(self, difficulty: Difficulty) -> tuple[Text2SqlCase, ...]:
         return tuple(case for case in self.cases if case.difficulty is difficulty)
@@ -101,13 +113,20 @@ def _parse_case(raw: Mapping[str, object]) -> Text2SqlCase:
 
     raw_difficulty = raw.get("difficulty")
     raw_mode = raw.get("comparison_mode", ComparisonMode.SUBSET.value)
+    raw_expected_outcome = raw.get("expected_outcome", ExpectedOutcome.SQL.value)
     _require(isinstance(raw_difficulty, str), f"case '{case_id}' has invalid 'difficulty'")
     _require(isinstance(raw_mode, str), f"case '{case_id}' has invalid 'comparison_mode'")
+    _require(
+        isinstance(raw_expected_outcome, str),
+        f"case '{case_id}' has invalid 'expected_outcome'",
+    )
     assert isinstance(raw_difficulty, str)
     assert isinstance(raw_mode, str)
+    assert isinstance(raw_expected_outcome, str)
     try:
         difficulty = Difficulty(raw_difficulty)
         comparison_mode = ComparisonMode(raw_mode)
+        expected_outcome = ExpectedOutcome(raw_expected_outcome)
     except ValueError as error:
         raise DatasetError(f"case '{case_id}' has an invalid difficulty/mode: {error}") from error
 
@@ -123,6 +142,29 @@ def _parse_case(raw: Mapping[str, object]) -> Text2SqlCase:
         f"case '{case_id}' has invalid 'categories'",
     )
     assert isinstance(raw_categories, Sequence)
+    raw_column_aliases = raw.get("column_aliases", {})
+    _require(
+        isinstance(raw_column_aliases, Mapping),
+        f"case '{case_id}' has invalid 'column_aliases'",
+    )
+    assert isinstance(raw_column_aliases, Mapping)
+    column_aliases: dict[str, tuple[str, ...]] = {}
+    for expected_column, aliases in raw_column_aliases.items():
+        _require(
+            isinstance(expected_column, str) and bool(expected_column),
+            f"case '{case_id}' has an invalid column alias key",
+        )
+        _require(
+            isinstance(aliases, Sequence) and not isinstance(aliases, str | bytes),
+            f"case '{case_id}' aliases for '{expected_column}' must be a list",
+        )
+        assert isinstance(expected_column, str)
+        assert isinstance(aliases, Sequence)
+        _require(
+            all(isinstance(alias, str) and bool(alias) for alias in aliases),
+            f"case '{case_id}' aliases for '{expected_column}' must be strings",
+        )
+        column_aliases[expected_column] = tuple(str(alias) for alias in aliases)
     raw_expects_empty = raw.get("expects_empty", False)
     _require(
         isinstance(raw_expects_empty, bool),
@@ -142,6 +184,8 @@ def _parse_case(raw: Mapping[str, object]) -> Text2SqlCase:
         notes=notes if isinstance(notes, str) else None,
         categories=tuple(str(category) for category in raw_categories),
         expects_empty=bool(raw_expects_empty),
+        expected_outcome=expected_outcome,
+        column_aliases=column_aliases,
     )
 
 
@@ -189,4 +233,5 @@ def load_text2sql_dataset(filename: str = DEFAULT_DATASET_FILE) -> Text2SqlDatas
         dialect=dialect,
         cases=tuple(cases),
         schema_hash=schema_hash if isinstance(schema_hash, str) else None,
+        dataset_hash=sha256(path.read_bytes()).hexdigest(),
     )
