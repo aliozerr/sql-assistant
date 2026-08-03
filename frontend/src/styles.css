@@ -2084,6 +2084,23 @@ h3 {
   padding-right: 4px;
 }
 
+/* One block per database schema; the label only appears when a connection
+   actually spans more than the default schema. */
+.schema-group {
+  display: grid;
+  gap: 10px;
+}
+
+.schema-group-label {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .schema-list details,
 .routine-list > div {
   border: 1px solid var(--border);
@@ -5085,6 +5102,13 @@ h3 {
   color: var(--text);
   background: var(--surface-strong);
   border-bottom: 1px solid var(--border-strong);
+}
+
+/* Schema qualifier on a table node: present only for non-default schemas, and
+   muted so the table name stays the thing you read first. */
+.er-table-node-schema {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .er-table-node-columns {

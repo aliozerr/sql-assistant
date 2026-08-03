@@ -152,3 +152,78 @@ describe("policyColumnSuggestions", () => {
     expect(policyColumnSuggestions(null, "orders")).toEqual([]);
   });
 });
+
+function makeMultiSchema(): DatabaseSchemaMetadata {
+  return {
+    tables: [
+      {
+        name: "customer",
+        schema_name: "sales",
+        columns: [{ name: "store_id", data_type: "INTEGER", is_nullable: false, default: null }],
+        primary_key_columns: [],
+        foreign_keys: [],
+        indexes: [],
+      },
+      {
+        name: "customer",
+        schema_name: "person",
+        columns: [{ name: "email", data_type: "TEXT", is_nullable: true, default: null }],
+        primary_key_columns: [],
+        foreign_keys: [],
+        indexes: [],
+      },
+      {
+        name: "audit",
+        columns: [{ name: "note", data_type: "TEXT", is_nullable: true, default: null }],
+        primary_key_columns: [],
+        foreign_keys: [],
+        indexes: [],
+      },
+    ],
+    snapshot_source: "snapshot",
+    schema_hash: "hash-2",
+  };
+}
+
+describe("schema-qualified policy rules", () => {
+  it("normalizes each part of a qualified identifier", () => {
+    expect(normalizePolicyIdentifier(' "Sales" . "Customer" ')).toBe("sales.customer");
+    expect(normalizePolicyIdentifier("sales.")).toBe("sales");
+  });
+
+  it("accepts a schema-qualified table rule", () => {
+    expect(
+      validatePolicyRuleDraft({
+        ruleType: "deny_table",
+        tableName: "sales.customer",
+        columnName: "",
+      }),
+    ).toBeNull();
+  });
+
+  it("rejects an over-qualified table rule", () => {
+    expect(
+      validatePolicyRuleDraft({
+        ruleType: "deny_table",
+        tableName: "warehouse.sales.customer",
+        columnName: "",
+      }),
+    ).toBe("Use either 'table' or 'schema.table'.");
+  });
+
+  it("suggests qualified names outside the default schema and bare names inside it", () => {
+    expect(policyTableSuggestions(makeMultiSchema())).toEqual([
+      "sales.customer",
+      "person.customer",
+      "audit",
+    ]);
+  });
+
+  it("scopes column suggestions to the drafted schema", () => {
+    expect(policyColumnSuggestions(makeMultiSchema(), "person.customer")).toEqual(["email"]);
+  });
+
+  it("unions column suggestions for a bare table name owned by several schemas", () => {
+    expect(policyColumnSuggestions(makeMultiSchema(), "customer")).toEqual(["store_id", "email"]);
+  });
+});
