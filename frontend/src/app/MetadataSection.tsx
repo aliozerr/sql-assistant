@@ -1,6 +1,7 @@
 import { Database, Network, Table } from "lucide-react";
 import { Suspense, lazy } from "react";
 
+import { FormError } from "../FormError";
 import { RoutinesPanel, SchemaPanel } from "../MetadataPanels";
 import type { DatabaseConnection } from "../types";
 import { AccessNotice } from "./AccessNotice";
@@ -113,11 +114,9 @@ export function MetadataSection({
         </div>
 
         {selectedMetadataConnection && !canDiscoverSelectedMetadata ? (
-          <p className="form-error">
-            Metadata discovery is not supported for this database provider.
-          </p>
+          <FormError>Metadata discovery is not supported for this database provider.</FormError>
         ) : null}
-        {metadataError ? <p className="form-error">{metadataError}</p> : null}
+        {metadataError ? <FormError>{metadataError}</FormError> : null}
 
         {metadataView === "diagram" ? (
           databaseSchema && databaseSchema.tables.length > 0 ? (

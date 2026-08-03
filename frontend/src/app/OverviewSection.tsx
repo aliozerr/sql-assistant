@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 
+import { FormError } from "../FormError";
 import { getWorkspaceInitials } from "../lib/workspace";
 import type {
   ChatSession,
@@ -83,7 +84,7 @@ export function OverviewSection({
           <span>{workspaces.length}</span>
         </div>
 
-        {workspaceError ? <p className="form-error">{workspaceError}</p> : null}
+        {workspaceError ? <FormError>{workspaceError}</FormError> : null}
 
         <form className="workspace-form" onSubmit={handleCreateWorkspace}>
           <input

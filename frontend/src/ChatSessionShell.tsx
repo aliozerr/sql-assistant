@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { FormError } from "./FormError";
 import { MorphingLoader } from "./MorphingLoader";
 import { ResultExportActions } from "./ResultExportActions";
 import { ScrollableRegion } from "./ScrollableRegion";
@@ -421,7 +422,7 @@ export function ChatSessionShell({
               </div>
               {isChatReady ? (
                 <>
-                  {messageError ? <p className="form-error">{messageError}</p> : null}
+                  {messageError ? <FormError>{messageError}</FormError> : null}
                   <div className="chat-routing-bar" aria-label="Chat routing">
                     <label>
                       LLM
@@ -950,7 +951,7 @@ function QueryTrace({
                   spellCheck={false}
                   value={sqlDraft}
                 />
-                {sqlEditError ? <p className="form-error">{sqlEditError}</p> : null}
+                {sqlEditError ? <FormError>{sqlEditError}</FormError> : null}
                 <div className="chat-sql-editor-actions">
                   <button
                     className="primary-button compact"

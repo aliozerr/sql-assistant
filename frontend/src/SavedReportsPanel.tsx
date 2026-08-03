@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CalendarClock, Pause, Play, Plus, Trash2 } from "lucide-react";
 
+import { FormError } from "./FormError";
 import { ResultExportActions } from "./ResultExportActions";
 import { ScrollableRegion } from "./ScrollableRegion";
 
@@ -356,7 +357,7 @@ export function SavedReportsPanel({
         {isLoading ? <span>Loading</span> : <span>{reports.length} reports</span>}
       </div>
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <FormError>{error}</FormError> : null}
 
       {!isLoading && reports.length === 0 ? (
         <p className="empty-state">

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 
+import { FormError } from "../../FormError";
 import { ScrollableRegion } from "../../ScrollableRegion";
 import {
   describePlatformRange,
@@ -132,7 +133,7 @@ export function PlatformUsersPanel({
         </label>
       </div>
 
-      {userError ? <p className="form-error">{userError}</p> : null}
+      {userError ? <FormError>{userError}</FormError> : null}
 
       <ScrollableRegion className="platform-table-scroll" label="Platform users table">
         <table className="platform-user-table">
@@ -266,8 +267,8 @@ function PlatformUserDrawer({
           </button>
         </div>
 
-        {userDetailError ? <p className="form-error">{userDetailError}</p> : null}
-        {mutationError ? <p className="form-error">{mutationError}</p> : null}
+        {userDetailError ? <FormError>{userDetailError}</FormError> : null}
+        {mutationError ? <FormError>{mutationError}</FormError> : null}
 
         {userDetail === null ? (
           <p className="empty-state">{isLoadingUserDetail ? "Loading user…" : "No user selected."}</p>

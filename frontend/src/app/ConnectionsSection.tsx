@@ -1,6 +1,7 @@
 import { Check, Lock, Plus, Server, Shield, Sparkles, Trash2 } from "lucide-react";
 
 import { ConnectionList } from "../ConnectionList";
+import { FormError } from "../FormError";
 import { describeAccessState, grantDisplayName } from "../lib/connectionAccess";
 import {
   describePolicyRuleCount,
@@ -96,7 +97,7 @@ export function ConnectionsSection({
         {isLoadingConnections ? <span>Loading</span> : null}
       </div>
 
-      {connectionError ? <p className="form-error">{connectionError}</p> : null}
+      {connectionError ? <FormError>{connectionError}</FormError> : null}
 
       {!canManageSelectedWorkspace ? (
         <AccessNotice message="Workspace admin access is required to manage provider and database connections." />
@@ -467,7 +468,7 @@ export function ConnectionsSection({
               </div>
 
               {connectionAccessError ? (
-                <p className="form-error">{connectionAccessError}</p>
+                <FormError>{connectionAccessError}</FormError>
               ) : null}
               {isLoadingConnectionAccess ? (
                 <p className="empty-state">Loading access...</p>
@@ -597,7 +598,7 @@ export function ConnectionsSection({
               </div>
 
               {policyRulesError ? (
-                <p className="form-error">{policyRulesError}</p>
+                <FormError>{policyRulesError}</FormError>
               ) : null}
               {isLoadingPolicyRules ? (
                 <p className="empty-state">Loading policy rules...</p>
