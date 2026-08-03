@@ -19,7 +19,11 @@ from sql_assistant.api.app import create_app
 from sql_assistant.core.config import Settings, get_settings
 from sql_assistant.db.base import Base
 from sql_assistant.db.session import get_db_session
-from sql_assistant.platform.metadata.database_metadata_service import DatabaseSchemaMetadata
+from sql_assistant.platform.metadata.database_metadata_service import (
+    DatabaseColumnMetadata,
+    DatabaseSchemaMetadata,
+    DatabaseTableMetadata,
+)
 from sql_assistant.platform.models import ChatMessage, ProductSignal, ProductSignalType
 from sql_assistant.platform.query.query_execution_service import ReadOnlyQueryExecutionResult
 from sql_assistant.platform.query.query_pipeline_service import QueryPipelineSkeletonResult
@@ -129,7 +133,28 @@ def _stub_pipeline(
 def _stub_rerun_execution(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "sql_assistant.platform.metadata.schema_snapshot_service.try_discover_database_schema",
-        lambda *_args, **_kwargs: (DatabaseSchemaMetadata(tables=[]), None),
+        lambda *_args, **_kwargs: (
+            DatabaseSchemaMetadata(
+                tables=[
+                    DatabaseTableMetadata(
+                        name="orders",
+                        columns=[
+                            DatabaseColumnMetadata(
+                                name="country",
+                                data_type="TEXT",
+                                is_nullable=False,
+                            ),
+                            DatabaseColumnMetadata(
+                                name="revenue",
+                                data_type="NUMERIC",
+                                is_nullable=False,
+                            ),
+                        ],
+                    )
+                ]
+            ),
+            None,
+        ),
     )
     monkeypatch.setattr(
         "sql_assistant.platform.query.chat_sql_rerun_service.execute_readonly_query",
