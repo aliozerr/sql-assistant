@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { DatabaseSchemaMetadata, DatabaseTableMetadata } from "../types";
-import { buildErModel, computeLayout } from "./erModel";
+import type { ErColumn } from "./erModel";
+import {
+  buildErModel,
+  collapseColumns,
+  computeLayout,
+  connectedColumnsByNode,
+} from "./erModel";
 
 function table(overrides: Partial<DatabaseTableMetadata> & { name: string }): DatabaseTableMetadata {
   return {
@@ -197,5 +203,62 @@ describe("buildErModel across schemas", () => {
       ]),
     );
     expect(model.edges[0]).toMatchObject({ source: "sales.orders", target: "sales.customer" });
+  });
+});
+
+describe("connectedColumnsByNode", () => {
+  it("collects only the columns that participate in an edge, per node", () => {
+    const connected = connectedColumnsByNode(buildErModel(sample));
+    expect(connected.get("customer")).toEqual(new Set(["address_id"]));
+    expect(connected.get("address")).toEqual(new Set(["address_id"]));
+  });
+
+  it("omits nodes that have no relationships", () => {
+    const isolated = schema([
+      table({
+        name: "loner",
+        columns: [{ name: "id", data_type: "integer", is_nullable: false, default: null }],
+      }),
+    ]);
+    expect(connectedColumnsByNode(buildErModel(isolated)).has("loner")).toBe(false);
+  });
+});
+
+describe("collapseColumns", () => {
+  const columns: ErColumn[] = ["a", "b", "c", "d", "e", "f"].map((name) => ({
+    name,
+    dataType: "text",
+    isNullable: true,
+    isPrimaryKey: false,
+    isForeignKey: false,
+  }));
+
+  it("returns every column untouched when at or under the cap", () => {
+    const result = collapseColumns(columns, new Set(), 6);
+    expect(result.hiddenCount).toBe(0);
+    expect(result.visible).toHaveLength(6);
+  });
+
+  it("collapses the overflow beyond the cap", () => {
+    const result = collapseColumns(columns, new Set(), 4);
+    expect(result.visible.map((column) => column.name)).toEqual(["a", "b", "c", "d"]);
+    expect(result.hiddenCount).toBe(2);
+  });
+
+  it("always keeps connected columns visible even past the cap", () => {
+    // "f" is connected, so it stays and a non-connected column is hidden instead.
+    const result = collapseColumns(columns, new Set(["f"]), 4);
+    const names = result.visible.map((column) => column.name);
+    expect(names).toContain("f");
+    expect(names).toHaveLength(4);
+    expect(result.hiddenCount).toBe(2);
+    // Original order is preserved.
+    expect(names).toEqual(["a", "b", "c", "f"]);
+  });
+
+  it("shows all connected columns even if they alone exceed the cap", () => {
+    const result = collapseColumns(columns, new Set(["a", "b", "c", "d", "e"]), 2);
+    expect(result.visible.map((column) => column.name)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(result.hiddenCount).toBe(1);
   });
 });
