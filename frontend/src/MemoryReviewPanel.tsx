@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { Check, Copy, X } from "lucide-react";
 
+import { FormError } from "./FormError";
 import { formatSqlForDisplay } from "./lib/sqlFormat";
 import type {
   DatabaseConnection,
@@ -110,7 +111,7 @@ export function MemoryReviewPanel({
         </label>
       </div>
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <FormError>{error}</FormError> : null}
 
       <div className="memory-list">
         {!isLoading && candidates.length === 0 ? (

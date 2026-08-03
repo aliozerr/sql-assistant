@@ -40,6 +40,67 @@ const COLUMN_GAP = 360;
 const ROW_GAP = 400;
 
 /**
+ * For each node, the set of column names that take part in at least one
+ * relationship (as the constrained/source column or the referenced/target
+ * column). Only these columns need a React Flow handle — a wide table's many
+ * non-key columns can render without one, which is the bulk of the handle count
+ * on a large schema.
+ */
+export function connectedColumnsByNode(model: ErModel): Map<string, Set<string>> {
+  const connected = new Map<string, Set<string>>();
+  const add = (nodeId: string, column: string): void => {
+    const existing = connected.get(nodeId);
+    if (existing) {
+      existing.add(column);
+    } else {
+      connected.set(nodeId, new Set([column]));
+    }
+  };
+  for (const edge of model.edges) {
+    add(edge.source, edge.sourceColumn);
+    add(edge.target, edge.targetColumn);
+  }
+  return connected;
+}
+
+/**
+ * Split a table's columns into the ones to render and a hidden remainder for
+ * tables wide enough to hurt performance. Connected columns are always shown so
+ * their edges keep a handle to attach to; unrelated columns fill the remaining
+ * slots up to `cap`, and anything past that is collapsed behind an expand
+ * affordance. Original column order is preserved. Tables at or under `cap`
+ * columns are returned whole.
+ */
+export function collapseColumns(
+  columns: ErColumn[],
+  connected: Set<string>,
+  cap: number,
+): { visible: ErColumn[]; hiddenCount: number } {
+  if (columns.length <= cap) {
+    return { visible: columns, hiddenCount: 0 };
+  }
+  const keptNonConnected = new Set<string>();
+  let budget = Math.max(0, cap - countConnected(columns, connected));
+  for (const column of columns) {
+    if (connected.has(column.name)) {
+      continue;
+    }
+    if (budget > 0) {
+      keptNonConnected.add(column.name);
+      budget -= 1;
+    }
+  }
+  const visible = columns.filter(
+    (column) => connected.has(column.name) || keptNonConnected.has(column.name),
+  );
+  return { visible, hiddenCount: columns.length - visible.length };
+}
+
+function countConnected(columns: ErColumn[], connected: Set<string>): number {
+  return columns.reduce((total, column) => (connected.has(column.name) ? total + 1 : total), 0);
+}
+
+/**
  * Deterministically place tables on a grid, sorted by name so the layout is
  * stable across reloads. Manual dragging overrides these positions afterward.
  */

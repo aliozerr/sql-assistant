@@ -15,7 +15,9 @@
   --border: rgb(45 45 45 / 10%);
   --border-strong: rgb(45 45 45 / 18%);
   --text: #2d2d2d;
-  --muted: #7c756b;
+  /* Darkened from #7c756b so muted body text clears WCAG AA 4.5:1 on the light
+     surfaces it renders over (was 4.10-4.36:1, now 4.98-5.29:1). */
+  --muted: #6e685d;
   --accent: #e85d3a;
   --accent-dark: #c94627;
   --cyan: #2563eb;
@@ -43,6 +45,16 @@
   --code-text: #1f2937;
   --delete-hover-surface: #fff5f5;
   --focus-ring: rgb(232 93 58 / 14%);
+  /* Primary-button fills. White label text on the brand accent only reaches
+     3.47:1 (light) / 2.73:1 (dark), and the old light gradient faded to a beige
+     (#d4cec3) where white scored 1.57:1. These deep-accent fills keep the warm
+     brand hue while lifting white text past WCAG AA 4.5:1 in both themes; the
+     values are theme-independent (white contrast depends only on the fill), so
+     they live once here and both themes reuse them. */
+  --primary-button-bg: linear-gradient(135deg, #d04826, #b8401f);
+  --primary-button-bg-hover: linear-gradient(135deg, #bf3f22, #a5361b);
+  --primary-button-solid: #cc4524;
+  --primary-button-solid-hover: #bf3f22;
 
   /* Chart series palette (CVD-validated, fixed slot order — never cycled). */
   --chart-series-1: #2a78d6;
@@ -160,12 +172,8 @@ button {
 }
 
 :root[data-theme="dark"] .primary-button {
-  background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+  /* Fill comes from the shared accessible token; only the shadow is theme-specific. */
   box-shadow: 0 12px 28px rgb(0 0 0 / 28%);
-}
-
-:root[data-theme="dark"] .primary-button:hover {
-  background: linear-gradient(135deg, var(--accent-dark), #d94a2a);
 }
 
 :root[data-theme="dark"] .brand-mark.small,
@@ -637,7 +645,7 @@ h3 {
 
 .primary-button {
   border: 0;
-  background: linear-gradient(135deg, var(--accent), #d4cec3);
+  background: var(--primary-button-bg);
   color: #ffffff;
   box-shadow: 0 12px 24px rgb(232 93 58 / 18%);
 }
@@ -660,7 +668,7 @@ h3 {
 }
 
 .primary-button:hover {
-  background: linear-gradient(135deg, var(--accent-dark), #c6bfb3);
+  background: var(--primary-button-bg-hover);
 }
 
 .primary-button:disabled {
@@ -2687,6 +2695,28 @@ h3 {
   background: var(--canvas);
 }
 
+.chat-load-earlier {
+  align-self: center;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-load-earlier:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.chat-load-earlier:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .chat-message {
   display: grid;
   gap: 5px;
@@ -3955,6 +3985,13 @@ h3 {
   background: var(--surface-strong);
 }
 
+/* Keyboard focus indicator for the horizontally scrollable data regions
+   (tables that a keyboard user tabs into and scrolls with the arrow keys). */
+.scroll-region:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .chat-result-table {
   width: max-content;
   min-width: 100%;
@@ -4664,12 +4701,12 @@ h3 {
   width: 100%;
   min-height: 54px;
   margin-top: 4px;
-  background: var(--accent);
+  background: var(--primary-button-solid);
   box-shadow: none;
 }
 
 .auth-page-session .primary-button:hover {
-  background: var(--accent-dark);
+  background: var(--primary-button-solid-hover);
 }
 
 .auth-page-session .password-checklist {
@@ -5194,6 +5231,29 @@ h3 {
 
 .er-col.fk .er-col-name {
   color: var(--warning);
+}
+
+/* Expand/collapse affordance for wide tables whose extra columns are hidden. */
+.er-col-toggle {
+  width: 100%;
+  padding: 5px 11px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  text-align: center;
+  cursor: pointer;
+}
+
+.er-col-toggle:hover {
+  color: var(--text);
+}
+
+.er-col-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* Handles are connection anchors only (read-only diagram); keep them invisible
