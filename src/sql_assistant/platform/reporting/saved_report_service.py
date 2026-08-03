@@ -16,6 +16,12 @@ from sql_assistant.platform.metadata.schema_snapshot_service import (
     load_database_schema_snapshot_or_live,
 )
 from sql_assistant.platform.models import DatabaseConnection, SavedReport, User, Workspace
+from sql_assistant.platform.query.governed_query_service import (
+    GovernedQueryPolicyError,
+    GovernedQuerySafetyError,
+    GovernedQueryValidationError,
+    execute_governed_readonly_query,
+)
 from sql_assistant.platform.query.query_execution_service import (
     ReadOnlyQueryExecutionError,
     execute_readonly_query,
@@ -179,32 +185,32 @@ def run_saved_report(
     if connection is None:
         raise SavedReportRunError("The report's database connection no longer exists.")
 
-    decision = evaluate_saved_report_policy(
-        session,
-        workspace=workspace,
-        database_connection=connection,
-        settings=settings,
-        sql=report.generated_sql,
-        acting_user=acting_user,
+    dialect = get_sqlglot_dialect(connection.provider_type)
+    schema, _schema_hash = load_database_schema_snapshot_or_live(
+        session, workspace, connection, settings
     )
-    if decision.is_denied:
-        raise SavedReportPolicyError(
-            " ".join(decision.violations)
-            or "The report is blocked by the workspace data access policy."
-        )
-
     try:
-        result = execute_readonly_query(
-            connection,
-            settings,
-            report.generated_sql,
-            dialect=get_sqlglot_dialect(connection.provider_type),
+        governed_result = execute_governed_readonly_query(
+            session,
+            user=acting_user,
+            workspace=workspace,
+            database_connection=connection,
+            settings=settings,
+            sql=report.generated_sql,
+            dialect=dialect,
+            schema=schema,
             row_limit=SAVED_REPORT_ROW_LIMIT,
             timeout_seconds=settings.query_execution_timeout_seconds,
+            execute_query=execute_readonly_query,
         )
+    except GovernedQueryPolicyError as error:
+        raise SavedReportPolicyError(str(error)) from error
+    except (GovernedQueryValidationError, GovernedQuerySafetyError) as error:
+        raise SavedReportRunError("The report query failed the SQL safety gates.") from error
     except ReadOnlyQueryExecutionError as error:
         raise SavedReportRunError("The report query could not be executed.") from error
 
+    result = governed_result.execution
     return SavedReportRunResult(
         columns=result.columns,
         rows=result.rows,
