@@ -21,6 +21,7 @@ class Settings(BaseSettings):
 
     app_name: str = "SQL Assistant"
     app_env: str = "local"
+    source_revision: str | None = None
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     reload: bool = True

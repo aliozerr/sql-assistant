@@ -492,14 +492,20 @@ A built-in harness measures how well a connected model turns questions into SQL,
   peak memory) so you can see whether the generated SQL is as optimal as the reference.
 - **Reports** — `sql-assistant-benchmark-report` runs one or more models and writes, per model, a
   Markdown proof report (gold vs. model SQL and results, failures first), a per-case CSV, a full JSONL
-  trace, and a multi-model comparison table.
+  trace, and a `.manifest.json` provenance file. It reports case and attempt accuracy (with a 95% CI),
+  and rejects comparisons whose dataset, schema, prompt, memory, or generation manifests differ.
+- **Memory mode** — `--memory-mode isolated` is the default for clean comparisons. Use
+  `--memory-mode workspace` only when you intentionally want to measure workspace query-memory help.
 
 ```bash
-uv run sql-assistant-benchmark-report \
+SOURCE_REVISION=<commit-sha> uv run sql-assistant-benchmark-report \
   --workspace-id <WS> --database-connection-id <DB> \
   --llm-connection-id <MODEL_A> --llm-connection-id <MODEL_B> \
   --dataset pagila --repeats 1 --report-dir benchmark_reports
 ```
+
+Set `SOURCE_REVISION` to the source commit SHA for every benchmark run; it is recorded in the manifest
+and makes later comparisons reproducible.
 
 Methodology and how to extend the datasets are in
 [`docs/text2sql_evaluation.md`](docs/text2sql_evaluation.md); a worked report with charts is in

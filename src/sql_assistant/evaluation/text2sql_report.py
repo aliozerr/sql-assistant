@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from collections.abc import Sequence
 from statistics import median
 
@@ -24,6 +25,50 @@ _PREVIEW_CELL_CHARS = 40
 
 def _rate(items: Sequence[bool]) -> float:
     return sum(1 for item in items if item) / len(items) if items else 0.0
+
+
+def _wilson_interval(successes: int, total: int) -> tuple[float, float]:
+    """Return a 95% Wilson score interval for a binomial success rate."""
+
+    if total <= 0:
+        return (0.0, 0.0)
+    z = 1.96
+    proportion = successes / total
+    denominator = 1 + (z * z / total)
+    center = (proportion + (z * z / (2 * total))) / denominator
+    margin = (
+        z
+        * math.sqrt(
+            (proportion * (1 - proportion) / total)
+            + (z * z / (4 * total * total))
+        )
+        / denominator
+    )
+    return (max(0.0, center - margin), min(1.0, center + margin))
+
+
+def build_evaluation_manifest(results: EvaluationResults) -> dict[str, object]:
+    """Return the secretless configuration and provenance for one benchmark run."""
+
+    return {
+        "dataset_schema": results.dataset_schema,
+        "dataset_hash": results.dataset_hash,
+        "dataset_schema_hash": results.dataset_schema_hash,
+        "database_schema_hash": results.database_schema_hash,
+        "dialect": results.dialect,
+        "provider_type": results.provider_type,
+        "provider_endpoint": results.provider_endpoint,
+        "provider_connection_id": results.provider_connection_id,
+        "database_connection_id": results.database_connection_id,
+        "model": results.model,
+        "repeats": results.repeats,
+        "memory_mode": results.memory_mode,
+        "memory_corpus_hash": results.memory_corpus_hash,
+        "prompt_hash": results.prompt_hash,
+        "source_revision": results.source_revision,
+        "started_at": results.started_at,
+        "generation_config": results.generation_config,
+    }
 
 
 def _accuracy_by_difficulty(results: EvaluationResults) -> dict[Difficulty, float]:
@@ -140,21 +185,30 @@ def render_markdown_report(results: EvaluationResults, *, max_passes_shown: int 
     latencies = [case.median_latency_ms for case in cases]
     failures = [case for case in cases if not case.passed]
     passes = [case for case in cases if case.passed]
+    attempts = [attempt for case in cases for attempt in case.attempts]
+    passed_attempts = sum(1 for attempt in attempts if attempt.passed)
+    attempt_accuracy = passed_attempts / len(attempts) if attempts else 0.0
+    interval_low, interval_high = _wilson_interval(passed_attempts, len(attempts))
 
     tier = " · ".join(f"{d.value} {by_difficulty[d]:.0%}" for d in Difficulty if d in by_difficulty)
     head = [
         f"# Text-to-SQL Benchmark — {results.model or '(model)'} on {results.dataset_schema}",
         "",
         f"Provider `{results.provider_type}` · dialect `{results.dialect}` · "
-        f"{results.repeats} run(s)/case",
+        f"{results.repeats} run(s)/case · memory `{results.memory_mode}`",
         "",
         "## Summary",
         "",
         f"- **Cases:** {len(cases)} · **Execution accuracy:** {accuracy:.1%}",
+        f"- **Attempt accuracy:** {attempt_accuracy:.1%} "
+        f"(95% CI {interval_low:.1%}–{interval_high:.1%})",
         f"- **By difficulty:** {tier or '—'}",
         f"- **Median latency:** {_median_int(latencies) or 0} ms · "
         f"**Failures:** {len(failures)}",
         _efficiency_summary_line(cases),
+        f"- **Provenance:** dataset `{results.dataset_hash or 'unknown'}` · "
+        f"schema `{results.database_schema_hash or 'unknown'}` · "
+        f"prompt `{results.prompt_hash or 'unknown'}`",
         "",
         f"## Failures ({len(failures)})",
         "",
@@ -259,15 +313,26 @@ def render_model_comparison(runs: Sequence[EvaluationResults]) -> str:
 
     if not runs:
         return "_No runs to compare._"
+    baseline_manifest = _comparison_manifest(runs[0])
+    incompatible = [run.model for run in runs[1:] if _comparison_manifest(run) != baseline_manifest]
+    if incompatible:
+        raise ValueError(
+            "Cannot compare runs with incompatible dataset, schema, prompt, memory, "
+            f"or generation manifests: {', '.join(incompatible)}"
+        )
     header = (
-        "| Model | Provider | Accuracy | Easy | Medium | Hard | "
+        "| Model | Provider | Case accuracy | Attempt accuracy (95% CI) | Easy | Medium | Hard | "
         "Median latency | Median model/gold |"
     )
-    divider = "|---|---|---|---|---|---|---|---|"
+    divider = "|---|---|---|---|---|---|---|---|---|"
     lines = [f"# Model comparison — {runs[0].dataset_schema}", "", header, divider]
     for run in sorted(runs, key=lambda r: _rate([c.passed for c in r.cases]), reverse=True):
         by_difficulty = _accuracy_by_difficulty(run)
         accuracy = _rate([case.passed for case in run.cases])
+        attempts = [attempt for case in run.cases for attempt in case.attempts]
+        passed_attempts = sum(1 for attempt in attempts if attempt.passed)
+        attempt_accuracy = passed_attempts / len(attempts) if attempts else 0.0
+        interval_low, interval_high = _wilson_interval(passed_attempts, len(attempts))
         latency = _median_int([case.median_latency_ms for case in run.cases]) or 0
         ratios = [
             a.model_profile.execution_ms / a.gold_profile.execution_ms
@@ -278,9 +343,47 @@ def render_model_comparison(runs: Sequence[EvaluationResults]) -> str:
         ratio = f"{median(ratios):.2f}×" if ratios else "—"
         lines.append(
             f"| {run.model or '—'} | {run.provider_type} | {accuracy:.1%} | "
+            f"{attempt_accuracy:.1%} ({interval_low:.1%}–{interval_high:.1%}) | "
             f"{_tier_pct(by_difficulty, Difficulty.EASY)} | "
             f"{_tier_pct(by_difficulty, Difficulty.MEDIUM)} | "
             f"{_tier_pct(by_difficulty, Difficulty.HARD)} | "
             f"{latency} ms | {ratio} |"
         )
+    baseline = runs[0]
+    lines.extend(["", f"## Paired case deltas vs {baseline.model or 'baseline'}", ""])
+    baseline_by_id = {case.case_id: case for case in baseline.cases}
+    for run in runs[1:]:
+        improved = regressed = tied = 0
+        for case in run.cases:
+            baseline_case = baseline_by_id.get(case.case_id)
+            if baseline_case is None or baseline_case.passed == case.passed:
+                tied += 1
+            elif case.passed:
+                improved += 1
+            else:
+                regressed += 1
+        lines.append(
+            f"- **{run.model or 'model'}:** +{improved} improved · "
+            f"-{regressed} regressed · {tied} tied"
+        )
     return "\n".join(lines)
+
+
+def _comparison_manifest(results: EvaluationResults) -> tuple[object, ...]:
+    """Return fields that must match for a valid cross-model comparison."""
+
+    return (
+        results.dataset_schema,
+        results.dataset_hash,
+        results.dataset_schema_hash,
+        results.database_schema_hash,
+        results.database_connection_id,
+        results.dialect,
+        results.repeats,
+        results.memory_mode,
+        results.memory_corpus_hash,
+        results.prompt_hash,
+        results.source_revision,
+        tuple(sorted(results.generation_config.items())),
+        tuple(case.case_id for case in results.cases),
+    )

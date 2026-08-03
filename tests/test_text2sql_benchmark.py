@@ -76,11 +76,16 @@ def test_report_top_level_and_summary() -> None:
     summary = report["summary"]
     assert isinstance(summary, dict)
     assert summary["total_cases"] == 3
-    # e1 passes (2/2), m1 passes by majority (>=0.5), h1 fails -> 2/3 cases pass.
-    assert summary["execution_accuracy"] == 0.6667
+    # A 1/2 tie is not a majority: only e1 passes, so 1/3 cases pass.
+    assert summary["execution_accuracy"] == 0.3333
+    assert summary["attempt_accuracy"] == 0.5
+    assert summary["attempt_accuracy_ci95"] == [0.1876, 0.8124]
+    assert summary["unstable_case_rate"] == 0.3333
     assert summary["outcome_counts"]["pass"] == 3
     assert summary["outcome_counts"]["wrong_result"] == 2
     assert summary["outcome_counts"]["exec_error"] == 1
+    assert report["memory_mode"] == "isolated"
+    assert isinstance(report["manifest"], dict)
 
 
 def test_report_breaks_down_by_difficulty_and_tag() -> None:

@@ -345,6 +345,7 @@
     {
       "id": "medium_best_customers_clarify",
       "difficulty": "medium",
+      "expected_outcome": "clarification",
       "question": "Who are our best customers?",
       "canonical_sql": "SELECT c.first_name, c.last_name, SUM(p.amount) AS total_spent FROM customer c JOIN payment p ON p.customer_id = c.customer_id GROUP BY c.customer_id, c.first_name, c.last_name ORDER BY total_spent DESC, c.customer_id LIMIT 10",
       "comparison_mode": "subset",
@@ -540,6 +541,7 @@
     {
       "id": "hard_last_month_sales_clarify",
       "difficulty": "hard",
+      "expected_outcome": "clarification",
       "question": "What were our sales last month?",
       "canonical_sql": "SELECT SUM(amount) AS last_month_revenue FROM payment WHERE DATE_TRUNC('month', payment_date) = (SELECT DATE_TRUNC('month', MAX(payment_date)) FROM payment)",
       "comparison_mode": "subset",

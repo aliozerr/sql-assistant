@@ -2,24 +2,22 @@
 
 Answers are scored by whether the *executed result* matches the ground-truth
 result (execution accuracy), not by SQL-string equality — different SQL can be
-equally correct. The comparison is deliberately column-name and column-order
-agnostic: a model may alias or reorder columns, and (in ``subset`` mode) add
-extra helper columns, without being marked wrong, as long as the answer values
-are present.
+equally correct. Column order is irrelevant, but column identity is preserved so
+swapping values between semantic fields cannot pass. Cases may declare explicit
+aliases when a different output label is genuinely equivalent. ``subset`` mode
+may still add extra helper columns.
 """
 
 from __future__ import annotations
 
-from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 
-# Rows arrive as the bounded execution metadata shape: a list of column->value
-# mappings. We only ever look at the values, never the column names.
 ResultRow = dict[str, object]
 NormalizedValue = tuple[int, object]
-RowValues = Counter[NormalizedValue]
+NormalizedRow = dict[str, NormalizedValue]
 
 DEFAULT_DECIMAL_PLACES = 2
 
@@ -86,25 +84,75 @@ def _normalize_value(
     return (4, str(value))
 
 
-def _row_values(
-    row: ResultRow, decimal_places: int, *, coerce_numeric_strings: bool = False
-) -> RowValues:
-    return Counter(
-        _normalize_value(value, decimal_places, coerce_numeric_strings=coerce_numeric_strings)
-        for value in row.values()
-    )
+def _normalize_column_name(name: str) -> str:
+    """Normalize result labels without discarding their semantic identity."""
+
+    return name.strip().strip('`"[]').casefold()
 
 
-def _row_matches(expected: RowValues, actual: RowValues, mode: ComparisonMode) -> bool:
-    if mode is ComparisonMode.EXACT:
-        return expected == actual
-    return all(actual[value] >= count for value, count in expected.items())
+def _normalized_row(
+    row: ResultRow,
+    decimal_places: int,
+    *,
+    coerce_numeric_strings: bool = False,
+) -> NormalizedRow:
+    return {
+        _normalize_column_name(column): _normalize_value(
+            value,
+            decimal_places,
+            coerce_numeric_strings=coerce_numeric_strings,
+        )
+        for column, value in row.items()
+    }
+
+
+def _normalized_aliases(
+    column_aliases: Mapping[str, Sequence[str]] | None,
+) -> dict[str, set[str]]:
+    aliases: dict[str, set[str]] = {}
+    for expected_column, candidates in (column_aliases or {}).items():
+        normalized_expected = _normalize_column_name(expected_column)
+        aliases.setdefault(normalized_expected, set()).update(
+            _normalize_column_name(candidate) for candidate in candidates
+        )
+    return aliases
+
+
+def _row_matches(
+    expected: NormalizedRow,
+    actual: NormalizedRow,
+    mode: ComparisonMode,
+    column_aliases: Mapping[str, set[str]],
+) -> bool:
+    if mode is ComparisonMode.EXACT and len(expected) != len(actual):
+        return False
+    used_actual_columns: set[str] = set()
+    for expected_column, expected_value in expected.items():
+        allowed_columns = {
+            expected_column,
+            *column_aliases.get(expected_column, set()),
+        }
+        matched_column = next(
+            (
+                actual_column
+                for actual_column, actual_value in actual.items()
+                if actual_column not in used_actual_columns
+                and actual_column in allowed_columns
+                and actual_value == expected_value
+            ),
+            None,
+        )
+        if matched_column is None:
+            return False
+        used_actual_columns.add(matched_column)
+    return True
 
 
 def _has_perfect_matching(
-    expected_rows: list[RowValues],
-    actual_rows: list[RowValues],
+    expected_rows: list[NormalizedRow],
+    actual_rows: list[NormalizedRow],
     mode: ComparisonMode,
+    column_aliases: Mapping[str, set[str]],
 ) -> bool:
     """Return whether every expected row can be matched to a distinct actual row.
 
@@ -118,7 +166,12 @@ def _has_perfect_matching(
         for actual_index, actual in enumerate(actual_rows):
             if actual_index in visited:
                 continue
-            if not _row_matches(expected_rows[expected_index], actual, mode):
+            if not _row_matches(
+                expected_rows[expected_index],
+                actual,
+                mode,
+                column_aliases,
+            ):
                 continue
             visited.add(actual_index)
             owner = match_for_actual.get(actual_index)
@@ -175,10 +228,11 @@ def _rank_measure_sequence(rows: list[ResultRow], decimal_places: int) -> list[f
 def _ordered_matches_with_ties(
     expected: list[ResultRow],
     actual: list[ResultRow],
-    expected_values: list[RowValues],
-    actual_values: list[RowValues],
+    expected_values: list[NormalizedRow],
+    actual_values: list[NormalizedRow],
     mode: ComparisonMode,
     decimal_places: int,
+    column_aliases: Mapping[str, set[str]],
 ) -> bool:
     """Ordered comparison that tolerates re-ordering *within* tied rank groups.
 
@@ -198,7 +252,10 @@ def _ordered_matches_with_ties(
         while end < total and expected_seq[end] == expected_seq[start]:
             end += 1
         if not _has_perfect_matching(
-            expected_values[start:end], actual_values[start:end], mode
+            expected_values[start:end],
+            actual_values[start:end],
+            mode,
+            column_aliases,
         ):
             return False
         start = end
@@ -213,6 +270,7 @@ def compare_results(
     ordered: bool = False,
     decimal_places: int = DEFAULT_DECIMAL_PLACES,
     coerce_numeric_strings: bool = True,
+    column_aliases: Mapping[str, Sequence[str]] | None = None,
 ) -> ResultComparison:
     """Compare a model result against the ground-truth result.
 
@@ -224,12 +282,13 @@ def compare_results(
     ``Decimal``/``NUMERIC`` values.
     """
 
+    normalized_aliases = _normalized_aliases(column_aliases)
     expected_values = [
-        _row_values(row, decimal_places, coerce_numeric_strings=coerce_numeric_strings)
+        _normalized_row(row, decimal_places, coerce_numeric_strings=coerce_numeric_strings)
         for row in expected
     ]
     actual_values = [
-        _row_values(row, decimal_places, coerce_numeric_strings=coerce_numeric_strings)
+        _normalized_row(row, decimal_places, coerce_numeric_strings=coerce_numeric_strings)
         for row in actual
     ]
 
@@ -251,7 +310,7 @@ def compare_results(
 
     if ordered:
         strict_ok = all(
-            _row_matches(expected_row, actual_row, mode)
+            _row_matches(expected_row, actual_row, mode, normalized_aliases)
             for expected_row, actual_row in zip(expected_values, actual_values, strict=True)
         )
         if strict_ok:
@@ -260,11 +319,22 @@ def compare_results(
         # tied rank groups (the question did not pin a tie-break); a genuine
         # mis-ordering is still rejected.
         if _ordered_matches_with_ties(
-            expected, actual, expected_values, actual_values, mode, decimal_places
+            expected,
+            actual,
+            expected_values,
+            actual_values,
+            mode,
+            decimal_places,
+            normalized_aliases,
         ):
             return _result(True, "all rows match in order (ties permuted)")
         return _result(False, "row order differs from the expected result")
 
-    if not _has_perfect_matching(expected_values, actual_values, mode):
+    if not _has_perfect_matching(
+        expected_values,
+        actual_values,
+        mode,
+        normalized_aliases,
+    ):
         return _result(False, "results contain rows that do not match the expected result")
     return _result(True, "all rows match")
