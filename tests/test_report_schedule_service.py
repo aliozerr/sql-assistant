@@ -19,7 +19,9 @@ from sql_assistant.platform.models import (
     Workspace,
 )
 from sql_assistant.platform.reporting.report_schedule_service import (
+    INTERRUPTED_DELIVERY_ERROR,
     ScheduleValidationError,
+    claim_schedule_run,
     compute_next_run_at,
     create_report_schedule,
     delete_report_schedule,
@@ -276,3 +278,51 @@ def test_record_schedule_run_advances_next_run(session: Session, settings: Setti
     assert schedule.last_status is ScheduleRunStatus.SUCCESS
     assert schedule.last_run_at == ran_at
     assert schedule.next_run_at == datetime(2026, 6, 18, 9, 0, tzinfo=UTC)
+
+
+def test_claim_schedule_run_is_atomic_and_preserves_minute(
+    session: Session,
+    settings: Settings,
+) -> None:
+    report = _saved_report(session, settings)
+    workspace = session.get(Workspace, report.workspace_id)
+    assert workspace is not None
+    user = create_user(session, email="claimer@example.com", password="Correct-password1!")
+    schedule = create_report_schedule(
+        session,
+        workspace=workspace,
+        saved_report=report,
+        user=user,
+        frequency=ScheduleFrequency.DAILY,
+        hour_utc=9,
+        minute_utc=15,
+        day_of_week=None,
+        day_of_month=None,
+        recipients=["a@example.com"],
+        now=NOW,
+    )
+    session.commit()
+    scheduled_for = schedule.next_run_at
+    ran_at = datetime(2026, 6, 17, 9, 15, tzinfo=UTC)
+
+    assert claim_schedule_run(
+        session,
+        schedule,
+        scheduled_for=scheduled_for,
+        now=ran_at,
+    )
+    session.commit()
+    assert schedule.next_run_at.replace(tzinfo=UTC) == datetime(
+        2026, 6, 18, 9, 15, tzinfo=UTC
+    )
+    assert schedule.last_status is ScheduleRunStatus.ERROR
+    assert schedule.last_error == INTERRUPTED_DELIVERY_ERROR
+
+    # A stale runner holding the original due timestamp loses the CAS and
+    # cannot claim or deliver the same slot again.
+    assert not claim_schedule_run(
+        session,
+        schedule,
+        scheduled_for=scheduled_for,
+        now=ran_at,
+    )

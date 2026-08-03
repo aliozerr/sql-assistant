@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from sql_assistant.platform.models import (
@@ -24,6 +26,7 @@ MAX_DAY_OF_MONTH = 28
 # Schedules fire on quarter-hour boundaries, matching how often the runner cron
 # is expected to wake; anything finer would never be delivered on time.
 ALLOWED_MINUTES = (0, 15, 30, 45)
+INTERRUPTED_DELIVERY_ERROR = "Delivery was claimed but did not complete."
 
 
 class ScheduleValidationError(ValueError):
@@ -234,6 +237,70 @@ def list_due_schedules(session: Session, *, now: datetime) -> list[ReportSchedul
     return list(session.scalars(statement).all())
 
 
+def claim_schedule_run(
+    session: Session,
+    schedule: ReportSchedule,
+    *,
+    scheduled_for: datetime,
+    now: datetime,
+) -> bool:
+    """Atomically claim and advance one due slot before external side effects.
+
+    The compare-and-swap on ``next_run_at`` lets only one concurrent runner
+    claim a particular scheduled slot. Advancing before query/email delivery
+    makes retries at-most-once: an interrupted worker may miss this slot, but a
+    second worker cannot send the same sensitive digest again.
+    """
+
+    next_run_at = compute_next_run_at(
+        frequency=schedule.frequency,
+        hour_utc=schedule.hour_utc,
+        minute_utc=schedule.minute_utc,
+        day_of_week=schedule.day_of_week,
+        day_of_month=schedule.day_of_month,
+        now=now,
+    )
+    result = cast(
+        CursorResult[Any],
+        session.execute(
+            update(ReportSchedule)
+            .where(
+                ReportSchedule.id == schedule.id,
+                ReportSchedule.is_active.is_(True),
+                ReportSchedule.next_run_at == scheduled_for,
+                ReportSchedule.next_run_at <= now,
+            )
+            .values(
+                next_run_at=next_run_at,
+                last_run_at=now,
+                last_status=ScheduleRunStatus.ERROR,
+                last_error=INTERRUPTED_DELIVERY_ERROR,
+            )
+            .execution_options(synchronize_session=False)
+        ),
+    )
+    if result.rowcount != 1:
+        session.expire(schedule)
+        return False
+    session.refresh(schedule)
+    return True
+
+
+def record_claimed_schedule_run(
+    session: Session,
+    schedule: ReportSchedule,
+    *,
+    status: ScheduleRunStatus,
+    error: str | None,
+) -> ReportSchedule:
+    """Record the outcome of a slot that was already advanced by its claim."""
+
+    schedule.last_status = status
+    schedule.last_error = error[:500] if error else None
+    session.flush()
+    return schedule
+
+
 def record_schedule_run(
     session: Session,
     schedule: ReportSchedule,
@@ -250,6 +317,7 @@ def record_schedule_run(
     schedule.next_run_at = compute_next_run_at(
         frequency=schedule.frequency,
         hour_utc=schedule.hour_utc,
+        minute_utc=schedule.minute_utc,
         day_of_week=schedule.day_of_week,
         day_of_month=schedule.day_of_month,
         now=now,
