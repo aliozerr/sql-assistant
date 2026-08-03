@@ -20,7 +20,7 @@ import { KeyRound, Link2 } from "lucide-react";
 import type { DatabaseSchemaMetadata } from "./types";
 import { buildErModel, type ErColumn, type ErEdge, type ErModel } from "./lib/erModel";
 
-type TableNodeData = { table: string; columns: ErColumn[] };
+type TableNodeData = { table: string; schema: string | null; columns: ErColumn[] };
 type TableNode = Node<TableNodeData, "table">;
 
 const EDGE_COLOR = "#9b948b";
@@ -68,7 +68,10 @@ function handleId(kind: "s" | "t", side: "l" | "r", column: string): string {
 function TableNodeView({ data }: NodeProps<TableNode>) {
   return (
     <div className="er-table-node">
-      <div className="er-table-node-header">{data.table}</div>
+      <div className="er-table-node-header">
+        {data.schema ? <span className="er-table-node-schema">{data.schema}.</span> : null}
+        {data.table}
+      </div>
       <div className="er-table-node-columns">
         {data.columns.map((column) => {
           const keyClass = column.isPrimaryKey ? "pk" : column.isForeignKey ? "fk" : "";
@@ -164,7 +167,7 @@ export function ErDiagram({ schema }: { schema: DatabaseSchemaMetadata }) {
       id: node.id,
       type: "table",
       position: positions.get(node.id) ?? node.position,
-      data: { table: node.table, columns: node.columns },
+      data: { table: node.table, schema: node.schema, columns: node.columns },
     }));
   }, [model]);
 

@@ -3,6 +3,7 @@ import type {
   DataAccessPolicyRuleType,
   DatabaseSchemaMetadata,
 } from "../types";
+import { qualifiedTableName } from "./schemaMetadata";
 
 export type PolicyRuleDraft = {
   ruleType: DataAccessPolicyRuleType;
@@ -13,9 +14,15 @@ export type PolicyRuleDraft = {
 /**
  * Mirror of the backend's identifier normalization so previews and duplicate
  * checks agree with what the API will store (trimmed, unquoted, lowercase).
+ * A rule may be schema-qualified, so each dotted part is normalized on its own
+ * and empty parts are dropped.
  */
 export function normalizePolicyIdentifier(name: string): string {
-  return name.trim().replace(/^"+|"+$/g, "").toLowerCase();
+  return name
+    .split(".")
+    .map((part) => part.trim().replace(/^"+|"+$/g, "").trim().toLowerCase())
+    .filter((part) => part.length > 0)
+    .join(".");
 }
 
 /**
@@ -26,6 +33,9 @@ export function normalizePolicyIdentifier(name: string): string {
 export function validatePolicyRuleDraft(draft: PolicyRuleDraft): string | null {
   if (!normalizePolicyIdentifier(draft.tableName)) {
     return "Enter a table name.";
+  }
+  if (normalizePolicyIdentifier(draft.tableName).split(".").length > 2) {
+    return "Use either 'table' or 'schema.table'.";
   }
   if (draft.ruleType === "deny_column" && !normalizePolicyIdentifier(draft.columnName)) {
     return "Enter a column name for a column rule.";
@@ -51,12 +61,17 @@ export function describePolicyRuleCount(ruleCount: number): string {
   return ruleCount === 1 ? "1 rule" : `${ruleCount} rules`;
 }
 
-/** Table name suggestions from a loaded schema snapshot, for a datalist. */
+/**
+ * Table name suggestions from a loaded schema snapshot, for a datalist. Tables
+ * outside the default schema are suggested qualified, which is the form that
+ * denies exactly that one table; typing the bare name still works and denies
+ * that table name in every schema.
+ */
 export function policyTableSuggestions(schema: DatabaseSchemaMetadata | null): string[] {
   if (schema === null) {
     return [];
   }
-  return schema.tables.map((table) => table.name);
+  return schema.tables.map(qualifiedTableName);
 }
 
 /**
@@ -75,8 +90,20 @@ export function policyColumnSuggestions(
   if (!normalizedTable) {
     return [];
   }
-  const table = schema.tables.find(
-    (candidate) => normalizePolicyIdentifier(candidate.name) === normalizedTable,
+  // A bare draft can name the table in several schemas, so its suggestions are
+  // the union of those tables' columns — exactly the set the rule would deny.
+  const matches = schema.tables.filter(
+    (candidate) =>
+      normalizePolicyIdentifier(qualifiedTableName(candidate)) === normalizedTable ||
+      normalizePolicyIdentifier(candidate.name) === normalizedTable,
   );
-  return table ? table.columns.map((column) => column.name) : [];
+  const columnNames: string[] = [];
+  for (const match of matches) {
+    for (const column of match.columns) {
+      if (!columnNames.includes(column.name)) {
+        columnNames.push(column.name);
+      }
+    }
+  }
+  return columnNames;
 }

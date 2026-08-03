@@ -185,3 +185,121 @@ def _schema() -> DatabaseSchemaMetadata:
             )
         ]
     )
+
+
+def _multi_schema() -> DatabaseSchemaMetadata:
+    return DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="customer",
+                schema_name="sales",
+                columns=[
+                    DatabaseColumnMetadata(name="id", data_type="INTEGER", is_nullable=False),
+                    DatabaseColumnMetadata(name="region", data_type="TEXT", is_nullable=True),
+                ],
+            ),
+            DatabaseTableMetadata(
+                name="customer",
+                schema_name="person",
+                columns=[
+                    DatabaseColumnMetadata(name="id", data_type="INTEGER", is_nullable=False),
+                    DatabaseColumnMetadata(name="email", data_type="TEXT", is_nullable=True),
+                ],
+            ),
+            DatabaseTableMetadata(
+                name="orders",
+                schema_name="sales",
+                columns=[
+                    DatabaseColumnMetadata(name="id", data_type="INTEGER", is_nullable=False),
+                    DatabaseColumnMetadata(
+                        name="customer_id", data_type="INTEGER", is_nullable=False
+                    ),
+                ],
+            ),
+            DatabaseTableMetadata(
+                name="audit",
+                columns=[
+                    DatabaseColumnMetadata(name="note", data_type="TEXT", is_nullable=True),
+                ],
+            ),
+        ]
+    )
+
+
+def test_qualified_references_resolve_per_schema() -> None:
+    result = evaluate_generated_sql_safety(
+        sql=(
+            "SELECT c.email, o.id FROM person.customer c "
+            "JOIN sales.orders o ON o.customer_id = c.id"
+        ),
+        dialect="postgres",
+        schema=_multi_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "passed"
+    assert result.warnings == []
+
+
+def test_column_of_another_schemas_same_named_table_is_flagged() -> None:
+    # `region` belongs to sales.customer, not person.customer.
+    result = evaluate_generated_sql_safety(
+        sql="SELECT c.region FROM person.customer c",
+        dialect="postgres",
+        schema=_multi_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "warning"
+    assert result.warnings == ["Unknown column referenced: c.region"]
+
+
+def test_unknown_schema_qualifier_is_flagged() -> None:
+    result = evaluate_generated_sql_safety(
+        sql="SELECT id FROM marketing.customer",
+        dialect="postgres",
+        schema=_multi_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "warning"
+    assert result.warnings == ["Unknown table referenced: marketing.customer"]
+
+
+def test_ambiguous_bare_reference_warns_instead_of_passing_silently() -> None:
+    result = evaluate_generated_sql_safety(
+        sql="SELECT id FROM customer",
+        dialect="postgres",
+        schema=_multi_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "warning"
+    assert result.warnings == [
+        "Ambiguous table referenced in multiple schemas: "
+        "customer (person.customer, sales.customer)"
+    ]
+
+
+def test_unambiguous_bare_reference_still_resolves() -> None:
+    result = evaluate_generated_sql_safety(
+        sql="SELECT customer_id FROM orders",
+        dialect="postgres",
+        schema=_multi_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "passed"
+    assert result.warnings == []
+
+
+def test_default_schema_table_stays_unqualified() -> None:
+    result = evaluate_generated_sql_safety(
+        sql="SELECT note FROM audit",
+        dialect="postgres",
+        schema=_multi_schema(),
+        validation_passed=True,
+    )
+
+    assert result.status == "passed"
+    assert result.warnings == []

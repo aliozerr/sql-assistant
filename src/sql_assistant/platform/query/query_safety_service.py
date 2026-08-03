@@ -15,7 +15,11 @@ from sqlglot.expressions import (
     Table,
 )
 
-from sql_assistant.platform.metadata.database_metadata_service import DatabaseSchemaMetadata
+from sql_assistant.platform.metadata.database_metadata_service import (
+    DatabaseSchemaMetadata,
+    DatabaseTableMetadata,
+    qualified_table_name,
+)
 
 
 @dataclass(frozen=True)
@@ -97,61 +101,83 @@ def _schema_reference_warnings(
     expression: Expression,
     schema: DatabaseSchemaMetadata,
 ) -> list[str]:
-    schema_tables = {table.name.lower(): table for table in schema.tables}
+    """Warn about table/column references the schema metadata cannot account for.
+
+    Tables are keyed by their addressable name — ``schema.table`` outside the
+    connection's default schema, the bare name inside it — so ``sales.customer``
+    and ``person.customer`` are checked as the distinct tables they are. A bare
+    reference that matches exactly one schema still resolves; one that matches
+    several is reported as ambiguous instead of silently passing.
+    """
+
+    tables_by_key = {qualified_table_name(table).lower(): table for table in schema.tables}
+    keys_by_table_name: dict[str, list[str]] = {}
+    for key, table in tables_by_key.items():
+        keys_by_table_name.setdefault(table.name.lower(), []).append(key)
+
     cte_columns = _cte_output_columns(expression)
     derived_table_columns = _derived_table_output_columns(expression)
-    table_aliases: dict[str, str] = {}
+    table_references: dict[str, set[str]] = {}
+    cte_references: dict[str, set[str]] = {}
+    # References to tables that are not in the schema: already reported once as
+    # an unknown table, so their columns must not be reported a second time.
+    unresolved_references: set[str] = set()
     output_aliases = _select_output_aliases(expression)
-    referenced_table_names: set[str] = set()
+    referenced_table_keys: set[str] = set()
     warnings: list[str] = []
 
     for table_expression in expression.find_all(Table):
         table_name = table_expression.name
         table_key = table_name.lower()
-        alias = table_expression.alias
-        if table_key in cte_columns:
+        schema_reference = (table_expression.db or "").lower()
+        alias = (table_expression.alias or "").lower()
+        references = {reference for reference in (alias, table_key) if reference}
+        if not schema_reference and table_key in cte_columns:
             # A CTE referenced with an alias (FROM ProductSales ps) must map the
             # alias to the CTE so qualified references like ps.CategoryID resolve.
-            if alias:
-                table_aliases[alias.lower()] = table_key
-            table_aliases[table_key] = table_key
+            for reference in references:
+                cte_references.setdefault(reference, set()).add(table_key)
             continue
-        referenced_table_names.add(table_key)
-        if alias:
-            table_aliases[alias.lower()] = table_key
-        table_aliases[table_key] = table_key
-        if table_key not in schema_tables:
-            warnings.append(f"Unknown table referenced: {table_name}")
+        if schema_reference:
+            references.add(f"{schema_reference}.{table_key}")
+        resolved_keys, warning = _resolve_table_reference(
+            table_name,
+            schema_reference,
+            tables_by_key=tables_by_key,
+            keys_by_table_name=keys_by_table_name,
+        )
+        if warning is not None:
+            warnings.append(warning)
+        if not resolved_keys:
+            unresolved_references.update(references)
+            continue
+        referenced_table_keys.update(resolved_keys)
+        for reference in references:
+            table_references.setdefault(reference, set()).update(resolved_keys)
 
-    referenced_tables = [
-        schema_tables[table_name]
-        for table_name in referenced_table_names
-        if table_name in schema_tables
-    ]
+    referenced_tables = [tables_by_key[table_key] for table_key in sorted(referenced_table_keys)]
     for column_expression in expression.find_all(Column):
         column_name = column_expression.name
         if column_name == "*":
             continue
         table_reference = column_expression.table
         if table_reference:
-            resolved_table_name = table_aliases.get(table_reference.lower())
-            if resolved_table_name is None:
+            reference_key = table_reference.lower()
+            if reference_key in unresolved_references:
+                continue
+            known_columns = _known_columns_for_reference(
+                reference_key,
+                table_references=table_references,
+                cte_references=cte_references,
+                cte_columns=cte_columns,
+                tables_by_key=tables_by_key,
+            )
+            if known_columns is None:
                 warnings.append(
                     f"Unknown table or alias referenced for column: {table_reference}.{column_name}"
                 )
                 continue
-            if resolved_table_name in cte_columns:
-                if column_name.lower() not in cte_columns[resolved_table_name]:
-                    warnings.append(
-                        f"Unknown column referenced: {table_reference}.{column_name}"
-                    )
-                continue
-            table_metadata = schema_tables.get(resolved_table_name)
-            if table_metadata is None:
-                continue
-            if column_name.lower() not in {
-                column.name.lower() for column in table_metadata.columns
-            }:
+            if column_name.lower() not in known_columns:
                 warnings.append(
                     f"Unknown column referenced: {table_reference}.{column_name}"
                 )
@@ -172,6 +198,66 @@ def _schema_reference_warnings(
             warnings.append(f"Unknown unqualified column referenced: {column_name}")
 
     return sorted(set(warnings))
+
+
+def _resolve_table_reference(
+    table_name: str,
+    schema_reference: str,
+    *,
+    tables_by_key: dict[str, DatabaseTableMetadata],
+    keys_by_table_name: dict[str, list[str]],
+) -> tuple[set[str], str | None]:
+    """Resolve one table reference to schema keys plus an optional warning.
+
+    A qualified reference resolves to that schema's table. It also resolves to a
+    default-schema table of the same name, because the metadata deliberately
+    does not record what the default schema is called, so ``public.orders``
+    cannot be told apart from any other qualifier for an unqualified ``orders``.
+    A bare reference resolves when exactly one schema owns that name; when
+    several do, it stays ambiguous and every candidate is reported so the caller
+    treats the union of their columns as known.
+    """
+
+    table_key = table_name.lower()
+    candidate_keys = keys_by_table_name.get(table_key, [])
+    if schema_reference:
+        qualified_key = f"{schema_reference}.{table_key}"
+        if qualified_key in tables_by_key:
+            return {qualified_key}, None
+        if table_key in tables_by_key:
+            return {table_key}, None
+        return set(), f"Unknown table referenced: {schema_reference}.{table_name}"
+    if not candidate_keys:
+        return set(), f"Unknown table referenced: {table_name}"
+    if len(candidate_keys) > 1:
+        return (
+            set(candidate_keys),
+            "Ambiguous table referenced in multiple schemas: "
+            f"{table_name} ({', '.join(sorted(candidate_keys))})",
+        )
+    return set(candidate_keys), None
+
+
+def _known_columns_for_reference(
+    reference_key: str,
+    *,
+    table_references: dict[str, set[str]],
+    cte_references: dict[str, set[str]],
+    cte_columns: dict[str, set[str]],
+    tables_by_key: dict[str, DatabaseTableMetadata],
+) -> set[str] | None:
+    """Return the columns a table/alias reference may expose, or None if unknown."""
+
+    resolved_tables = table_references.get(reference_key)
+    resolved_ctes = cte_references.get(reference_key)
+    if resolved_tables is None and resolved_ctes is None:
+        return None
+    known_columns: set[str] = set()
+    for cte_name in resolved_ctes or ():
+        known_columns.update(cte_columns.get(cte_name, set()))
+    for table_key in resolved_tables or ():
+        known_columns.update(column.name.lower() for column in tables_by_key[table_key].columns)
+    return known_columns
 
 
 def _cte_output_columns(expression: Expression) -> dict[str, set[str]]:

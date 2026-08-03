@@ -3637,3 +3637,131 @@ def test_referential_followup_prompt_contains_previous_result_values(
     assert "BUCKET BROTHERHOOD" in followup_generation_prompt
     assert second_result.metadata["query_pipeline_status"] == "answered"
     assert "42" in second_result.assistant_content
+
+
+def test_serialize_schema_context_qualifies_non_default_schema_tables() -> None:
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="salesorderheader",
+                schema_name="sales",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="customerid", data_type="integer", is_nullable=False
+                    )
+                ],
+                foreign_keys=[
+                    DatabaseForeignKeyMetadata(
+                        constrained_columns=["customerid"],
+                        referred_table="customer",
+                        referred_columns=["customerid"],
+                        referred_schema="person",
+                    )
+                ],
+            ),
+            DatabaseTableMetadata(
+                name="customer",
+                schema_name="person",
+                columns=[
+                    DatabaseColumnMetadata(
+                        name="customerid", data_type="integer", is_nullable=False
+                    )
+                ],
+            ),
+            DatabaseTableMetadata(
+                name="migrations",
+                columns=[
+                    DatabaseColumnMetadata(name="version", data_type="text", is_nullable=False)
+                ],
+            ),
+        ]
+    )
+
+    payload = json.loads(query_schema_context_service.serialize_schema_context(schema))
+
+    # Tables outside the default schema are named the way the generated SQL must
+    # address them; the default-schema table stays bare (no `public.` noise).
+    qualified_names = [
+        "sales.salesorderheader",
+        "person.customer",
+        "migrations",
+    ]
+    assert [table["name"] for table in payload["tables"]] == qualified_names
+    assert [table["name"] for table in payload["available_tables"]] == qualified_names
+    assert payload["selection"]["selected_tables"] == qualified_names
+    assert payload["tables"][0]["foreign_keys"][0]["referred_table"] == "person.customer"
+    assert payload["available_tables"][0]["foreign_key_tables"] == ["person.customer"]
+
+
+def test_result_coverage_counts_rows_in_a_named_schema(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    """Coverage still matches tables and counts rows when the schema is qualified."""
+
+    settings = Settings(fernet_key="test-fernet-key")
+    target_database_path = tmp_path / "coverage-multi-schema.db"
+    target_engine = create_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as connection:
+        connection.execute(text("CREATE TABLE staff (staff_id INTEGER PRIMARY KEY, name TEXT)"))
+        connection.execute(
+            text("CREATE TABLE rental (rental_id INTEGER PRIMARY KEY, staff_id INTEGER)")
+        )
+        connection.execute(text("INSERT INTO staff (staff_id, name) VALUES (1, 'Ada')"))
+        connection.execute(text("INSERT INTO staff (staff_id, name) VALUES (2, 'Grace')"))
+        connection.execute(text("INSERT INTO staff (staff_id, name) VALUES (3, 'Linus')"))
+        connection.execute(text("INSERT INTO rental (rental_id, staff_id) VALUES (10, 1)"))
+        connection.execute(text("INSERT INTO rental (rental_id, staff_id) VALUES (11, 2)"))
+
+    user = create_user(session, email="ada@example.com", password="Correct-password1!")
+    workspace = create_workspace(session, owner=user, name="Ada Analytics")
+    database_connection = create_database_connection(
+        session,
+        workspace=workspace,
+        settings=settings,
+        name="Target SQLite",
+        provider_type=DatabaseProviderType.SQLITE,
+        database_name=str(target_database_path),
+    )
+    # SQLite addresses its own database as `main`, so this is a real qualified
+    # schema whose COUNT(*) probe has to execute against a qualified table.
+    schema = DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="staff",
+                schema_name="main",
+                primary_key_columns=["staff_id"],
+            ),
+            DatabaseTableMetadata(
+                name="rental",
+                schema_name="main",
+                primary_key_columns=["rental_id"],
+                foreign_keys=[
+                    DatabaseForeignKeyMetadata(
+                        constrained_columns=["staff_id"],
+                        referred_table="staff",
+                        referred_columns=["staff_id"],
+                        referred_schema="main",
+                    )
+                ],
+            ),
+        ]
+    )
+
+    coverage = query_pipeline_service.evaluate_result_coverage(
+        question="Her personelin kiralama sayısını göster",
+        sql="SELECT staff_id, COUNT(*) AS rental_count FROM main.rental GROUP BY staff_id",
+        schema=schema,
+        database_connection=database_connection,
+        settings=settings,
+        dialect="sqlite",
+        execution_metadata={
+            "columns": ["staff_id", "rental_count"],
+            "row_count": 2,
+            "row_limit": 20,
+        },
+    )
+
+    assert coverage["status"] == "warning"
+    assert coverage["candidate_tables"] == ["main.staff"]
+    assert coverage["table_counts"] == {"main.staff": 3}

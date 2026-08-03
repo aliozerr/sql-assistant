@@ -4,6 +4,7 @@ Safety and metadata:
 - Use only metadata names from `tables`, `available_tables`, memory, or conversation context.
 - `tables` has detailed metadata. Prefer it for joins and data types.
 - `available_tables` is the exact compact catalog for every table/column. Its column format is `name:type_family`.
+- Table names are given exactly as the query must address them. A name containing a dot is already schema-qualified (`sales.salesorderheader`) and must keep that qualifier everywhere it appears — in FROM, JOIN, and `referred_table` join targets. A name without a dot needs no schema prefix; never invent one.
 - If a needed table/column is absent from both `tables` and `available_tables`, return `sql:null`.
 - Output exactly one SELECT/WITH query. No writes, DDL, PRAGMA, transactions, stored routine calls, or multiple statements.
 - Use explicit columns; use SELECT * only when the user explicitly asks for all fields/details.

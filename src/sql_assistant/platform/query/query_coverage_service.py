@@ -8,7 +8,12 @@ comparing the returned row count to candidate base-table counts.
 from __future__ import annotations
 
 from sql_assistant.core.config import Settings
-from sql_assistant.platform.metadata.database_metadata_service import DatabaseSchemaMetadata
+from sql_assistant.platform.metadata.database_metadata_service import (
+    DatabaseSchemaMetadata,
+    build_table_lookup,
+    qualified_foreign_key_target,
+    qualified_table_name,
+)
 from sql_assistant.platform.models import DatabaseConnection
 from sql_assistant.platform.query.query_execution_service import count_readonly_rows
 from sql_assistant.platform.query.query_sql_analysis import _referenced_table_names
@@ -60,7 +65,8 @@ def evaluate_result_coverage(
         settings,
         count_sql_by_table={
             table_name: (
-                f"SELECT COUNT(*) AS row_count FROM {_quote_identifier(table_name, dialect)}"
+                "SELECT COUNT(*) AS row_count FROM "
+                f"{_quote_qualified_identifier(table_name, dialect)}"
             )
             for table_name in candidate_tables
         },
@@ -121,27 +127,40 @@ def _coverage_candidate_tables(
         return []
 
     result_column_names = {_normalize_identifier(column) for column in result_columns}
-    schema_tables = {table.name: table for table in schema.tables}
+    # Accepts qualified and bare references alike, so a table in a named schema
+    # is still found whether or not the statement qualified it.
+    schema_tables = build_table_lookup(schema.tables)
     candidates: set[str] = set()
     for table_name in referenced_tables:
-        table = schema_tables.get(table_name)
+        table = schema_tables.get(_normalize_identifier(table_name))
         if table is None:
             continue
         if any(
             _normalize_identifier(column) in result_column_names
             for column in table.primary_key_columns
         ):
-            candidates.add(table.name)
+            candidates.add(qualified_table_name(table))
         for foreign_key in table.foreign_keys:
             if all(
                 _normalize_identifier(column) in result_column_names
                 for column in foreign_key.constrained_columns
             ):
-                referred_table = foreign_key.referred_table
-                if referred_table is not None and referred_table in schema_tables:
+                referred_table = qualified_foreign_key_target(foreign_key)
+                if referred_table is not None and referred_table.casefold() in schema_tables:
                     candidates.add(referred_table)
 
     return sorted(candidates)
+
+
+def _quote_qualified_identifier(identifier: str, dialect: str) -> str:
+    """Quote each part of a possibly schema-qualified name for a count query.
+
+    Candidate names are built from schema metadata, so a dot is always the
+    schema separator and each part is quoted on its own — quoting the whole
+    string would ask for a table literally named ``sales.customer``.
+    """
+
+    return ".".join(_quote_identifier(part, dialect) for part in identifier.split("."))
 
 
 def _quote_identifier(identifier: str, dialect: str) -> str:

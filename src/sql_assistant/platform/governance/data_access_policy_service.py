@@ -22,21 +22,35 @@ Enforcement is **fail-closed** by design:
 Connections without rules short-circuit to ``not_applicable`` with zero
 behavioral change, so existing workspaces are unaffected until an admin
 creates the first rule.
+
+Multi-schema semantics (over-denying is acceptable, under-denying never is):
+
+- A **bare** rule (``customer``) denies that table name in *every* schema.
+- A **qualified** rule (``sales.customer``) denies only that schema's table.
+- A reference whose schema cannot be determined — an unqualified reference, or
+  a table in the connection's default schema, both of which carry no schema —
+  is denied by *any* rule naming that table, qualified or not. The engine
+  refuses to assume an unqualified ``customer`` is the schema the rule does not
+  cover.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import cast
 from uuid import UUID
 
 import sqlglot
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlglot import expressions as exp
-from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.errors import ParseError, SqlglotError
 from sqlglot.optimizer.qualify import qualify
 
-from sql_assistant.platform.metadata.database_metadata_service import DatabaseSchemaMetadata
+from sql_assistant.platform.metadata.database_metadata_service import (
+    DatabaseSchemaMetadata,
+    qualify_table_name,
+)
 from sql_assistant.platform.models import (
     DataAccessPolicyRule,
     DataAccessPolicyRuleType,
@@ -52,6 +66,12 @@ _MANAGER_ROLES = {WorkspaceRole.OWNER, WorkspaceRole.ADMIN}
 POLICY_STATUS_NOT_APPLICABLE = "not_applicable"
 POLICY_STATUS_ALLOWED = "allowed"
 POLICY_STATUS_DENIED = "denied"
+
+# Key the connection's default schema under the empty string in the nested
+# sqlglot mapping: sqlglot requires one uniform nesting depth, and the default
+# schema's real name is deliberately not stored on the metadata (that omission
+# is what keeps single-schema schema hashes stable).
+_DEFAULT_SCHEMA_KEY = ""
 
 
 @dataclass(frozen=True)
@@ -81,9 +101,16 @@ class DataAccessPolicyRuleNotFoundError(DataAccessPolicyRuleError):
 
 
 def normalize_policy_identifier(name: str) -> str:
-    """Normalize a table/column identifier for case-insensitive rule matching."""
+    """Normalize a table/column identifier for case-insensitive rule matching.
 
-    return name.strip().strip('"').lower()
+    Handles the dotted, schema-qualified form (``"Sales"."Customer"`` →
+    ``sales.customer``) so a rule may name either a bare table or one specific
+    schema's table. Each part is stripped and unquoted independently; a trailing
+    or leading empty part is dropped so ``sales.`` normalizes to ``sales``.
+    """
+
+    parts = [part.strip().strip('"').strip().lower() for part in name.split(".")]
+    return ".".join(part for part in parts if part)
 
 
 def list_data_access_policy_rules(
@@ -128,6 +155,10 @@ def create_data_access_policy_rule(
     if not normalized_table:
         raise DataAccessPolicyRuleValidationError(
             "A table name is required for a policy rule."
+        )
+    if normalized_table.count(".") > 1:
+        raise DataAccessPolicyRuleValidationError(
+            "A table name must be either 'table' or 'schema.table'."
         )
     if rule_type == DataAccessPolicyRuleType.DENY_COLUMN and not normalized_column:
         raise DataAccessPolicyRuleValidationError(
@@ -320,7 +351,10 @@ def _find_policy_violations(
             schema=_sqlglot_schema_mapping(schema),
             dialect=dialect,
         )
-    except OptimizeError as error:
+    except SqlglotError as error:
+        # Covers OptimizeError (unknown/ambiguous columns) and SchemaError
+        # (ambiguous or wrongly-qualified table names across schemas): both mean
+        # the statement's reads are not knowable, so it is blocked.
         return [
             "Data access policy could not resolve every table and column "
             f"reference, so the statement was blocked: {error}"
@@ -330,7 +364,7 @@ def _find_policy_violations(
 
     table_names_by_ref = _table_names_by_reference(qualified)
     for referenced_table in set().union(*table_names_by_ref.values(), set()):
-        if referenced_table in denied_tables:
+        if _is_denied_table(referenced_table, denied_tables):
             violations.add(f"Access to table '{referenced_table}' is denied by policy.")
 
     output_aliases = _select_output_aliases(qualified)
@@ -359,7 +393,7 @@ def _find_policy_violations(
         # a column matching a denied (table, column) pair for ANY candidate
         # denies, so alias reuse can only over-deny, never under-deny.
         for candidate_table in candidate_tables:
-            if (candidate_table, column_name) in denied_columns:
+            if _is_denied_column(candidate_table, column_name, denied_columns):
                 violations.add(
                     f"Access to column '{candidate_table}.{column_name}' is "
                     "denied by policy."
@@ -368,24 +402,96 @@ def _find_policy_violations(
     return sorted(violations)
 
 
-def _sqlglot_schema_mapping(schema: DatabaseSchemaMetadata) -> dict[str, object]:
-    """Build the {table: {column: type}} mapping sqlglot's qualify expects."""
+def _split_policy_identifier(identifier: str) -> tuple[str | None, str]:
+    """Split a normalized identifier into ``(schema, name)``; schema may be None."""
 
-    return {
-        table.name: {column.name: column.data_type or "TEXT" for column in table.columns}
-        for table in schema.tables
-    }
+    schema_name, separator, table_name = identifier.rpartition(".")
+    return (schema_name if separator else None), table_name
+
+
+def _table_identifier_matches(reference: str, rule_identifier: str) -> bool:
+    """Return whether a resolved table reference is covered by a rule's name.
+
+    Fail-closed by construction:
+
+    - the table names must match (that part is never guessed);
+    - a bare rule covers the table in every schema;
+    - a qualified rule covers its own schema, and also covers a reference whose
+      schema is unknown (unqualified or default-schema), because proving such a
+      reference is *not* the rule's table would require guessing.
+    """
+
+    reference_schema, reference_table = _split_policy_identifier(reference)
+    rule_schema, rule_table = _split_policy_identifier(rule_identifier)
+    if reference_table != rule_table:
+        return False
+    if rule_schema is None:
+        return True
+    return reference_schema is None or reference_schema == rule_schema
+
+
+def _is_denied_table(reference: str, denied_tables: set[str]) -> bool:
+    """Return whether any deny_table rule covers this table reference."""
+
+    return any(
+        _table_identifier_matches(reference, rule_identifier)
+        for rule_identifier in denied_tables
+    )
+
+
+def _is_denied_column(
+    reference: str,
+    column_name: str,
+    denied_columns: set[tuple[str, str]],
+) -> bool:
+    """Return whether any deny_column rule covers this table/column reference."""
+
+    return any(
+        rule_column == column_name
+        and _table_identifier_matches(reference, rule_identifier)
+        for rule_identifier, rule_column in denied_columns
+    )
+
+
+def _sqlglot_schema_mapping(schema: DatabaseSchemaMetadata) -> dict[str, object]:
+    """Build the column-type mapping sqlglot's ``qualify`` resolves against.
+
+    Single-schema metadata keeps the flat ``{table: {column: type}}`` shape.
+    As soon as one table lives outside the default schema the mapping becomes
+    nested (``{schema: {table: {column: type}}}``) so ``qualify`` can attribute
+    ``sales.customer`` and ``person.customer`` separately — sqlglot rejects
+    mixed nesting depths, so default-schema tables move under
+    ``_DEFAULT_SCHEMA_KEY`` in that case rather than staying at the top level.
+    """
+
+    if not any(table.schema_name for table in schema.tables):
+        return {
+            table.name: {column.name: column.data_type or "TEXT" for column in table.columns}
+            for table in schema.tables
+        }
+
+    nested: dict[str, dict[str, dict[str, str]]] = {}
+    for table in schema.tables:
+        schema_key = table.schema_name or _DEFAULT_SCHEMA_KEY
+        nested.setdefault(schema_key, {})[table.name] = {
+            column.name: column.data_type or "TEXT" for column in table.columns
+        }
+    return cast(dict[str, object], nested)
 
 
 def _table_names_by_reference(qualified: exp.Expr) -> dict[str, set[str]]:
     """Map alias/name references to every table name they may resolve to.
 
-    A reference maps to a *set* because the same alias can be reused for
-    different tables in different scopes; downstream checks treat a column as
-    a read of every candidate, so ambiguity only over-denies. CTE references
-    appear as ``exp.Table`` nodes too; when a CTE name shadows a real schema
-    table the name stays in the map, which makes the check deliberately
-    conservative (a CTE named after a denied table denies).
+    Table names are keyed by their **qualified** form (``sales.customer``) so
+    the same bare name in two schemas stays two distinct reads; a table in the
+    default schema has no schema part and keeps its bare name. Each reference
+    maps to a *set* because the same alias can be reused for different tables
+    in different scopes, and because a bare reference in a multi-schema database
+    may stand for several candidates; downstream checks treat a column as a read
+    of every candidate, so ambiguity only over-denies. CTE references appear as
+    ``exp.Table`` nodes too; when a CTE name shadows a real schema table the
+    name stays in the map, which makes the check deliberately conservative (a
+    CTE named after a denied table denies).
     """
 
     mapping: dict[str, set[str]] = {}
@@ -393,9 +499,12 @@ def _table_names_by_reference(qualified: exp.Expr) -> dict[str, set[str]]:
         table_name = normalize_policy_identifier(table.name)
         if not table_name:
             continue
+        schema_name = normalize_policy_identifier(table.db or "")
+        qualified_name = qualify_table_name(schema_name or None, table_name)
         reference = normalize_policy_identifier(table.alias or "") or table_name
-        mapping.setdefault(reference, set()).add(table_name)
-        mapping.setdefault(table_name, set()).add(table_name)
+        mapping.setdefault(reference, set()).add(qualified_name)
+        mapping.setdefault(table_name, set()).add(qualified_name)
+        mapping.setdefault(qualified_name, set()).add(qualified_name)
     return mapping
 
 

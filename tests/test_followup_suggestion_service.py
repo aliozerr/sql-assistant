@@ -415,6 +415,51 @@ def test_build_followup_schema_tables_falls_back_to_full_schema_when_unmatched()
     assert {table.name for table in tables} == {"customer", "rental"}
 
 
+def multi_schema() -> DatabaseSchemaMetadata:
+    return DatabaseSchemaMetadata(
+        tables=[
+            DatabaseTableMetadata(
+                name="customer",
+                schema_name="sales",
+                columns=[_column("customer_id"), _column("store_id")],
+            ),
+            DatabaseTableMetadata(
+                name="customer",
+                schema_name="person",
+                columns=[_column("customer_id"), _column("email")],
+            ),
+            DatabaseTableMetadata(
+                name="rental",
+                schema_name="sales",
+                columns=[_column("rental_id"), _column("customer_id")],
+            ),
+        ]
+    )
+
+
+def test_build_followup_schema_tables_grounds_on_the_referenced_schema() -> None:
+    tables = build_followup_schema_tables(
+        sql="SELECT email FROM person.customer",
+        schema=multi_schema(),
+        dialect="postgres",
+    )
+
+    # Only the schema the statement actually read is grounded, not its
+    # same-named sibling in another schema.
+    assert [table.name for table in tables] == ["person.customer"]
+    assert tables[0].columns == ["customer_id", "email"]
+
+
+def test_build_followup_schema_tables_resolves_an_unqualified_reference() -> None:
+    tables = build_followup_schema_tables(
+        sql="SELECT rental_id FROM rental",
+        schema=multi_schema(),
+        dialect="postgres",
+    )
+
+    assert [table.name for table in tables] == ["sales.rental"]
+
+
 def test_parse_drops_suggestion_with_hallucinated_identifier() -> None:
     payload = {
         "suggestions": [

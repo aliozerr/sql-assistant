@@ -34,7 +34,7 @@ from enum import StrEnum
 from typing import cast
 
 import sqlglot
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlglot import expressions as exp
 from sqlglot.errors import ParseError
@@ -48,7 +48,7 @@ from sql_assistant.evaluation.dataset import (
 from sql_assistant.evaluation.difficulty import DifficultyError, analyze_sql
 from sql_assistant.platform.metadata.database_metadata_service import (
     DatabaseSchemaMetadata,
-    _discover_table_metadata,
+    discover_schema_metadata_from_engine,
 )
 from sql_assistant.platform.metadata.schema_snapshot_service import (
     hash_schema_json,
@@ -522,14 +522,13 @@ def lint_dataset(
 
 
 def introspect_live_schema(engine: Engine) -> DatabaseSchemaMetadata:
-    """Discover the live schema, reusing the app's table introspection."""
+    """Discover the live schema, reusing the app's multi-schema introspection.
 
-    inspector = inspect(engine)
-    tables = [
-        _discover_table_metadata(engine, table_name, sample_values=False)
-        for table_name in inspector.get_table_names()
-    ]
-    return DatabaseSchemaMetadata(tables=tables)
+    Shares one code path with connection discovery so the linter's live schema
+    hash is comparable to the hash a stored snapshot would produce.
+    """
+
+    return discover_schema_metadata_from_engine(engine, sample_values=False)
 
 
 def compute_live_schema_hash(engine: Engine) -> str:

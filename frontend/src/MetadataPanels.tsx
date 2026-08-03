@@ -1,4 +1,29 @@
-import type { DatabaseRoutinesMetadata, DatabaseSchemaMetadata } from "./types";
+import type {
+  DatabaseRoutinesMetadata,
+  DatabaseSchemaMetadata,
+  DatabaseTableMetadata,
+} from "./types";
+import { qualifiedTableName } from "./lib/schemaMetadata";
+
+/**
+ * Group tables by schema in discovery order. Returns a single unlabeled group
+ * for a single-schema database so those panels look exactly as they always did.
+ */
+function groupTablesBySchema(
+  tables: DatabaseTableMetadata[],
+): { schema: string | null; tables: DatabaseTableMetadata[] }[] {
+  const groups: { schema: string | null; tables: DatabaseTableMetadata[] }[] = [];
+  for (const table of tables) {
+    const schema = table.schema_name ?? null;
+    const current = groups.find((group) => group.schema === schema);
+    if (current === undefined) {
+      groups.push({ schema, tables: [table] });
+    } else {
+      current.tables.push(table);
+    }
+  }
+  return groups;
+}
 
 function SnapshotMeta({ hash, source }: { hash: string | null; source: string | null }) {
   if (!source && !hash) {
@@ -44,6 +69,9 @@ export function SchemaPanel({ schema }: { schema: DatabaseSchemaMetadata | null 
     );
   }
 
+  const groups = groupTablesBySchema(schema.tables);
+  const showSchemaHeadings = groups.length > 1 || groups[0]?.schema !== null;
+
   return (
     <article className="metadata-card">
       <div className="metadata-card-header">
@@ -51,28 +79,38 @@ export function SchemaPanel({ schema }: { schema: DatabaseSchemaMetadata | null 
           <p className="eyebrow">Schema</p>
           <h3>Tables and columns</h3>
         </div>
-        <span>{schema.tables.length} tables</span>
+        <span>
+          {schema.tables.length} tables
+          {showSchemaHeadings ? ` · ${groups.length} schemas` : ""}
+        </span>
       </div>
       <SnapshotMeta hash={schema.schema_hash} source={schema.snapshot_source} />
       <div className="schema-list">
-        {schema.tables.map((table) => (
-          <details key={table.name} open={schema.tables.length === 1}>
-            <summary>
-              <strong>{table.name}</strong>
-              <span>{table.columns.length} columns</span>
-            </summary>
-            <div className="column-list">
-              {table.columns.map((column) => (
-                <div key={column.name}>
-                  <strong>{column.name}</strong>
-                  <span>
-                    {column.data_type}
-                    {column.is_nullable ? "" : " not null"}
-                  </span>
+        {groups.map((group) => (
+          <div className="schema-group" key={group.schema ?? "__default__"}>
+            {showSchemaHeadings ? (
+              <p className="schema-group-label">{group.schema ?? "default schema"}</p>
+            ) : null}
+            {group.tables.map((table) => (
+              <details key={qualifiedTableName(table)} open={schema.tables.length === 1}>
+                <summary>
+                  <strong>{table.name}</strong>
+                  <span>{table.columns.length} columns</span>
+                </summary>
+                <div className="column-list">
+                  {table.columns.map((column) => (
+                    <div key={column.name}>
+                      <strong>{column.name}</strong>
+                      <span>
+                        {column.data_type}
+                        {column.is_nullable ? "" : " not null"}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </details>
+              </details>
+            ))}
+          </div>
         ))}
       </div>
     </article>

@@ -77,9 +77,16 @@ human approval** before learned examples are reused.
   [Evaluation benchmark](#evaluation-benchmark).
 - 👥 **Workspaces, roles & invitations** — owner / admin / member roles, hashed-token invitations, and
   workspace-scoped audit logs.
+- 🗂️ **Multi-schema databases** — discovery walks every non-system schema, so a database like
+  AdventureWorks (68 tables across `sales`/`person`/`production`/`humanresources`/`purchasing`) is
+  fully visible. Tables outside the connection's default schema are addressed as `schema.table` end to
+  end — prompt context, generated SQL, safety checks, policy rules, and the ER diagram — while
+  single-schema databases stay completely unqualified (and keep their existing `schema_hash`).
 - 🛡️ **Per-connection data access policies** — owners/admins attach deny-table / deny-column rules to a
   database connection; member queries that touch a denied table or column (or that can't be fully
   resolved against the schema) are blocked fail-closed before execution, while owners/admins bypass.
+  A rule may be written bare (`customer` — denies that table in *every* schema) or qualified
+  (`sales.customer` — denies only that schema's table).
 - 📈 **Observability** — per-operation latency (p50/p95), token usage, and operation status, scoped per
   workspace.
 

@@ -667,6 +667,7 @@ class DatabaseForeignKeyMetadataResponse(BaseModel):
     constrained_columns: list[str]
     referred_table: str | None
     referred_columns: list[str]
+    referred_schema: str | None = None
 
 
 class DatabaseIndexMetadataResponse(BaseModel):
@@ -681,6 +682,9 @@ class DatabaseTableMetadataResponse(BaseModel):
     """Table metadata returned by schema discovery endpoints."""
 
     name: str
+    # None for the connection's default schema, so single-schema payloads are
+    # unchanged for existing clients.
+    schema_name: str | None = None
     columns: list[DatabaseColumnMetadataResponse]
     primary_key_columns: list[str]
     foreign_keys: list[DatabaseForeignKeyMetadataResponse]

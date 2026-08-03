@@ -12,6 +12,8 @@ from sql_assistant.platform.governance.data_access_policy_service import (
     POLICY_STATUS_ALLOWED,
     POLICY_STATUS_DENIED,
     POLICY_STATUS_NOT_APPLICABLE,
+    DataAccessPolicyRuleValidationError,
+    create_data_access_policy_rule,
     evaluate_data_access_policy,
     normalize_policy_identifier,
     serialize_data_access_policy_metadata,
@@ -112,6 +114,33 @@ SCHEMA = DatabaseSchemaMetadata(
                 DatabaseColumnMetadata(name="token", data_type="text", is_nullable=False),
             ],
         ),
+    ]
+)
+
+
+def _table(
+    name: str,
+    schema_name: str | None,
+    column_names: list[str],
+) -> DatabaseTableMetadata:
+    return DatabaseTableMetadata(
+        name=name,
+        schema_name=schema_name,
+        columns=[
+            DatabaseColumnMetadata(name=column, data_type="text", is_nullable=True)
+            for column in column_names
+        ],
+    )
+
+
+# Two schemas own a `customer` table, one table name is unique across schemas,
+# and one table lives in the connection's default schema (no qualifier at all).
+MULTI_SCHEMA = DatabaseSchemaMetadata(
+    tables=[
+        _table("customer", "sales", ["id", "name", "region_id"]),
+        _table("customer", "person", ["id", "name", "email"]),
+        _table("orders", "sales", ["id", "customer_id", "total"]),
+        _table("audit", None, ["id", "note"]),
     ]
 )
 
@@ -380,6 +409,167 @@ def test_serialize_includes_bypass_reason_only_when_present(
     }
 
 
+def test_normalize_policy_identifier_handles_the_qualified_form() -> None:
+    assert normalize_policy_identifier('"Sales"."Customer"') == "sales.customer"
+    assert normalize_policy_identifier(" Sales . Customer ") == "sales.customer"
+    assert normalize_policy_identifier("customer") == "customer"
+    assert normalize_policy_identifier("sales.") == "sales"
+
+
+def test_qualified_rule_is_rejected_beyond_schema_and_table(
+    session: Session, context: dict[str, object]
+) -> None:
+    workspace = context["workspace"]
+    connection = context["connection"]
+    assert isinstance(workspace, Workspace)
+    assert isinstance(connection, DatabaseConnection)
+    with pytest.raises(DataAccessPolicyRuleValidationError):
+        create_data_access_policy_rule(
+            session,
+            workspace=workspace,
+            database_connection=connection,
+            rule_type=DataAccessPolicyRuleType.DENY_TABLE,
+            table_name="warehouse.sales.customer",
+        )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT id FROM sales.customer",
+        "SELECT id FROM person.customer",
+        "SELECT c.name FROM sales.customer c",
+    ],
+)
+def test_bare_rule_denies_the_table_in_every_schema(
+    session: Session, context: dict[str, object], sql: str
+) -> None:
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "customer")
+    decision = evaluate(session, context, sql, schema=MULTI_SCHEMA)
+    assert decision.is_denied, sql
+
+
+def test_qualified_rule_denies_only_its_own_schema(
+    session: Session, context: dict[str, object]
+) -> None:
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "sales.customer")
+
+    denied = evaluate(session, context, "SELECT id FROM sales.customer", schema=MULTI_SCHEMA)
+    assert denied.is_denied
+    assert "sales.customer" in denied.violations[0]
+
+    allowed = evaluate(session, context, "SELECT id FROM person.customer", schema=MULTI_SCHEMA)
+    assert allowed.status == POLICY_STATUS_ALLOWED
+
+
+def test_ambiguous_unqualified_reference_fails_closed(
+    session: Session, context: dict[str, object]
+) -> None:
+    # `customer` exists in two schemas: the statement's real read is unknowable,
+    # so it is blocked rather than resolved to a guess.
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "sales.customer")
+    decision = evaluate(session, context, "SELECT id FROM customer", schema=MULTI_SCHEMA)
+    assert decision.is_denied
+    assert any("could not" in violation for violation in decision.violations)
+
+
+def test_unqualified_reference_to_a_unique_table_is_denied_by_a_qualified_rule(
+    session: Session, context: dict[str, object]
+) -> None:
+    # `orders` resolves (only one schema owns it) but the reference itself
+    # carries no schema, so a qualified rule on that table name still denies.
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "sales.orders")
+    decision = evaluate(session, context, "SELECT id FROM orders", schema=MULTI_SCHEMA)
+    assert decision.is_denied
+
+
+def test_unqualified_reference_passes_when_no_rule_names_that_table(
+    session: Session, context: dict[str, object]
+) -> None:
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "sales.customer")
+    decision = evaluate(session, context, "SELECT id FROM orders", schema=MULTI_SCHEMA)
+    assert decision.status == POLICY_STATUS_ALLOWED
+
+
+def test_default_schema_table_is_matched_alongside_named_schemas(
+    session: Session, context: dict[str, object]
+) -> None:
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "audit")
+
+    denied = evaluate(session, context, "SELECT note FROM audit", schema=MULTI_SCHEMA)
+    assert denied.is_denied
+    assert "'audit'" in denied.violations[0]
+
+    # ...and the nested mapping still resolves the named schemas around it.
+    allowed = evaluate(session, context, "SELECT id FROM sales.customer", schema=MULTI_SCHEMA)
+    assert allowed.status == POLICY_STATUS_ALLOWED
+
+
+def test_qualified_column_rule_denies_only_its_own_schema(
+    session: Session, context: dict[str, object]
+) -> None:
+    add_rule(
+        session,
+        context,
+        DataAccessPolicyRuleType.DENY_COLUMN,
+        "person.customer",
+        "name",
+    )
+
+    denied = evaluate(session, context, "SELECT name FROM person.customer", schema=MULTI_SCHEMA)
+    assert denied.is_denied
+    assert any("person.customer.name" in violation for violation in denied.violations)
+
+    allowed = evaluate(session, context, "SELECT name FROM sales.customer", schema=MULTI_SCHEMA)
+    assert allowed.status == POLICY_STATUS_ALLOWED
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT name FROM sales.customer",
+        "SELECT name FROM person.customer",
+        "SELECT c.name FROM person.customer c",
+        "SELECT * FROM sales.customer",
+    ],
+)
+def test_bare_column_rule_denies_the_column_in_every_schema(
+    session: Session, context: dict[str, object], sql: str
+) -> None:
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_COLUMN, "customer", "name")
+    assert evaluate(session, context, sql, schema=MULTI_SCHEMA).is_denied, sql
+
+
+def test_cross_schema_join_denies_on_the_denied_side_only(
+    session: Session, context: dict[str, object]
+) -> None:
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "person.customer")
+    sql = (
+        "SELECT o.total FROM sales.orders o "
+        "JOIN sales.customer c ON c.id = o.customer_id"
+    )
+    assert evaluate(session, context, sql, schema=MULTI_SCHEMA).status == POLICY_STATUS_ALLOWED
+
+    denied_sql = (
+        "SELECT o.total FROM sales.orders o "
+        "JOIN person.customer c ON c.id = o.customer_id"
+    )
+    assert evaluate(session, context, denied_sql, schema=MULTI_SCHEMA).is_denied
+
+
+def test_cte_shadowing_a_qualified_denied_table_is_conservatively_denied(
+    session: Session, context: dict[str, object]
+) -> None:
+    add_rule(session, context, DataAccessPolicyRuleType.DENY_TABLE, "sales.customer")
+    decision = evaluate(
+        session,
+        context,
+        "WITH customer AS (SELECT 1 AS x) SELECT x FROM customer",
+        schema=MULTI_SCHEMA,
+    )
+    assert decision.is_denied
+
+
 def test_rerun_edited_sql_is_policy_gated(
     session: Session, context: dict[str, object], tmp_path
 ) -> None:
@@ -442,6 +632,88 @@ def test_rerun_edited_sql_is_policy_gated(
         database_connection=connection,
         settings=settings,
         sql="SELECT salary FROM employees",
+    )
+    assert allowed.execution.row_count == 2
+    assert allowed.data_access_policy.status == POLICY_STATUS_ALLOWED
+
+
+def test_rerun_edited_sql_is_policy_gated_per_schema(
+    session: Session, context: dict[str, object], tmp_path
+) -> None:
+    """The rerun path resolves qualified SQL through the same multi-schema gates.
+
+    No rerun-specific code is involved: it validates, safety-checks, policy-gates,
+    and executes through the shared services, so a qualified rule must deny only
+    the schema it names while the other schema still executes.
+    """
+
+    from sqlalchemy import create_engine as create_target_engine
+    from sqlalchemy import text
+
+    from sql_assistant.core.config import Settings
+    from sql_assistant.platform.metadata.schema_snapshot_service import (
+        create_database_schema_snapshot,
+    )
+    from sql_assistant.platform.query.chat_sql_rerun_service import (
+        ChatSqlRerunValidationError,
+        rerun_edited_sql,
+    )
+
+    target_database_path = tmp_path / "rerun-multi-schema.db"
+    target_engine = create_target_engine(f"sqlite:///{target_database_path}")
+    with target_engine.begin() as target:
+        target.execute(
+            text("CREATE TABLE employees (id INTEGER PRIMARY KEY, salary INTEGER)")
+        )
+        target.execute(text("INSERT INTO employees (salary) VALUES (100), (200)"))
+
+    workspace = context["workspace"]
+    connection = context["connection"]
+    member = context["member"]
+    assert isinstance(workspace, Workspace)
+    assert isinstance(connection, DatabaseConnection)
+    assert isinstance(member, User)
+    connection.provider_type = DatabaseProviderType.SQLITE
+    connection.database_name = str(target_database_path)
+    connection.username = None
+    connection.encrypted_password = None
+    # SQLite addresses its own database as `main`, which gives a real two-schema
+    # snapshot whose `main` side is genuinely executable.
+    create_database_schema_snapshot(
+        session,
+        workspace,
+        connection,
+        DatabaseSchemaMetadata(
+            tables=[
+                _table("employees", "main", ["id", "salary"]),
+                _table("employees", "hr", ["id", "salary"]),
+            ]
+        ),
+    )
+    session.commit()
+    add_rule(
+        session, context, DataAccessPolicyRuleType.DENY_COLUMN, "hr.employees", "salary"
+    )
+    settings = Settings(fernet_key="test-fernet-key")
+
+    with pytest.raises(ChatSqlRerunValidationError) as denied:
+        rerun_edited_sql(
+            session,
+            user=member,
+            workspace=workspace,
+            database_connection=connection,
+            settings=settings,
+            sql="SELECT salary FROM hr.employees",
+        )
+    assert "denied by policy" in str(denied.value)
+
+    allowed = rerun_edited_sql(
+        session,
+        user=member,
+        workspace=workspace,
+        database_connection=connection,
+        settings=settings,
+        sql="SELECT salary FROM main.employees",
     )
     assert allowed.execution.row_count == 2
     assert allowed.data_access_policy.status == POLICY_STATUS_ALLOWED

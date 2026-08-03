@@ -390,6 +390,8 @@ export type DatabaseForeignKeyMetadata = {
   constrained_columns: string[];
   referred_table: string | null;
   referred_columns: string[];
+  // Absent/null when the referred table is in the connection's default schema.
+  referred_schema?: string | null;
 };
 
 export type DatabaseIndexMetadata = {
@@ -400,6 +402,9 @@ export type DatabaseIndexMetadata = {
 
 export type DatabaseTableMetadata = {
   name: string;
+  // Absent/null for the connection's default schema, where tables stay
+  // unqualified; any other schema is part of the table's addressable name.
+  schema_name?: string | null;
   columns: DatabaseColumnMetadata[];
   primary_key_columns: string[];
   foreign_keys: DatabaseForeignKeyMetadata[];
