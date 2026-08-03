@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowLeft, LayoutDashboard, Plus, RefreshCw, Trash2 } from "lucide-react";
 
 import { canRenderVisualization, getVisualizationPlanPreview } from "./ChatSessionShell";
 import { ResultExportActions } from "./ResultExportActions";
+import type { WithAuthenticatedSession } from "./app/deps";
 import {
   createDashboard,
   deleteDashboard,
@@ -13,15 +14,24 @@ import {
 } from "./lib/api";
 import { resolveChartLocale } from "./lib/chartFormat";
 import type { ChartLocale } from "./lib/chartFormat";
+import { createConcurrencyLimiter } from "./lib/concurrency";
+import type { ConcurrencyLimiter } from "./lib/concurrency";
 import type { Dashboard, ResponseLanguage, SavedReport, SavedReportRunResult } from "./types";
+
+// Cap how many saved-report runs a single dashboard fires at the customer's
+// database at once; the rest queue and start as slots free up. Opening a
+// dashboard with dozens of reports must not launch dozens of simultaneous
+// queries.
+const DASHBOARD_RUN_CONCURRENCY = 5;
 
 const LazyVisualizationChart = lazy(() =>
   import("./ChatVisualizationChart").then((module) => ({ default: module.VisualizationChart })),
 );
 
 type DashboardsPanelProps = {
-  accessToken: string;
+  isCurrentWorkspace: (workspaceId: string) => boolean;
   responseLanguage?: ResponseLanguage;
+  withAuthenticatedSession: WithAuthenticatedSession;
   workspaceId: string;
 };
 
@@ -42,36 +52,64 @@ function errorMessage(error: unknown): string {
 }
 
 function DashboardReportCard({
-  accessToken,
   chartLocale,
-  workspaceId,
+  isWorkspaceCurrent,
+  limiter,
   report,
+  runReport,
 }: {
-  accessToken: string;
   chartLocale: ChartLocale;
-  workspaceId: string;
+  isWorkspaceCurrent: () => boolean;
+  limiter: ConcurrencyLimiter;
   report: SavedReport;
+  runReport: (reportId: string) => Promise<SavedReportRunResult>;
 }): ReactNode {
   const [result, setResult] = useState<SavedReportRunResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [showChart, setShowChart] = useState(true);
+  const aliveRef = useRef(true);
 
   const run = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      setResult(await runSavedReport(accessToken, workspaceId, report.id));
+      // Queue the run through the shared limiter so a large dashboard caps how
+      // many queries hit the database at once. The card still renders the moment
+      // its own run resolves, keeping the grid incremental.
+      const runResult = await limiter.run(() => {
+        // Skip the database hit entirely if this card was unmounted (dashboard
+        // closed or switched) or the workspace changed while it waited in the
+        // queue — the dashboard must not keep hammering a database the user has
+        // navigated away from.
+        if (!aliveRef.current || !isWorkspaceCurrent()) {
+          return Promise.resolve(null);
+        }
+        return runReport(report.id);
+      });
+      if (!aliveRef.current || runResult === null) {
+        return;
+      }
+      setResult(runResult);
     } catch (caught) {
+      if (!aliveRef.current) {
+        return;
+      }
       setError(errorMessage(caught));
       setResult(null);
     } finally {
-      setIsLoading(false);
+      if (aliveRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, [accessToken, workspaceId, report.id]);
+  }, [isWorkspaceCurrent, limiter, report.id, runReport]);
 
   useEffect(() => {
+    aliveRef.current = true;
     void run();
+    return () => {
+      aliveRef.current = false;
+    };
   }, [run]);
 
   const preview = result ? toResultPreview(result) : null;
@@ -183,14 +221,26 @@ function formatCell(value: unknown): string {
 }
 
 export function SavedReportDashboardsPanel({
-  accessToken,
+  isCurrentWorkspace,
   responseLanguage,
+  withAuthenticatedSession,
   workspaceId,
 }: DashboardsPanelProps): ReactNode {
   const chartLocale = resolveChartLocale(
     responseLanguage,
     typeof navigator !== "undefined" ? navigator.language : null,
   );
+  // withAuthenticatedSession and isCurrentWorkspace are fresh closures every
+  // render; hold them in refs so the memoized callbacks below stay stable (no
+  // effect re-runs) while always reaching through the latest values. The wrapper
+  // refreshes the access token on a 401, so a dashboard opened with an expired
+  // token now recovers instead of failing; the workspace check lets a slow
+  // response from a workspace the user has left be discarded.
+  const withAuthenticatedSessionRef = useRef(withAuthenticatedSession);
+  withAuthenticatedSessionRef.current = withAuthenticatedSession;
+  const isCurrentWorkspaceRef = useRef(isCurrentWorkspace);
+  isCurrentWorkspaceRef.current = isCurrentWorkspace;
+
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -203,22 +253,54 @@ export function SavedReportDashboardsPanel({
   const [isSaving, setIsSaving] = useState(false);
   const [deletingIds, setDeletingIds] = useState<string[]>([]);
 
+  // A single authenticated report run, wrapped so a card can queue it. Both the
+  // batch below (two idempotent reads) and this run go through
+  // withAuthenticatedSession, so every dashboard request refreshes on a 401.
+  const runReport = useCallback(
+    (reportId: string): Promise<SavedReportRunResult> =>
+      withAuthenticatedSessionRef.current((token) => runSavedReport(token, workspaceId, reportId)),
+    [workspaceId],
+  );
+
+  // Stable per-workspace check the cards use to abandon a queued run when the
+  // workspace has moved on.
+  const isWorkspaceCurrent = useCallback(() => isCurrentWorkspaceRef.current(workspaceId), [
+    workspaceId,
+  ]);
+
+  // One limiter per opened dashboard: opening a different dashboard (or workspace)
+  // starts with a fresh, empty queue rather than inheriting the previous one.
+  const reportRunLimiter = useMemo(
+    () => createConcurrencyLimiter(DASHBOARD_RUN_CONCURRENCY),
+    [selectedId, workspaceId],
+  );
+
   const load = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const [loadedDashboards, loadedReports] = await Promise.all([
-        listDashboards(accessToken, workspaceId),
-        listSavedReports(accessToken, workspaceId),
-      ]);
+      const [loadedDashboards, loadedReports] = await withAuthenticatedSessionRef.current((token) =>
+        Promise.all([listDashboards(token, workspaceId), listSavedReports(token, workspaceId)]),
+      );
+      // The panel stays mounted across a workspace switch (only its prop
+      // changes), so a slow load from the previous workspace could otherwise
+      // overwrite the newly selected workspace's dashboards and reports.
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setDashboards(loadedDashboards);
       setSavedReports(loadedReports);
     } catch (caught) {
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setError(errorMessage(caught));
     } finally {
-      setIsLoading(false);
+      if (isCurrentWorkspaceRef.current(workspaceId)) {
+        setIsLoading(false);
+      }
     }
-  }, [accessToken, workspaceId]);
+  }, [workspaceId]);
 
   useEffect(() => {
     setSelectedId(null);
@@ -242,18 +324,28 @@ export function SavedReportDashboardsPanel({
     setIsSaving(true);
     setError(null);
     try {
-      await createDashboard(accessToken, workspaceId, {
-        name: newName.trim(),
-        saved_report_ids: selectedReportIds,
-      });
+      await withAuthenticatedSessionRef.current((token) =>
+        createDashboard(token, workspaceId, {
+          name: newName.trim(),
+          saved_report_ids: selectedReportIds,
+        }),
+      );
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setShowCreate(false);
       setNewName("");
       setSelectedReportIds([]);
       await load();
     } catch (caught) {
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setError(errorMessage(caught));
     } finally {
-      setIsSaving(false);
+      if (isCurrentWorkspaceRef.current(workspaceId)) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -261,12 +353,20 @@ export function SavedReportDashboardsPanel({
     setDeletingIds((current) => [...current, dashboard.id]);
     setError(null);
     try {
-      await deleteDashboard(accessToken, workspaceId, dashboard.id);
+      await withAuthenticatedSessionRef.current((token) =>
+        deleteDashboard(token, workspaceId, dashboard.id),
+      );
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       if (selectedId === dashboard.id) {
         setSelectedId(null);
       }
       await load();
     } catch (caught) {
+      if (!isCurrentWorkspaceRef.current(workspaceId)) {
+        return;
+      }
       setError(errorMessage(caught));
     } finally {
       setDeletingIds((current) => current.filter((id) => id !== dashboard.id));
@@ -296,10 +396,11 @@ export function SavedReportDashboardsPanel({
             {memberReports.map((report) => (
               <DashboardReportCard
                 key={report.id}
-                accessToken={accessToken}
                 chartLocale={chartLocale}
-                workspaceId={workspaceId}
+                isWorkspaceCurrent={isWorkspaceCurrent}
+                limiter={reportRunLimiter}
                 report={report}
+                runReport={runReport}
               />
             ))}
           </div>

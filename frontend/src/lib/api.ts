@@ -371,6 +371,7 @@ export async function askChatQuestionStream(
     database_connection_id: string;
   },
   onPhase: (phase: string) => void,
+  signal?: AbortSignal,
 ): Promise<ChatQuestionResponse> {
   const response = await fetch(
     buildApiUrl(`/workspaces/${workspaceId}/sessions/${chatSessionId}/ask/stream`),
@@ -381,6 +382,10 @@ export async function askChatQuestionStream(
         ...authHeaders(accessToken),
       },
       body: JSON.stringify(payload),
+      // When provided, aborting the signal tears down the request so a workspace
+      // switch, session delete, or logout stops the stream instead of leaving it
+      // running and writing into state.
+      signal,
     },
   );
   if (!response.ok) {
@@ -434,6 +439,11 @@ export async function askChatQuestionStream(
       if (done) {
         break;
       }
+      // Ignore any chunk that arrives after the caller aborted: the stream is
+      // being torn down and its late phases/result must not reach state.
+      if (signal?.aborted) {
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       let newlineIndex = buffer.indexOf("\n");
       while (newlineIndex !== -1) {
@@ -451,6 +461,12 @@ export async function askChatQuestionStream(
     void reader.cancel().catch(() => {});
   }
 
+  // An abort that lands between chunks breaks the loop above without rejecting;
+  // surface it as an AbortError so the caller can drop it silently rather than
+  // report a spurious "did not return a result".
+  if (signal?.aborted) {
+    throw new DOMException("The chat stream was aborted.", "AbortError");
+  }
   if (state.result === null) {
     throw new ApiError(500, "The assistant did not return a result.");
   }
